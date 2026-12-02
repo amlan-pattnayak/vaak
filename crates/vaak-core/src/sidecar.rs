@@ -213,7 +213,7 @@ impl SidecarManager {
             "temperature": 0.1,
             "repeat_penalty": 1.15,
             "max_tokens": dynamic_max_tokens,
-            "cache_prompt": true,
+            "cache_prompt": false,
             "chat_template_kwargs": { "enable_thinking": false },
             "response_format": {
                 "type": "json_schema",

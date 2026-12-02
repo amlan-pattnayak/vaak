@@ -18,7 +18,7 @@ vad_min_silence_ms = 350
 
 [stt]
 provider = "local"
-local_bin = "bin/whisper/whisper-server.exe"
+local_bin = "bin/whisper/Release/whisper-server.exe"
 local_model = "models/ggml-large-v3-turbo-q5_0.bin"
 language = "en"
 port = 18171

@@ -202,13 +202,17 @@ impl SidecarManager {
             )
         };
 
+        let word_count = raw_text.split_whitespace().count().max(1);
+        let dynamic_max_tokens = ((word_count * 2) + 32).min(256);
+
         let body = json!({
             "messages": [
                 { "role": "system", "content": full_system },
                 { "role": "user", "content": format!("Clean the following dictated transcript without changing its meaning:\n{raw_text}") }
             ],
-            "temperature": 0.0,
-            "max_tokens": 256,
+            "temperature": 0.1,
+            "repeat_penalty": 1.15,
+            "max_tokens": dynamic_max_tokens,
             "cache_prompt": true,
             "chat_template_kwargs": { "enable_thinking": false },
             "response_format": {
@@ -268,9 +272,19 @@ impl SidecarManager {
 
         let cleaned = strip_think_tags(raw_content);
         if let Ok(obj) = serde_json::from_str::<CleanedJson>(&cleaned) {
-            return Ok(obj.text.trim().to_string());
+            let candidate = obj.text.trim().to_string();
+            // Sanity guard: reject hallucinated prompt echoes or runaway expansions;
+            // fall back cleanly to Tier 0 transcript.
+            let lower = candidate.to_ascii_lowercase();
+            let looks_like_meta = lower.contains("dictated prose")
+                || lower.contains("filler words")
+                || lower.contains("self-corrections");
+            let too_long = candidate.len() > (raw_text.len() * 2 + 40);
+            if !candidate.is_empty() && !looks_like_meta && !too_long {
+                return Ok(candidate);
+            }
         }
-        Ok(cleaned)
+        Ok(raw_text.to_string())
     }
 }
 

@@ -197,7 +197,7 @@ impl SidecarManager {
             system_prompt.to_string()
         } else {
             format!(
-                "{system_prompt}\n\n<vocabulary>\n{}\n</vocabulary>",
+                "{system_prompt}\nPreferred spelling for technical terms (only use if spoken): {}.",
                 vocab_terms.join(", ")
             )
         };
@@ -205,9 +205,13 @@ impl SidecarManager {
         let body = json!({
             "messages": [
                 { "role": "system", "content": full_system },
-                { "role": "user", "content": format!("<transcript>\n{raw_text}\n</transcript>\nReturn ONLY the cleaned transcript text with no preamble or commentary.") }
+                { "role": "user", "content": "Clean this dictated text: \"um check the auth middleware wait no check token refresh first\"" },
+                { "role": "assistant", "content": "Check token refresh first." },
+                { "role": "user", "content": "Clean this dictated text: \"hey team uh let's review the doc tomorrow at ten\"" },
+                { "role": "assistant", "content": "Hey team, let's review the doc tomorrow at 10." },
+                { "role": "user", "content": format!("Clean this dictated text: \"{raw_text}\"") }
             ],
-            "temperature": 0.1,
+            "temperature": 0.0,
             "max_tokens": 256,
             "cache_prompt": true,
             "chat_template_kwargs": { "enable_thinking": false }

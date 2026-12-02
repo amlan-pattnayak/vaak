@@ -338,6 +338,7 @@ async fn run_daemon(root: &Path) -> Result<()> {
                     }
                 };
                 let stt_ms = t_stt.elapsed().as_millis();
+                println!("[RAW]  ({stt_ms}ms) {raw_text}");
 
                 let (tier0_text, run_llm) = prepare_cleanup_stage(&raw_text, &cfg, &dict, mode)?;
                 if tier0_text.is_empty() {

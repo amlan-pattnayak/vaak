@@ -29,7 +29,7 @@ use windows::Win32::System::Memory::{
 #[cfg(windows)]
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VIRTUAL_KEY,
-    VK_CONTROL, VK_RMENU, VK_SHIFT, VK_V,
+    VK_CONTROL, VK_SHIFT, VK_V,
 };
 
 #[cfg(windows)]
@@ -132,20 +132,29 @@ fn key_input(vk: VIRTUAL_KEY, key_up: bool) -> INPUT {
 }
 
 #[cfg(windows)]
-fn send_paste_chord(terminal_wsl: bool) -> u32 {
-    // Ensure Right-Alt is released before firing paste chord.
-    let mut inputs = vec![key_input(VK_RMENU, true), key_input(VK_CONTROL, false)];
-    if terminal_wsl {
-        inputs.push(key_input(VK_SHIFT, false));
-    }
-    inputs.push(key_input(VK_V, false));
-    inputs.push(key_input(VK_V, true));
-    if terminal_wsl {
-        inputs.push(key_input(VK_SHIFT, true));
-    }
-    inputs.push(key_input(VK_CONTROL, true));
+fn send_single(vk: VIRTUAL_KEY, key_up: bool) -> u32 {
+    let input = [key_input(vk, key_up)];
+    unsafe { SendInput(&input, std::mem::size_of::<INPUT>() as i32) }
+}
 
-    unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) }
+#[cfg(windows)]
+fn send_paste_chord(terminal_wsl: bool) -> u32 {
+    // Small settle delay after CloseClipboard so WinUI3 Notepad / WezTerm sees the new clipboard.
+    thread::sleep(Duration::from_millis(25));
+    let mut total = send_single(VK_CONTROL, false);
+    if terminal_wsl {
+        total += send_single(VK_SHIFT, false);
+    }
+    thread::sleep(Duration::from_millis(15));
+    total += send_single(VK_V, false);
+    thread::sleep(Duration::from_millis(15));
+    total += send_single(VK_V, true);
+    thread::sleep(Duration::from_millis(15));
+    if terminal_wsl {
+        total += send_single(VK_SHIFT, true);
+    }
+    total += send_single(VK_CONTROL, true);
+    total
 }
 
 #[cfg(windows)]

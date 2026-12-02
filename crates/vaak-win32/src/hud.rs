@@ -193,9 +193,10 @@ unsafe extern "system" fn pill_wnd_proc(
                 bottom: PILL_H,
             };
             let mut wlabel = to_wide_null(&label);
+            let wlen = wlabel.len().saturating_sub(1);
             DrawTextW(
                 hdc,
-                &mut wlabel[..wlabel.len().saturating_sub(1)],
+                &mut wlabel[..wlen],
                 &mut text_rect,
                 DT_LEFT | DT_VCENTER | DT_SINGLELINE,
             );

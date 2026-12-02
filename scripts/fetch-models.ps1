@@ -37,7 +37,7 @@ $Downloads = @(
     },
     @{
         Name = "Qwen3-1.7B-Q4_K_M.gguf (~1.2 GB)"
-        Url  = "https://huggingface.co/Qwen/Qwen3-1.7B-GGUF/resolve/main/Qwen3-1.7B-Q4_K_M.gguf"
+        Url  = "https://huggingface.co/unsloth/Qwen3-1.7B-GGUF/resolve/main/Qwen3-1.7B-Q4_K_M.gguf"
         Dest = Join-Path $ModelsDir "Qwen3-1.7B-Q4_K_M.gguf"
     },
     @{

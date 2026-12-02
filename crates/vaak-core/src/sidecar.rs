@@ -1,0 +1,282 @@
+use std::path::Path;
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+use anyhow::{anyhow, Context, Result};
+use regex::Regex;
+use reqwest::multipart::{Form, Part};
+use serde::Deserialize;
+use serde_json::json;
+
+use crate::config::VaakConfig;
+
+/// Manages local `whisper-server` and `llama-server` child processes and cleans them up on Drop.
+pub struct SidecarManager {
+    whisper: Option<Child>,
+    llama: Option<Child>,
+    client: reqwest::Client,
+    whisper_port: u16,
+    llama_port: u16,
+}
+
+impl SidecarManager {
+    pub fn start(cfg: &VaakConfig, config_root: &Path) -> Result<Self> {
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(30))
+            .build()?;
+
+        let whisper = if cfg.stt.provider == "local" {
+            let bin = config_root.join(&cfg.stt.local_bin);
+            let model = config_root.join(&cfg.stt.local_model);
+            if !bin.exists() {
+                return Err(anyhow!(
+                    "whisper-server not found at {} (run scripts/fetch-sidecars.ps1)",
+                    bin.display()
+                ));
+            }
+            if !model.exists() {
+                return Err(anyhow!(
+                    "whisper model not found at {} (run scripts/fetch-models.ps1)",
+                    model.display()
+                ));
+            }
+            let bin_dir = bin.parent().unwrap_or(config_root);
+            let mut cmd = Command::new(&bin);
+            cmd.current_dir(bin_dir)
+                .args([
+                    "-m",
+                    &model.to_string_lossy(),
+                    "--host",
+                    "127.0.0.1",
+                    "--port",
+                    &cfg.stt.port.to_string(),
+                    "-l",
+                    &cfg.stt.language,
+                ])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+            Some(
+                cmd.spawn()
+                    .with_context(|| format!("failed to spawn {}", bin.display()))?,
+            )
+        } else {
+            None
+        };
+
+        let llama = if cfg.llm.provider == "local" {
+            let bin = config_root.join(&cfg.llm.local_bin);
+            let model = config_root.join(&cfg.llm.local_model);
+            if !bin.exists() {
+                return Err(anyhow!(
+                    "llama-server not found at {} (run scripts/fetch-sidecars.ps1)",
+                    bin.display()
+                ));
+            }
+            if !model.exists() {
+                return Err(anyhow!(
+                    "llm model not found at {} (run scripts/fetch-models.ps1)",
+                    model.display()
+                ));
+            }
+            let bin_dir = bin.parent().unwrap_or(config_root);
+            let mut cmd = Command::new(&bin);
+            cmd.current_dir(bin_dir)
+                .args([
+                    "-m",
+                    &model.to_string_lossy(),
+                    "--host",
+                    "127.0.0.1",
+                    "--port",
+                    &cfg.llm.port.to_string(),
+                    "-c",
+                    &cfg.llm.ctx_size.to_string(),
+                    "-ngl",
+                    "99",
+                ])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+            Some(
+                cmd.spawn()
+                    .with_context(|| format!("failed to spawn {}", bin.display()))?,
+            )
+        } else {
+            None
+        };
+
+        Ok(Self {
+            whisper,
+            llama,
+            client,
+            whisper_port: cfg.stt.port,
+            llama_port: cfg.llm.port,
+        })
+    }
+
+    pub async fn wait_ready(&self, timeout: Duration) -> Result<()> {
+        let deadline = Instant::now() + timeout;
+
+        if self.whisper.is_some() {
+            let url = format!("http://127.0.0.1:{}/", self.whisper_port);
+            loop {
+                if self.client.get(&url).send().await.is_ok() {
+                    break;
+                }
+                if Instant::now() >= deadline {
+                    return Err(anyhow!("timed out waiting for whisper-server on {url}"));
+                }
+                tokio::time::sleep(Duration::from_millis(150)).await;
+            }
+        }
+
+        if self.llama.is_some() {
+            let url = format!("http://127.0.0.1:{}/health", self.llama_port);
+            loop {
+                if let Ok(resp) = self.client.get(&url).send().await {
+                    if resp.status().is_success() {
+                        break;
+                    }
+                }
+                if Instant::now() >= deadline {
+                    return Err(anyhow!("timed out waiting for llama-server on {url}"));
+                }
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+        }
+
+        Ok(())
+    }
+
+    pub async fn transcribe_wav(&self, wav_bytes: Vec<u8>, prompt: &str) -> Result<String> {
+        let url = format!("http://127.0.0.1:{}/inference", self.whisper_port);
+        let file_part = Part::bytes(wav_bytes)
+            .file_name("audio.wav")
+            .mime_str("audio/wav")?;
+
+        let mut form = Form::new()
+            .part("file", file_part)
+            .text("response_format", "json")
+            .text("temperature", "0.0");
+
+        if !prompt.is_empty() {
+            form = form.text("prompt", prompt.to_string());
+        }
+
+        let resp = self
+            .client
+            .post(&url)
+            .multipart(form)
+            .send()
+            .await
+            .with_context(|| format!("whisper-server request failed ({url})"))?;
+
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let body = resp.text().await.unwrap_or_default();
+            return Err(anyhow!("whisper-server returned {status}: {body}"));
+        }
+
+        #[derive(Deserialize)]
+        struct WhisperResp {
+            text: String,
+        }
+        let parsed: WhisperResp = resp.json().await?;
+        Ok(parsed.text.trim().to_string())
+    }
+
+    pub async fn cleanup_text(
+        &self,
+        system_prompt: &str,
+        vocab_terms: &[String],
+        raw_text: &str,
+    ) -> Result<String> {
+        let url = format!("http://127.0.0.1:{}/v1/chat/completions", self.llama_port);
+
+        let full_system = if vocab_terms.is_empty() {
+            system_prompt.to_string()
+        } else {
+            format!(
+                "{system_prompt}\n\n<vocabulary>\n{}\n</vocabulary>",
+                vocab_terms.join(", ")
+            )
+        };
+
+        let body = json!({
+            "messages": [
+                { "role": "system", "content": full_system },
+                { "role": "user", "content": format!("/no_think\n{raw_text}") }
+            ],
+            "temperature": 0.1,
+            "max_tokens": 512,
+            "cache_prompt": true,
+            "chat_template_kwargs": { "enable_thinking": false }
+        });
+
+        let resp = self
+            .client
+            .post(&url)
+            .json(&body)
+            .send()
+            .await
+            .with_context(|| format!("llama-server request failed ({url})"))?;
+
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let err_body = resp.text().await.unwrap_or_default();
+            return Err(anyhow!("llama-server returned {status}: {err_body}"));
+        }
+
+        #[derive(Deserialize)]
+        struct ChoiceMsg {
+            content: String,
+        }
+        #[derive(Deserialize)]
+        struct Choice {
+            message: ChoiceMsg,
+        }
+        #[derive(Deserialize)]
+        struct ChatResp {
+            choices: Vec<Choice>,
+        }
+
+        let parsed: ChatResp = resp.json().await?;
+        let text = parsed
+            .choices
+            .first()
+            .map(|c| c.message.content.as_str())
+            .unwrap_or(raw_text);
+
+        Ok(strip_think_tags(text))
+    }
+}
+
+impl Drop for SidecarManager {
+    fn drop(&mut self) {
+        if let Some(mut c) = self.whisper.take() {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+        if let Some(mut c) = self.llama.take() {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+    }
+}
+
+/// Strips any `<think>...</think>` blocks if a local Qwen3 template emits them.
+pub fn strip_think_tags(input: &str) -> String {
+    let re = Regex::new(r"(?s)<think>.*?</think>\s*").expect("valid think regex");
+    re.replace_all(input, "").trim().to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn strips_qwen_think_blocks() {
+        assert_eq!(
+            strip_think_tags("<think>\ninternal reasoning\n</think>\nInspect tmux routing."),
+            "Inspect tmux routing."
+        );
+    }
+}

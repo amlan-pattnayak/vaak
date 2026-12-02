@@ -206,15 +206,30 @@ impl SidecarManager {
             "messages": [
                 { "role": "system", "content": full_system },
                 { "role": "user", "content": "Clean this dictated text: \"um check the auth middleware wait no check token refresh first\"" },
-                { "role": "assistant", "content": "Check token refresh first." },
+                { "role": "assistant", "content": "{\"text\":\"Check token refresh first.\"}" },
                 { "role": "user", "content": "Clean this dictated text: \"hey team uh let's review the doc tomorrow at ten\"" },
-                { "role": "assistant", "content": "Hey team, let's review the doc tomorrow at 10." },
+                { "role": "assistant", "content": "{\"text\":\"Hey team, let's review the doc tomorrow at 10.\"}" },
                 { "role": "user", "content": format!("Clean this dictated text: \"{raw_text}\"") }
             ],
             "temperature": 0.0,
             "max_tokens": 256,
             "cache_prompt": true,
-            "chat_template_kwargs": { "enable_thinking": false }
+            "chat_template_kwargs": { "enable_thinking": false },
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": {
+                    "name": "cleaned_transcript",
+                    "strict": true,
+                    "schema": {
+                        "type": "object",
+                        "properties": {
+                            "text": { "type": "string" }
+                        },
+                        "required": ["text"],
+                        "additionalProperties": false
+                    }
+                }
+            }
         });
 
         let resp = self
@@ -243,15 +258,23 @@ impl SidecarManager {
         struct ChatResp {
             choices: Vec<Choice>,
         }
+        #[derive(Deserialize)]
+        struct CleanedJson {
+            text: String,
+        }
 
         let parsed: ChatResp = resp.json().await?;
-        let text = parsed
+        let raw_content = parsed
             .choices
             .first()
             .map(|c| c.message.content.as_str())
             .unwrap_or(raw_text);
 
-        Ok(strip_think_tags(text))
+        let cleaned = strip_think_tags(raw_content);
+        if let Ok(obj) = serde_json::from_str::<CleanedJson>(&cleaned) {
+            return Ok(obj.text.trim().to_string());
+        }
+        Ok(cleaned)
     }
 }
 

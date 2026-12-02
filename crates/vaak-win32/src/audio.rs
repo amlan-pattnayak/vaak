@@ -18,7 +18,9 @@ use vaak_core::ports::AudioCapture;
 #[cfg(windows)]
 use vaak_core::wav::TARGET_SAMPLE_RATE;
 
-/// Linearly resamples mono f32 audio from `src_rate` to `dst_rate`.
+/// Anti-aliased downsampler from `src_rate` (e.g. 48 kHz) to `dst_rate` (16 kHz).
+/// Applies a windowed boxcar low-pass filter before decimation so sibilants/consonants
+/// (`s`, `k`, `b`, `t`) don't alias into distorted sounds for Whisper.
 pub fn resample_linear(input: &[f32], src_rate: u32, dst_rate: u32) -> Vec<f32> {
     if input.is_empty() || src_rate == 0 || src_rate == dst_rate {
         return input.to_vec();
@@ -26,13 +28,31 @@ pub fn resample_linear(input: &[f32], src_rate: u32, dst_rate: u32) -> Vec<f32> 
     let ratio = src_rate as f64 / dst_rate as f64;
     let out_len = ((input.len() as f64) / ratio).round().max(1.0) as usize;
     let mut out = Vec::with_capacity(out_len);
-    for i in 0..out_len {
-        let src_pos = i as f64 * ratio;
-        let idx = src_pos.floor() as usize;
-        let frac = (src_pos - idx as f64) as f32;
-        let s0 = input[idx.min(input.len() - 1)];
-        let s1 = input[(idx + 1).min(input.len() - 1)];
-        out.push(s0 + (s1 - s0) * frac);
+
+    if ratio > 1.0 {
+        let half_win = (ratio * 0.5).ceil() as isize;
+        let n = input.len() as isize;
+        for i in 0..out_len {
+            let center = (i as f64 * ratio).round() as isize;
+            let start = (center - half_win).max(0);
+            let end = (center + half_win).min(n - 1);
+            let mut sum = 0.0f32;
+            let mut count = 0.0f32;
+            for j in start..=end {
+                sum += input[j as usize];
+                count += 1.0;
+            }
+            out.push(if count > 0.0 { sum / count } else { 0.0 });
+        }
+    } else {
+        for i in 0..out_len {
+            let src_pos = i as f64 * ratio;
+            let idx = src_pos.floor() as usize;
+            let frac = (src_pos - idx as f64) as f32;
+            let s0 = input[idx.min(input.len() - 1)];
+            let s1 = input[(idx + 1).min(input.len() - 1)];
+            out.push(s0 + (s1 - s0) * frac);
+        }
     }
     out
 }

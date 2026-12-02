@@ -18,14 +18,14 @@ vad_min_silence_ms = 350
 
 [stt]
 provider = "local"
-local_bin = "bin/whisper-server.exe"
+local_bin = "bin/whisper/whisper-server.exe"
 local_model = "models/ggml-large-v3-turbo-q5_0.bin"
 language = "en"
 port = 18171
 
 [llm]
 provider = "local"
-local_bin = "bin/llama-server.exe"
+local_bin = "bin/llama/llama-server.exe"
 local_model = "models/Qwen3-1.7B-Q4_K_M.gguf"
 ctx_size = 2048
 port = 18172

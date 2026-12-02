@@ -205,11 +205,7 @@ impl SidecarManager {
         let body = json!({
             "messages": [
                 { "role": "system", "content": full_system },
-                { "role": "user", "content": "Clean this dictated text: \"um check the auth middleware wait no check token refresh first\"" },
-                { "role": "assistant", "content": "{\"text\":\"Check token refresh first.\"}" },
-                { "role": "user", "content": "Clean this dictated text: \"hey team uh let's review the doc tomorrow at ten\"" },
-                { "role": "assistant", "content": "{\"text\":\"Hey team, let's review the doc tomorrow at 10.\"}" },
-                { "role": "user", "content": format!("Clean this dictated text: \"{raw_text}\"") }
+                { "role": "user", "content": format!("Clean the following dictated transcript without changing its meaning:\n{raw_text}") }
             ],
             "temperature": 0.0,
             "max_tokens": 256,

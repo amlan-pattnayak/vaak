@@ -1,4 +1,6 @@
 #[cfg(windows)]
+use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(windows)]
 use std::sync::{Arc, Mutex};
 #[cfg(windows)]
 use std::thread;
@@ -8,9 +10,9 @@ use anyhow::{anyhow, Context, Result};
 #[cfg(windows)]
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 #[cfg(windows)]
-use cpal::{SampleFormat, Stream};
+use cpal::SampleFormat;
 #[cfg(windows)]
-use crossbeam_channel::{bounded, unbounded, Sender};
+use crossbeam_channel::bounded;
 #[cfg(windows)]
 use vaak_core::ports::AudioCapture;
 #[cfg(windows)]
@@ -35,168 +37,150 @@ pub fn resample_linear(input: &[f32], src_rate: u32, dst_rate: u32) -> Vec<f32> 
     out
 }
 
-#[cfg(windows)]
-enum AudioCmd {
-    Start {
-        on_rms: Box<dyn Fn(f32) + Send>,
-        reply: Sender<Result<()>>,
-    },
-    Stop {
-        reply: Sender<Result<Vec<f32>>>,
-    },
-}
-
-#[cfg(windows)]
-struct ActiveCapture {
-    _stream: Stream,
-    samples: Arc<Mutex<Vec<f32>>>,
-    src_rate: u32,
-}
-
-#[cfg(windows)]
-fn open_wasapi_stream(on_rms: Box<dyn Fn(f32) + Send>) -> Result<ActiveCapture> {
-    let host = cpal::default_host();
-    let device = host
-        .default_input_device()
-        .ok_or_else(|| anyhow!("no default Windows input audio device found"))?;
-    let supported = device
-        .default_input_config()
-        .context("failed to query default WASAPI shared input config")?;
-
-    let channels = supported.channels() as usize;
-    let src_rate = supported.sample_rate().0;
-    let sample_format = supported.sample_format();
-    let config: cpal::StreamConfig = supported.into();
-
-    let samples: Arc<Mutex<Vec<f32>>> =
-        Arc::new(Mutex::new(Vec::with_capacity(src_rate as usize * 15)));
-    let samples_cb = Arc::clone(&samples);
-    let rms_cb = Arc::new(Mutex::new(on_rms));
-
-    let err_fn = |err| {
-        tracing::warn!("WASAPI capture stream error: {err}");
-    };
-
-    let push_mono = move |mono: &[f32]| {
-        if mono.is_empty() {
-            return;
-        }
-        let rms = (mono.iter().map(|s| s * s).sum::<f32>() / mono.len() as f32).sqrt();
-        if let Ok(cb) = rms_cb.try_lock() {
-            cb(rms);
-        }
-        if let Ok(mut buf) = samples_cb.lock() {
-            buf.extend_from_slice(mono);
-        }
-    };
-
-    let stream = match sample_format {
-        SampleFormat::F32 => {
-            let push = push_mono;
-            device.build_input_stream(
-                &config,
-                move |data: &[f32], _| {
-                    let mono: Vec<f32> = data
-                        .chunks(channels)
-                        .map(|f| f.iter().sum::<f32>() / channels as f32)
-                        .collect();
-                    push(&mono);
-                },
-                err_fn,
-                None,
-            )?
-        }
-        SampleFormat::I16 => {
-            let push = push_mono;
-            device.build_input_stream(
-                &config,
-                move |data: &[i16], _| {
-                    let mono: Vec<f32> = data
-                        .chunks(channels)
-                        .map(|f| {
-                            f.iter().map(|&s| s as f32 / i16::MAX as f32).sum::<f32>()
-                                / channels as f32
-                        })
-                        .collect();
-                    push(&mono);
-                },
-                err_fn,
-                None,
-            )?
-        }
-        SampleFormat::U16 => {
-            let push = push_mono;
-            device.build_input_stream(
-                &config,
-                move |data: &[u16], _| {
-                    let mono: Vec<f32> = data
-                        .chunks(channels)
-                        .map(|f| {
-                            f.iter()
-                                .map(|&s| (s as f32 / u16::MAX as f32) * 2.0 - 1.0)
-                                .sum::<f32>()
-                                / channels as f32
-                        })
-                        .collect();
-                    push(&mono);
-                },
-                err_fn,
-                None,
-            )?
-        }
-        other => return Err(anyhow!("unsupported WASAPI sample format: {other:?}")),
-    };
-
-    stream.play().context("failed to start WASAPI input stream")?;
-    Ok(ActiveCapture {
-        _stream: stream,
-        samples,
-        src_rate,
-    })
-}
-
-/// Thread-safe handle to a dedicated WASAPI audio thread (`cpal::Stream` stays pinned to one thread).
+/// Persistent warm WASAPI capture: opens the mic stream once on a dedicated thread so
+/// `start_recording()` and `stop_recording()` are instant (< 1 ms, zero device wake-up lag).
 #[cfg(windows)]
 pub struct WasapiAudioCapture {
-    tx: Sender<AudioCmd>,
+    capturing: Arc<AtomicBool>,
+    samples: Arc<Mutex<Vec<f32>>>,
+    rms_cb: Arc<Mutex<Option<Box<dyn Fn(f32) + Send>>>>,
+    src_rate: u32,
 }
 
 #[cfg(windows)]
 impl WasapiAudioCapture {
     pub fn new() -> Self {
-        let (tx, rx) = unbounded::<AudioCmd>();
+        let capturing = Arc::new(AtomicBool::new(false));
+        let samples: Arc<Mutex<Vec<f32>>> = Arc::new(Mutex::new(Vec::with_capacity(48_000 * 15)));
+        let rms_cb: Arc<Mutex<Option<Box<dyn Fn(f32) + Send>>>> = Arc::new(Mutex::new(None));
+
+        let cap_flag = Arc::clone(&capturing);
+        let samples_cb = Arc::clone(&samples);
+        let rms_slot = Arc::clone(&rms_cb);
+        let (rate_tx, rate_rx) = bounded::<Result<u32>>(1);
+
         thread::spawn(move || {
-            let mut active: Option<ActiveCapture> = None;
-            while let Ok(cmd) = rx.recv() {
-                match cmd {
-                    AudioCmd::Start { on_rms, reply } => {
-                        active = None;
-                        let res = match open_wasapi_stream(on_rms) {
-                            Ok(cap) => {
-                                active = Some(cap);
-                                Ok(())
-                            }
-                            Err(e) => Err(e),
-                        };
-                        let _ = reply.send(res);
+            let init = (|| -> Result<(cpal::Stream, u32)> {
+                let host = cpal::default_host();
+                let device = host
+                    .default_input_device()
+                    .ok_or_else(|| anyhow!("no default Windows input audio device found"))?;
+                let supported = device
+                    .default_input_config()
+                    .context("failed to query default WASAPI shared input config")?;
+
+                let channels = supported.channels() as usize;
+                let src_rate = supported.sample_rate().0;
+                let sample_format = supported.sample_format();
+                let config: cpal::StreamConfig = supported.into();
+
+                let err_fn = |err| {
+                    tracing::warn!("WASAPI capture stream error: {err}");
+                };
+
+                let push_mono = move |mono: &[f32]| {
+                    if !cap_flag.load(Ordering::Relaxed) || mono.is_empty() {
+                        return;
                     }
-                    AudioCmd::Stop { reply } => {
-                        let res = if let Some(cap) = active.take() {
-                            // Drop stream immediately so Bluetooth returns to A2DP.
-                            drop(cap._stream);
-                            match cap.samples.lock() {
-                                Ok(raw) => Ok(resample_linear(&raw, cap.src_rate, TARGET_SAMPLE_RATE)),
-                                Err(_) => Err(anyhow!("audio buffer poisoned")),
-                            }
-                        } else {
-                            Ok(Vec::new())
-                        };
-                        let _ = reply.send(res);
+                    let rms =
+                        (mono.iter().map(|s| s * s).sum::<f32>() / mono.len() as f32).sqrt();
+                    if let Ok(guard) = rms_slot.try_lock() {
+                        if let Some(cb) = guard.as_ref() {
+                            cb(rms);
+                        }
                     }
+                    if let Ok(mut buf) = samples_cb.lock() {
+                        buf.extend_from_slice(mono);
+                    }
+                };
+
+                let stream = match sample_format {
+                    SampleFormat::F32 => {
+                        let push = push_mono;
+                        device.build_input_stream(
+                            &config,
+                            move |data: &[f32], _| {
+                                let mono: Vec<f32> = data
+                                    .chunks(channels)
+                                    .map(|f| f.iter().sum::<f32>() / channels as f32)
+                                    .collect();
+                                push(&mono);
+                            },
+                            err_fn,
+                            None,
+                        )?
+                    }
+                    SampleFormat::I16 => {
+                        let push = push_mono;
+                        device.build_input_stream(
+                            &config,
+                            move |data: &[i16], _| {
+                                let mono: Vec<f32> = data
+                                    .chunks(channels)
+                                    .map(|f| {
+                                        f.iter().map(|&s| s as f32 / i16::MAX as f32).sum::<f32>()
+                                            / channels as f32
+                                    })
+                                    .collect();
+                                push(&mono);
+                            },
+                            err_fn,
+                            None,
+                        )?
+                    }
+                    SampleFormat::U16 => {
+                        let push = push_mono;
+                        device.build_input_stream(
+                            &config,
+                            move |data: &[u16], _| {
+                                let mono: Vec<f32> = data
+                                    .chunks(channels)
+                                    .map(|f| {
+                                        f.iter()
+                                            .map(|&s| (s as f32 / u16::MAX as f32) * 2.0 - 1.0)
+                                            .sum::<f32>()
+                                            / channels as f32
+                                    })
+                                    .collect();
+                                push(&mono);
+                            },
+                            err_fn,
+                            None,
+                        )?
+                    }
+                    other => return Err(anyhow!("unsupported WASAPI sample format: {other:?}")),
+                };
+
+                stream.play().context("failed to start WASAPI input stream")?;
+                Ok((stream, src_rate))
+            })();
+
+            match init {
+                Ok((_stream, src_rate)) => {
+                    let _ = rate_tx.send(Ok(src_rate));
+                    // Keep stream alive on this dedicated thread for the lifetime of the daemon.
+                    loop {
+                        thread::park();
+                    }
+                }
+                Err(e) => {
+                    let _ = rate_tx.send(Err(e));
                 }
             }
         });
-        Self { tx }
+
+        let src_rate = rate_rx
+            .recv()
+            .ok()
+            .and_then(|r| r.ok())
+            .unwrap_or(48_000);
+
+        Self {
+            capturing,
+            samples,
+            rms_cb,
+            src_rate,
+        }
     }
 }
 
@@ -210,26 +194,27 @@ impl Default for WasapiAudioCapture {
 #[cfg(windows)]
 impl AudioCapture for WasapiAudioCapture {
     fn start_recording(&self, on_rms: Box<dyn Fn(f32) + Send>) -> Result<()> {
-        let (reply_tx, reply_rx) = bounded(1);
-        self.tx
-            .send(AudioCmd::Start {
-                on_rms,
-                reply: reply_tx,
-            })
-            .map_err(|_| anyhow!("audio worker thread exited"))?;
-        reply_rx
-            .recv()
-            .map_err(|_| anyhow!("audio worker failed to reply"))?
+        if let Ok(mut buf) = self.samples.lock() {
+            buf.clear();
+        }
+        if let Ok(mut cb) = self.rms_cb.lock() {
+            *cb = Some(on_rms);
+        }
+        self.capturing.store(true, Ordering::SeqCst);
+        Ok(())
     }
 
     fn stop_recording(&self) -> Result<Vec<f32>> {
-        let (reply_tx, reply_rx) = bounded(1);
-        self.tx
-            .send(AudioCmd::Stop { reply: reply_tx })
-            .map_err(|_| anyhow!("audio worker thread exited"))?;
-        reply_rx
-            .recv()
-            .map_err(|_| anyhow!("audio worker failed to reply"))?
+        self.capturing.store(false, Ordering::SeqCst);
+        if let Ok(mut cb) = self.rms_cb.lock() {
+            *cb = None;
+        }
+        let raw = self
+            .samples
+            .lock()
+            .map_err(|_| anyhow!("audio buffer poisoned"))?
+            .clone();
+        Ok(resample_linear(&raw, self.src_rate, TARGET_SAMPLE_RATE))
     }
 }
 

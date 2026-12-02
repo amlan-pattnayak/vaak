@@ -1,0 +1,38 @@
+[general]
+default_mode = "prose"
+history_limit = 10
+audio_ring_buffer = 5
+idle_unload_minutes = 15
+
+[hotkeys]
+primary = "RightAlt"
+double_tap_ms = 300
+structured_modifier = "Shift"
+cancel_key = "Escape"
+
+[audio]
+device = "default"
+lazy_open = true
+vad_threshold = 0.5
+vad_min_silence_ms = 350
+
+[stt]
+provider = "local"
+local_bin = "bin/whisper-server.exe"
+local_model = "models/ggml-large-v3-turbo-q5_0.bin"
+language = "en"
+port = 18171
+
+[llm]
+provider = "local"
+local_bin = "bin/llama-server.exe"
+local_model = "models/Qwen3-1.7B-Q4_K_M.gguf"
+ctx_size = 2048
+port = 18172
+bypass_max_words = 5
+
+[byok.groq]
+enabled = false
+stt_model = "whisper-large-v3-turbo"
+llm_model = "llama-3.1-8b-instant"
+base_url = "https://api.groq.com/openai/v1"

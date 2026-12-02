@@ -1,0 +1,15 @@
+# Phase 2 seam: Plain-language -> Bash / PowerShell command synthesis.
+# Safety invariant: never_auto_execute = true strictly forbids auto-pressing Enter.
+id = "shell-translate"
+label = "SHELL"
+model_tier = "strong"
+never_auto_execute = true
+
+[match]
+processes = []
+tmux_commands = ["zsh", "bash", "fish"]
+
+[prompt]
+system = """
+Translate the user's plain-language request into a single safe shell command for their active shell (bash/zsh in WSL2, or PowerShell on Windows). Output ONLY the command with no markdown fences and no explanation.
+"""

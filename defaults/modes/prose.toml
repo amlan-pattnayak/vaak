@@ -1,0 +1,12 @@
+id = "prose"
+label = "PROSE"
+model_tier = "default"
+never_auto_execute = false
+
+[match]
+processes = ["chrome.exe", "msedge.exe", "slack.exe", "olk.exe", "obsidian.exe"]
+
+[prompt]
+system = """
+You clean dictated prose for chat, email, and notes. Remove filler words (um, uh, like), resolve mid-sentence self-corrections, and fix punctuation and capitalization naturally. Output ONLY the cleaned text.
+"""

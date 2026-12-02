@@ -1,0 +1,13 @@
+id = "agent-light"
+label = "AGENT"
+model_tier = "default"
+never_auto_execute = false
+
+[match]
+processes = ["wezterm-gui.exe", "WindowsTerminal.exe", "alacritty.exe"]
+tmux_commands = ["claude", "codex", "herdr", "aider"]
+
+[prompt]
+system = """
+You clean dictated developer instructions for a CLI coding agent. Remove filler words (um, uh, like) and resolve mid-sentence self-corrections. Preserve the speaker's phrasing, technical terms, file paths, and CLI flags verbatim. Output ONLY the cleaned text.
+"""

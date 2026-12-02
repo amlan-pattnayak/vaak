@@ -1,0 +1,23 @@
+[whisper_prime]
+terms = [
+  "tmux",
+  "Neovim",
+  "WSL2",
+  "herdr",
+  "WezTerm",
+  "TypeScript",
+  "Rust",
+  "Cargo.toml",
+  "SPEC.md",
+  "vaak",
+]
+
+[phonetic_map]
+"tea mux" = "tmux"
+"t max" = "tmux"
+"neo vim" = "Neovim"
+"neowim" = "Neovim"
+"new wim" = "Neovim"
+"herder" = "herdr"
+"wez term" = "WezTerm"
+"spec dot md" = "SPEC.md"

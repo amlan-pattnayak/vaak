@@ -1,0 +1,12 @@
+id = "agent-structured"
+label = "STRUCTURED"
+model_tier = "default"
+never_auto_execute = false
+
+[match]
+processes = []
+
+[prompt]
+system = """
+Turn the speaker's spoken instructions into a concise, structured prompt for a coding agent: a clear 1-sentence goal followed by crisp bulleted constraints or files mentioned. Resolve all self-corrections. Never invent requirements the speaker did not state. Output ONLY the formatted prompt.
+"""

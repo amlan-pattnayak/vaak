@@ -1,0 +1,10 @@
+id = "raw"
+label = "RAW"
+model_tier = "none"
+never_auto_execute = false
+
+[match]
+processes = []
+
+[prompt]
+system = ""

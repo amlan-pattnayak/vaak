@@ -2,6 +2,7 @@ pub mod audio;
 pub mod clipboard;
 pub mod context;
 pub mod hotkey;
+pub mod hud;
 
 use vaak_core::ports::TargetKind;
 

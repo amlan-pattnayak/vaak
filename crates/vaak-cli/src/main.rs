@@ -147,19 +147,25 @@ async fn run_test_record(root: &Path) -> Result<()> {
 
 #[cfg(windows)]
 async fn run_daemon(root: &Path) -> Result<()> {
+    use std::sync::Arc;
+
     use crossbeam_channel::unbounded;
     use vaak_core::ports::{
-        AudioCapture, ContextDetector, HotkeyEvent, HotkeyProvider, InjectOutcome, TargetContext,
-        TextInjector,
+        AudioCapture, ContextDetector, HotkeyEvent, HotkeyProvider, HudOverlay, HudState,
+        InjectOutcome, TargetContext, TextInjector,
     };
     use vaak_win32::audio::WasapiAudioCapture;
     use vaak_win32::clipboard::Win32ClipboardInjector;
     use vaak_win32::context::Win32ContextDetector;
     use vaak_win32::hotkey::Win32HotkeyProvider;
+    use vaak_win32::hud::Win32PillHud;
 
     let cfg = VaakConfig::load(&root.join("config.toml"))?;
     let dict = DictionaryConfig::load(&root.join("dictionary.toml")).unwrap_or_default();
     let modes = load_modes(&root.join("modes"))?;
+
+    let hud = Arc::new(Win32PillHud::spawn());
+    hud.set_state(HudState::WarmingGpu);
 
     println!("Booting vaak local GPU sidecars (whisper-server + llama-server)...");
     let sidecars = SidecarManager::start(&cfg, root)?;
@@ -177,8 +183,18 @@ async fn run_daemon(root: &Path) -> Result<()> {
     let mut active_ctx = TargetContext::default();
     let mut active_structured = false;
     let mut is_recording = false;
+    let mut rec_started = Instant::now();
 
-    println!("\nvaak is LIVE!");
+    hud.set_state(HudState::Done {
+        preview: "Ready — hold Right-Alt".to_string(),
+    });
+    let hud_boot = Arc::clone(&hud);
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        hud_boot.set_state(HudState::Hidden);
+    });
+
+    println!("\nvaak is LIVE (floating pill enabled at bottom-center)!");
     println!("  • Hold Right-Alt to dictate (double-tap for hands-free)");
     println!("  • Hold Right-Alt + Shift for structured Agent Prompt mode");
     println!("  • Press Escape to cancel, or Ctrl+C here to quit.\n");
@@ -206,20 +222,51 @@ async fn run_daemon(root: &Path) -> Result<()> {
                     active_structured,
                 );
                 let badge = format_target_badge(&active_ctx);
-                let mode_label = mode.map(|m| m.label.as_str()).unwrap_or("DEFAULT");
-                println!("[REC]  {badge} · {mode_label} ...");
-                print!("\x07"); // Subtle audible cue on recording start
+                let mode_label = mode
+                    .map(|m| m.label.clone())
+                    .unwrap_or_else(|| "DEFAULT".to_string());
+                let cloud_active = mode.map(|m| cfg.is_cloud_active(m)).unwrap_or(false);
 
-                if let Err(e) = audio.start_recording(Box::new(|_| {})) {
+                println!("[REC]  {badge} · {mode_label} ...");
+                hud.set_state(HudState::Listening {
+                    target_badge: badge.clone(),
+                    mode_badge: mode_label.clone(),
+                    cloud_active,
+                    rms: 0.0,
+                });
+
+                let hud_rms = Arc::clone(&hud);
+                let badge_rms = badge.clone();
+                let mode_rms = mode_label.clone();
+                let last_draw = std::sync::Mutex::new(Instant::now());
+
+                if let Err(e) = audio.start_recording(Box::new(move |rms| {
+                    if let Ok(mut last) = last_draw.try_lock() {
+                        if last.elapsed() >= Duration::from_millis(50) {
+                            *last = Instant::now();
+                            hud_rms.set_state(HudState::Listening {
+                                target_badge: badge_rms.clone(),
+                                mode_badge: mode_rms.clone(),
+                                cloud_active,
+                                rms,
+                            });
+                        }
+                    }
+                })) {
                     eprintln!("[ERR]  mic start failed: {e}");
+                    hud.set_state(HudState::Warning {
+                        message: "Mic error — check default input".to_string(),
+                    });
                     continue;
                 }
+                rec_started = Instant::now();
                 is_recording = true;
             }
             HotkeyEvent::Cancel => {
                 if is_recording {
                     let _ = audio.stop_recording();
                     is_recording = false;
+                    hud.set_state(HudState::Hidden);
                     println!("[SKIP] cancelled.");
                 }
             }
@@ -228,11 +275,14 @@ async fn run_daemon(root: &Path) -> Result<()> {
                     continue;
                 }
                 is_recording = false;
+                let hold_ms = rec_started.elapsed().as_millis();
                 let t_all = Instant::now();
+
                 let raw_pcm = match audio.stop_recording() {
                     Ok(pcm) => pcm,
                     Err(e) => {
                         eprintln!("[ERR]  mic stop failed: {e}");
+                        hud.set_state(HudState::Hidden);
                         continue;
                     }
                 };
@@ -240,11 +290,19 @@ async fn run_daemon(root: &Path) -> Result<()> {
                 let trimmed = trim_silence(&raw_pcm, TARGET_SAMPLE_RATE, 0.002);
                 if trimmed.len() < (TARGET_SAMPLE_RATE as usize / 6) {
                     let peak = raw_pcm.iter().fold(0.0f32, |m, &s| m.max(s.abs()));
+                    let raw_ms = (raw_pcm.len() * 1000) / TARGET_SAMPLE_RATE as usize;
                     println!(
-                        "[SKIP] too short / silence (raw_ms={}, peak={:.4}).",
-                        (raw_pcm.len() * 1000) / TARGET_SAMPLE_RATE as usize,
-                        peak
+                        "[SKIP] too short / silence (held={}ms, raw_ms={}, peak={:.4}).",
+                        hold_ms, raw_ms, peak
                     );
+                    hud.set_state(HudState::Warning {
+                        message: format!("No audio (held {hold_ms}ms · peak {peak:.3})"),
+                    });
+                    let hud_hide = Arc::clone(&hud);
+                    tokio::spawn(async move {
+                        tokio::time::sleep(Duration::from_millis(1400)).await;
+                        hud_hide.set_state(HudState::Hidden);
+                    });
                     continue;
                 }
 
@@ -254,8 +312,16 @@ async fn run_daemon(root: &Path) -> Result<()> {
                     &active_ctx,
                     active_structured,
                 ) else {
+                    hud.set_state(HudState::Hidden);
                     continue;
                 };
+
+                let badge = format_target_badge(&active_ctx);
+                hud.set_state(HudState::Processing {
+                    target_badge: badge.clone(),
+                    mode_badge: mode.label.clone(),
+                    cloud_active: cfg.is_cloud_active(mode),
+                });
 
                 let wav = encode_wav_16khz(&trimmed);
                 let prime = dict.build_whisper_prompt(&[]);
@@ -265,6 +331,9 @@ async fn run_daemon(root: &Path) -> Result<()> {
                     Ok(t) => t,
                     Err(e) => {
                         eprintln!("[ERR]  whisper failed: {e}");
+                        hud.set_state(HudState::Warning {
+                            message: "Whisper error".to_string(),
+                        });
                         continue;
                     }
                 };
@@ -273,6 +342,7 @@ async fn run_daemon(root: &Path) -> Result<()> {
                 let (tier0_text, run_llm) = prepare_cleanup_stage(&raw_text, &cfg, &dict, mode)?;
                 if tier0_text.is_empty() {
                     println!("[SKIP] empty after Tier 0.");
+                    hud.set_state(HudState::Hidden);
                     continue;
                 }
 
@@ -302,17 +372,28 @@ async fn run_daemon(root: &Path) -> Result<()> {
                 match outcome {
                     InjectOutcome::Injected { method } => {
                         println!(
-                            "[DONE] {} · {} | {total_ms}ms (stt {stt_ms}ms, llm {llm_ms}ms) via {method}\n       -> {final_text}",
-                            format_target_badge(&active_ctx),
+                            "[DONE] {badge} · {} | {total_ms}ms (stt {stt_ms}ms, llm {llm_ms}ms) via {method}\n       -> {final_text}",
                             mode.label
                         );
+                        hud.set_state(HudState::Done {
+                            preview: final_text.clone(),
+                        });
                     }
                     InjectOutcome::BlockedByUipiFallbackClipboard => {
                         println!(
                             "[WARN] Target window is elevated (Admin/UIPI). Transcript copied — press Ctrl+V / Ctrl+Shift+V.\n       -> {final_text}"
                         );
+                        hud.set_state(HudState::Warning {
+                            message: "Admin window — press Ctrl+V".to_string(),
+                        });
                     }
                 }
+
+                let hud_done = Arc::clone(&hud);
+                tokio::spawn(async move {
+                    tokio::time::sleep(Duration::from_millis(1500)).await;
+                    hud_done.set_state(HudState::Hidden);
+                });
             }
         }
     }

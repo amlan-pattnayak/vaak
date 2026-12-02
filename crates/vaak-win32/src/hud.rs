@@ -18,6 +18,8 @@ use windows::core::PCWSTR;
 #[cfg(windows)]
 use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 #[cfg(windows)]
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+#[cfg(windows)]
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, CreateFontW, CreateRoundRectRgn, CreateSolidBrush, DeleteObject, DrawTextW,
     Ellipse, EndPaint, FillRect, InvalidateRect, SelectObject, SetBkMode, SetTextColor,
@@ -222,10 +224,11 @@ impl Win32PillHud {
         let (tx, rx) = crossbeam_channel::bounded::<usize>(1);
 
         thread::spawn(move || unsafe {
+            let hinstance: HINSTANCE = GetModuleHandleW(None).map(Into::into).unwrap_or_default();
             let class_name = to_wide_null("VaakFloatingPillClass");
             let wc = WNDCLASSW {
                 lpfnWndProc: Some(pill_wnd_proc),
-                hInstance: HINSTANCE::default(),
+                hInstance: hinstance,
                 lpszClassName: PCWSTR(class_name.as_ptr()),
                 ..Default::default()
             };
@@ -248,7 +251,7 @@ impl Win32PillHud {
                 PILL_H,
                 HWND::default(),
                 None,
-                HINSTANCE::default(),
+                hinstance,
                 None,
             )
             .unwrap_or_default();

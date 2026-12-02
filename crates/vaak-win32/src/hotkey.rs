@@ -18,8 +18,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_LSHIFT, VK_RMENU
 #[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, DispatchMessageW, GetMessageW, SetWindowsHookExW, TranslateMessage, HHOOK,
-    KBDLLHOOKSTRUCT, LLKHF_EXTENDED, MSG, WH_KEYBOARD_LL, WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN,
-    WM_SYSKEYUP,
+    KBDLLHOOKSTRUCT, LLKHF_EXTENDED, LLKHF_INJECTED, MSG, WH_KEYBOARD_LL, WM_KEYDOWN, WM_KEYUP,
+    WM_SYSKEYDOWN, WM_SYSKEYUP,
 };
 
 #[cfg(windows)]
@@ -45,13 +45,21 @@ unsafe extern "system" fn low_level_kb_proc(
         let is_up = msg == WM_KEYUP || msg == WM_SYSKEYUP;
         if is_down || is_up {
             let kb = &*(lparam.0 as *const KBDLLHOOKSTRUCT);
-            let is_extended = (kb.flags.0 & LLKHF_EXTENDED.0) != 0;
-            if let Some(tx) = RAW_KEY_TX.get() {
-                let _ = tx.try_send(RawKey {
-                    vk: kb.vkCode as u16,
-                    is_down,
-                    is_extended,
-                });
+            let is_injected = (kb.flags.0 & LLKHF_INJECTED.0) != 0;
+            if !is_injected {
+                let is_extended = (kb.flags.0 & LLKHF_EXTENDED.0) != 0;
+                let vk = kb.vkCode as u16;
+                if let Some(tx) = RAW_KEY_TX.get() {
+                    let _ = tx.try_send(RawKey {
+                        vk,
+                        is_down,
+                        is_extended,
+                    });
+                }
+                // Swallow Right-Alt so Notepad/Chrome/Office never open Alt menu keytips ([F] [E] [V]).
+                if vk == VK_RMENU.0 && is_extended {
+                    return LRESULT(1);
+                }
             }
         }
     }

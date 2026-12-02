@@ -208,6 +208,7 @@ async fn run_daemon(root: &Path) -> Result<()> {
                 let badge = format_target_badge(&active_ctx);
                 let mode_label = mode.map(|m| m.label.as_str()).unwrap_or("DEFAULT");
                 println!("[REC]  {badge} · {mode_label} ...");
+                print!("\x07"); // Subtle audible cue on recording start
 
                 if let Err(e) = audio.start_recording(Box::new(|_| {})) {
                     eprintln!("[ERR]  mic start failed: {e}");
@@ -236,9 +237,14 @@ async fn run_daemon(root: &Path) -> Result<()> {
                     }
                 };
 
-                let trimmed = trim_silence(&raw_pcm, TARGET_SAMPLE_RATE, 0.008);
-                if trimmed.len() < (TARGET_SAMPLE_RATE as usize / 4) {
-                    println!("[SKIP] too short / silence.");
+                let trimmed = trim_silence(&raw_pcm, TARGET_SAMPLE_RATE, 0.002);
+                if trimmed.len() < (TARGET_SAMPLE_RATE as usize / 6) {
+                    let peak = raw_pcm.iter().fold(0.0f32, |m, &s| m.max(s.abs()));
+                    println!(
+                        "[SKIP] too short / silence (raw_ms={}, peak={:.4}).",
+                        (raw_pcm.len() * 1000) / TARGET_SAMPLE_RATE as usize,
+                        peak
+                    );
                     continue;
                 }
 

@@ -92,6 +92,8 @@ impl SidecarManager {
                     &cfg.llm.ctx_size.to_string(),
                     "-ngl",
                     "99",
+                    "--reasoning-budget",
+                    "0",
                 ])
                 .stdout(Stdio::null())
                 .stderr(Stdio::null());
@@ -203,10 +205,10 @@ impl SidecarManager {
         let body = json!({
             "messages": [
                 { "role": "system", "content": full_system },
-                { "role": "user", "content": format!("/no_think\n{raw_text}") }
+                { "role": "user", "content": format!("<transcript>\n{raw_text}\n</transcript>\nReturn ONLY the cleaned transcript text with no preamble or commentary.") }
             ],
             "temperature": 0.1,
-            "max_tokens": 512,
+            "max_tokens": 256,
             "cache_prompt": true,
             "chat_template_kwargs": { "enable_thinking": false }
         });
@@ -262,10 +264,12 @@ impl Drop for SidecarManager {
     }
 }
 
-/// Strips any `<think>...</think>` blocks if a local Qwen3 template emits them.
+/// Strips any `<think>...</think>` blocks or orphan leading `...</think>` reasoning.
 pub fn strip_think_tags(input: &str) -> String {
-    let re = Regex::new(r"(?s)<think>.*?</think>\s*").expect("valid think regex");
-    re.replace_all(input, "").trim().to_string()
+    let paired = Regex::new(r"(?s)<think>.*?</think>\s*").expect("valid think regex");
+    let after_paired = paired.replace_all(input, "");
+    let orphan = Regex::new(r"(?s)^.*?</think>\s*").expect("valid orphan think regex");
+    orphan.replace_all(&after_paired, "").trim().to_string()
 }
 
 #[cfg(test)]

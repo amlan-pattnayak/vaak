@@ -266,7 +266,7 @@
 .review-label { opacity: 0.8; }
 
 @media (prefers-reduced-motion: reduce) {
-  .collapse, .collapse-inner, .row-chevron { transition: none; }
+  .vaak-collapse, .vaak-collapse-inner, .row-chevron { transition: none; }
   .pill, .t-meter-fill, .h-bar, .mini-level > span { transition: none; }
   .pill[data-phase=warming], .lamp[data-phase=warming], .t-meter[data-phase=processing]::after, .h-bars[data-phase=processing] .h-bar { animation: none; }
 }
@@ -390,7 +390,7 @@
 
 /* ── Rows that open in place: height on the spring (critically damped, 260 ms), contents fade and settle 4 px ──
    0fr → 1fr animates to the body's natural height without measuring it. Closing is a touch quicker than opening. */
-.collapse { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 220ms var(--spring); }
-.collapse[data-open] { grid-template-rows: 1fr; transition-duration: 260ms; }
-.collapse-inner { min-height: 0; overflow: hidden; opacity: 0; transform: translateY(-4px); transition: opacity 120ms ease-out, transform 220ms var(--spring); }
-.collapse[data-open] > .collapse-inner { opacity: 1; transform: none; transition: opacity 200ms ease-out 40ms, transform 260ms var(--spring); }
+.vaak-collapse { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 220ms var(--spring); }
+.vaak-collapse[data-open] { grid-template-rows: 1fr; transition-duration: 260ms; }
+.vaak-collapse-inner { min-height: 0; overflow: hidden; opacity: 0; transform: translateY(-4px); transition: opacity 120ms ease-out, transform 220ms var(--spring); }
+.vaak-collapse[data-open] > .vaak-collapse-inner { opacity: 1; transform: none; transition: opacity 200ms ease-out 40ms, transform 260ms var(--spring); }

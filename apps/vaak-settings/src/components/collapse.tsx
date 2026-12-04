@@ -3,8 +3,8 @@
 // mounted so closing animates too; while closed it is inert (no focus, no screen reader).
 export function Collapse({ open, children }: { open: boolean; children: React.ReactNode }) {
   return (
-    <div className="collapse" data-open={open || undefined} inert={!open}>
-      <div className="collapse-inner">{children}</div>
+    <div className="vaak-collapse" data-open={open || undefined} inert={!open}>
+      <div className="vaak-collapse-inner">{children}</div>
     </div>
   );
 }

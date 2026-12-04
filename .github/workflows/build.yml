@@ -1,0 +1,56 @@
+name: Build & Test vaak
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  windows-daemon:
+    name: Windows daemon (vaak.exe)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Run workspace tests
+        run: cargo test --workspace
+
+      - name: Build vaak.exe (release)
+        run: cargo build --release --bin vaak
+
+      - name: Upload vaak.exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: vaak-windows-x64
+          path: target/release/vaak.exe
+          if-no-files-found: error
+
+  settings-ui:
+    name: Settings UI (vaak-settings)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/vaak-settings
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: apps/vaak-settings/pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck and build
+        run: pnpm build

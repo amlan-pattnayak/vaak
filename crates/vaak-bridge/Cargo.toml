@@ -1,0 +1,16 @@
+[package]
+name = "vaak-bridge"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "vaak-bridge"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+rmpv = "1.3"
+serde.workspace = true
+serde_json.workspace = true
+vaak-bridge-proto = { path = "../vaak-bridge-proto" }

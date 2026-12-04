@@ -272,6 +272,7 @@ async fn run_daemon(root: &Path) -> Result<()> {
     use vaak_win32::hotkey::Win32HotkeyProvider;
     use vaak_win32::hud::Win32PillHud;
     use vaak_win32::ipc_server::{run_ipc_server, IpcCommand, IpcServerHandles};
+    use vaak_win32::wsl_bridge::WslBridgeClient;
 
     let mut cfg = VaakConfig::load(&root.join("config.toml"))?;
     let mut dict = DictionaryConfig::load(&root.join("dictionary.toml")).unwrap_or_default();
@@ -287,7 +288,14 @@ async fn run_daemon(root: &Path) -> Result<()> {
     let audio = Arc::new(WasapiAudioCapture::new());
     let ctx_detector = Win32ContextDetector;
     let injector = Win32ClipboardInjector;
+    let wsl_bridge = Arc::new(WslBridgeClient::new("Ubuntu"));
     let hotkeys = Arc::new(Win32HotkeyProvider::new(cfg.hotkeys.double_tap_ms));
+
+    // Probe WSL bridge in background at startup so status reflects connectivity immediately.
+    let wsl_probe = Arc::clone(&wsl_bridge);
+    tokio::task::spawn_blocking(move || {
+        let _ = wsl_probe.get_context();
+    });
 
     let (hk_tx, hk_rx) = unbounded::<HotkeyEvent>();
     hotkeys.start(hk_tx)?;
@@ -420,7 +428,11 @@ async fn run_daemon(root: &Path) -> Result<()> {
                             },
                             cloud: cfg.byok.groq.enabled
                                 && (cfg.stt.provider == "groq" || cfg.llm.provider == "groq"),
-                            wsl: "not-set-up".to_string(),
+                            wsl: if wsl_bridge.is_connected() {
+                                "connected".to_string()
+                            } else {
+                                "not-set-up".to_string()
+                            },
                             gpu,
                             mic: MicStatus {
                                 chosen: if cfg.audio.device == "default" {
@@ -567,6 +579,9 @@ async fn run_daemon(root: &Path) -> Result<()> {
                         }
                         last_activity = Instant::now();
                         active_ctx = ctx_detector.detect().unwrap_or_default();
+                        if active_ctx.kind == vaak_core::ports::TargetKind::TerminalWsl {
+                            active_ctx.wsl = wsl_bridge.get_context();
+                        }
                         active_structured = structured_override;
                         let mode = resolve_mode(
                             &modes,
@@ -770,7 +785,20 @@ async fn run_daemon(root: &Path) -> Result<()> {
                         let llm_ms = t_llm.elapsed().as_millis();
 
                         let auto_send = effective_auto_send(cfg.general.dictate_and_send, mode);
-                        let outcome = injector.inject(&final_text, &active_ctx, auto_send)?;
+                        let outcome = if active_ctx.kind == vaak_core::ports::TargetKind::TerminalWsl
+                            && active_ctx.wsl.as_ref().is_some_and(|w| w.in_tmux)
+                        {
+                            let pane_id = active_ctx.wsl.as_ref().and_then(|w| w.pane_id.clone());
+                            match wsl_bridge.inject_text(pane_id, &final_text, auto_send) {
+                                Ok(method) => InjectOutcome::Injected { method },
+                                Err(e) => {
+                                    eprintln!("[WARN] WSL bridge inject failed ({e}); falling back to clipboard");
+                                    injector.inject(&final_text, &active_ctx, auto_send)?
+                                }
+                            }
+                        } else {
+                            injector.inject(&final_text, &active_ctx, auto_send)?
+                        };
                         let total_ms = t_all.elapsed().as_millis() as u64;
 
                         let (app, kind) = friendly_app_name(&active_ctx);

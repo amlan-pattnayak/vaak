@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/vaak-bridge",
     "crates/vaak-bridge-proto",
     "crates/vaak-core",
     "crates/vaak-win32",

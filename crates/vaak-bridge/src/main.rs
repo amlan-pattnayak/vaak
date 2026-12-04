@@ -1,0 +1,451 @@
+use std::collections::HashSet;
+use std::io::{self, BufRead, Write};
+use std::path::Path;
+use std::process::{Command, Stdio};
+
+use anyhow::{anyhow, Context, Result};
+use vaak_bridge_proto::{
+    BridgeMethod, BridgeRequest, BridgeResponse, BridgeResult, InjectParams, NvimNormalPolicy,
+    WslContext,
+};
+
+fn main() -> Result<()> {
+    let stdin = io::stdin();
+    let stdout = io::stdout();
+    let mut out = io::BufWriter::new(stdout.lock());
+
+    for line in stdin.lock().lines() {
+        let line = match line {
+            Ok(l) => l,
+            Err(_) => break,
+        };
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+
+        let resp = match serde_json::from_str::<BridgeRequest>(trimmed) {
+            Ok(req) => handle_request(req),
+            Err(e) => BridgeResponse {
+                id: 0,
+                result: None,
+                error: Some(format!("invalid request JSON: {e}")),
+            },
+        };
+
+        serde_json::to_writer(&mut out, &resp)?;
+        out.write_all(b"\n")?;
+        out.flush()?;
+    }
+
+    Ok(())
+}
+
+fn handle_request(req: BridgeRequest) -> BridgeResponse {
+    match req.call {
+        BridgeMethod::GetContext => match get_context() {
+            Ok(ctx) => BridgeResponse {
+                id: req.id,
+                result: Some(BridgeResult::Context(ctx)),
+                error: None,
+            },
+            Err(e) => BridgeResponse {
+                id: req.id,
+                result: None,
+                error: Some(e.to_string()),
+            },
+        },
+        BridgeMethod::InjectText(params) => match inject_text(&params) {
+            Ok(method) => BridgeResponse {
+                id: req.id,
+                result: Some(BridgeResult::Injected { method }),
+                error: None,
+            },
+            Err(e) => BridgeResponse {
+                id: req.id,
+                result: None,
+                error: Some(e.to_string()),
+            },
+        },
+    }
+}
+
+/// Queries the currently active tmux pane, foreground leaf process, git repo terms, and Neovim mode.
+fn get_context() -> Result<WslContext> {
+    let out = Command::new("tmux")
+        .args([
+            "display-message",
+            "-p",
+            "#{pane_id}\t#{pane_pid}\t#{pane_current_command}\t#{pane_current_path}",
+        ])
+        .output();
+
+    let Ok(out) = out else {
+        return Ok(WslContext::default());
+    };
+    if !out.status.success() {
+        return Ok(WslContext::default());
+    }
+
+    let raw = String::from_utf8_lossy(&out.stdout);
+    let parts: Vec<&str> = raw.trim_end_matches('\n').split('\t').collect();
+    if parts.len() < 4 || parts[0].is_empty() {
+        return Ok(WslContext::default());
+    }
+
+    let pane_id = parts[0].to_string();
+    let pane_pid: u32 = parts[1].parse().unwrap_or(0);
+    let pane_cmd = parts[2].to_string();
+    let cwd = parts[3].to_string();
+
+    let (leaf_pid, leaf_cmd) = if pane_pid > 0 {
+        find_leaf_process(pane_pid).unwrap_or((pane_pid, pane_cmd.clone()))
+    } else {
+        (0, pane_cmd.clone())
+    };
+
+    let (git_branch, repo_terms) = harvest_git_context(&cwd);
+
+    let (nvim_socket, nvim_mode) = if leaf_cmd.eq_ignore_ascii_case("nvim")
+        || pane_cmd.eq_ignore_ascii_case("nvim")
+    {
+        if let Some(sock) = find_nvim_socket(leaf_pid) {
+            let mode = nvim_get_mode(&sock).ok();
+            (Some(sock), mode)
+        } else {
+            (None, None)
+        }
+    } else {
+        (None, None)
+    };
+
+    Ok(WslContext {
+        in_tmux: true,
+        pane_id: Some(pane_id),
+        leaf_command: Some(leaf_cmd),
+        shell: Some(pane_cmd),
+        cwd: Some(cwd),
+        git_branch,
+        repo_terms,
+        nvim_socket,
+        nvim_mode,
+    })
+}
+
+/// Walks `/proc/<pid>/task/<pid>/children` to find the deepest foreground process and its command name.
+fn find_leaf_process(root_pid: u32) -> Option<(u32, String)> {
+    #[cfg(unix)]
+    {
+        let mut current = root_pid;
+        for _ in 0..16 {
+            let children_path = format!("/proc/{current}/task/{current}/children");
+            let Ok(raw) = std::fs::read_to_string(&children_path) else {
+                break;
+            };
+            let next = raw
+                .split_whitespace()
+                .filter_map(|s| s.parse::<u32>().ok())
+                .last();
+            match next {
+                Some(child) if child != current => current = child,
+                _ => break,
+            }
+        }
+        let name = read_proc_command(current)?;
+        Some((current, name))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = root_pid;
+        None
+    }
+}
+
+#[cfg(unix)]
+fn read_proc_command(pid: u32) -> Option<String> {
+    let cmdline = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+    let args: Vec<String> = cmdline
+        .split(|&b| b == 0)
+        .filter(|s| !s.is_empty())
+        .map(|s| String::from_utf8_lossy(s).to_string())
+        .collect();
+    if args.is_empty() {
+        return std::fs::read_to_string(format!("/proc/{pid}/comm"))
+            .ok()
+            .map(|s| s.trim().to_string());
+    }
+    let first = Path::new(&args[0])
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or(&args[0])
+        .to_string();
+
+    // Distinguish `claude`, `codex`, `herdr`, etc. when launched via `node` or `python`.
+    if matches!(first.as_str(), "node" | "nodejs" | "bun" | "deno" | "python" | "python3") {
+        for arg in args.iter().skip(1) {
+            if arg.starts_with('-') {
+                continue;
+            }
+            if let Some(stem) = Path::new(arg).file_name().and_then(|s| s.to_str()) {
+                let lower = stem.to_ascii_lowercase();
+                if lower.contains("claude") {
+                    return Some("claude".to_string());
+                }
+                if lower.contains("codex") {
+                    return Some("codex".to_string());
+                }
+                if lower.contains("herdr") {
+                    return Some("herdr".to_string());
+                }
+                return Some(stem.to_string());
+            }
+        }
+    }
+    Some(first)
+}
+
+fn harvest_git_context(cwd: &str) -> (Option<String>, Vec<String>) {
+    if cwd.is_empty() {
+        return (None, Vec::new());
+    }
+    let branch = Command::new("git")
+        .args(["-C", cwd, "branch", "--show-current"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    let mut seen = HashSet::new();
+    let mut terms = Vec::new();
+
+    if let Ok(out) = Command::new("git")
+        .args(["-C", cwd, "status", "--short"])
+        .output()
+    {
+        if out.status.success() {
+            let text = String::from_utf8_lossy(&out.stdout);
+            for line in text.lines() {
+                if let Some(path_str) = line.get(3..) {
+                    let path_str = path_str.trim().trim_matches('"');
+                    if let Some(fname) = Path::new(path_str).file_name().and_then(|s| s.to_str()) {
+                        if seen.insert(fname.to_string()) {
+                            terms.push(fname.to_string());
+                            if terms.len() >= 15 {
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    (branch, terms)
+}
+
+fn find_nvim_socket(pid: u32) -> Option<String> {
+    #[cfg(unix)]
+    {
+        let mut candidates = Vec::new();
+        if let Ok(xdg) = std::env::var("XDG_RUNTIME_DIR") {
+            if pid > 0 {
+                candidates.push(format!("{xdg}/nvim.{pid}.0"));
+            }
+            if let Ok(entries) = std::fs::read_dir(&xdg) {
+                for e in entries.flatten() {
+                    let name = e.file_name().to_string_lossy().to_string();
+                    if name.starts_with("nvim.") && name.ends_with(".0") {
+                        candidates.push(e.path().to_string_lossy().to_string());
+                    }
+                }
+            }
+        }
+        for c in candidates {
+            if Path::new(&c).exists() {
+                return Some(c);
+            }
+        }
+        None
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = pid;
+        None
+    }
+}
+
+#[cfg(unix)]
+fn nvim_rpc_call(socket: &str, method: &str, params: Vec<rmpv::Value>) -> Result<rmpv::Value> {
+    use std::os::unix::net::UnixStream;
+    use std::time::Duration;
+
+    let mut stream =
+        UnixStream::connect(socket).with_context(|| format!("failed to connect to {socket}"))?;
+    stream.set_read_timeout(Some(Duration::from_millis(800)))?;
+    stream.set_write_timeout(Some(Duration::from_millis(800)))?;
+
+    // MessagePack-RPC request: [type=0, msgid=1, method, params]
+    let req = rmpv::Value::Array(vec![
+        rmpv::Value::from(0u64),
+        rmpv::Value::from(1u64),
+        rmpv::Value::from(method),
+        rmpv::Value::Array(params),
+    ]);
+    rmpv::encode::write_value(&mut stream, &req)?;
+    stream.flush()?;
+
+    // Read response: [type=1, msgid=1, error, result]
+    let resp = rmpv::decode::read_value(&mut stream)?;
+    let arr = resp
+        .as_array()
+        .ok_or_else(|| anyhow!("unexpected nvim RPC response"))?;
+    if arr.len() < 4 {
+        return Err(anyhow!("short nvim RPC response"));
+    }
+    if !arr[2].is_nil() {
+        return Err(anyhow!("nvim RPC error: {:?}", arr[2]));
+    }
+    Ok(arr[3].clone())
+}
+
+#[cfg(not(unix))]
+fn nvim_rpc_call(_socket: &str, _method: &str, _params: Vec<rmpv::Value>) -> Result<rmpv::Value> {
+    Err(anyhow!("nvim RPC requires Unix domain sockets"))
+}
+
+fn nvim_get_mode(socket: &str) -> Result<String> {
+    let val = nvim_rpc_call(socket, "nvim_get_mode", vec![])?;
+    if let Some(map) = val.as_map() {
+        for (k, v) in map {
+            if k.as_str() == Some("mode") {
+                if let Some(m) = v.as_str() {
+                    return Ok(m.to_string());
+                }
+            }
+        }
+    }
+    Err(anyhow!("nvim_get_mode missing mode field"))
+}
+
+fn inject_text(params: &InjectParams) -> Result<String> {
+    // 1. Check if active tmux pane is Neovim with a live RPC socket.
+    let ctx = get_context().unwrap_or_default();
+    if let Some(sock) = ctx.nvim_socket.as_deref() {
+        let mode = nvim_get_mode(sock).unwrap_or_else(|_| "i".to_string());
+        let is_insert_like = mode.starts_with('i') || mode.starts_with('R') || mode.starts_with('t');
+        if is_insert_like {
+            nvim_rpc_call(
+                sock,
+                "nvim_paste",
+                vec![
+                    rmpv::Value::from(params.text.as_str()),
+                    rmpv::Value::from(true),
+                    rmpv::Value::from(-1i64),
+                ],
+            )?;
+            return Ok("nvim_paste".to_string());
+        }
+
+        match params.nvim_normal_policy {
+            NvimNormalPolicy::Put => {
+                let lines: Vec<rmpv::Value> = params
+                    .text
+                    .split('\n')
+                    .map(|l| rmpv::Value::from(l))
+                    .collect();
+                nvim_rpc_call(
+                    sock,
+                    "nvim_put",
+                    vec![
+                        rmpv::Value::Array(lines),
+                        rmpv::Value::from("c"),
+                        rmpv::Value::from(true),
+                        rmpv::Value::from(true),
+                    ],
+                )?;
+                return Ok("nvim_put".to_string());
+            }
+            NvimNormalPolicy::AutoInsert => {
+                nvim_rpc_call(
+                    sock,
+                    "nvim_feedkeys",
+                    vec![
+                        rmpv::Value::from("a"),
+                        rmpv::Value::from("n"),
+                        rmpv::Value::from(false),
+                    ],
+                )?;
+                nvim_rpc_call(
+                    sock,
+                    "nvim_paste",
+                    vec![
+                        rmpv::Value::from(params.text.as_str()),
+                        rmpv::Value::from(true),
+                        rmpv::Value::from(-1i64),
+                    ],
+                )?;
+                return Ok("nvim_auto_insert_paste".to_string());
+            }
+            NvimNormalPolicy::YankOnly => {
+                nvim_rpc_call(
+                    sock,
+                    "nvim_call_function",
+                    vec![
+                        rmpv::Value::from("setreg"),
+                        rmpv::Value::Array(vec![
+                            rmpv::Value::from("+"),
+                            rmpv::Value::from(params.text.as_str()),
+                        ]),
+                    ],
+                )?;
+                return Ok("nvim_yank".to_string());
+            }
+        }
+    }
+
+    // 2. Otherwise inject into tmux pane using a dedicated named buffer + bracketed paste (-p).
+    let pane_id = params
+        .pane_id
+        .as_deref()
+        .or(ctx.pane_id.as_deref())
+        .ok_or_else(|| anyhow!("no active tmux pane_id for injection"))?;
+
+    let mut load = Command::new("tmux")
+        .args(["load-buffer", "-b", "vaak", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .context("failed to spawn tmux load-buffer")?;
+
+    if let Some(mut stdin) = load.stdin.take() {
+        stdin.write_all(params.text.as_bytes())?;
+    }
+    let load_out = load.wait_with_output()?;
+    if !load_out.status.success() {
+        return Err(anyhow!(
+            "tmux load-buffer failed: {}",
+            String::from_utf8_lossy(&load_out.stderr)
+        ));
+    }
+
+    let paste_out = Command::new("tmux")
+        .args(["paste-buffer", "-p", "-d", "-b", "vaak", "-t", pane_id])
+        .output()
+        .context("failed to run tmux paste-buffer")?;
+    if !paste_out.status.success() {
+        return Err(anyhow!(
+            "tmux paste-buffer failed: {}",
+            String::from_utf8_lossy(&paste_out.stderr)
+        ));
+    }
+
+    if params.auto_send {
+        let _ = Command::new("tmux")
+            .args(["send-keys", "-t", pane_id, "Enter"])
+            .status();
+    }
+
+    Ok("tmux_paste".to_string())
+}

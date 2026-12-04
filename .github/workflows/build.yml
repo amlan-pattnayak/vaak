@@ -32,6 +32,34 @@ jobs:
           path: target/release/vaak.exe
           if-no-files-found: error
 
+  linux-bridge:
+    name: Linux WSL2 bridge (vaak-bridge)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install musl-tools
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+
+      - name: Test vaak-core and vaak-bridge
+        run: cargo test -p vaak-core -p vaak-bridge-proto -p vaak-bridge
+
+      - name: Build static vaak-bridge
+        run: cargo build --release --target x86_64-unknown-linux-musl --bin vaak-bridge
+
+      - name: Upload vaak-bridge
+        uses: actions/upload-artifact@v4
+        with:
+          name: vaak-bridge-linux-x64
+          path: target/x86_64-unknown-linux-musl/release/vaak-bridge
+          if-no-files-found: error
+
   settings-ui:
     name: Settings UI (vaak-settings)
     runs-on: ubuntu-latest

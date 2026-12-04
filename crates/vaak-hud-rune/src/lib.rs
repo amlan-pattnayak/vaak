@@ -232,7 +232,7 @@ mod win {
         target_rms_bits: Arc<AtomicU32>,
         show_app: AtomicBool,
         show_mode: AtomicBool,
-        app_handle: AppHandle,
+        app_handle: AppHandle<Host>,
     }
 
     impl RunePillHud {

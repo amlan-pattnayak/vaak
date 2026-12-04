@@ -8,6 +8,7 @@ members = [
     "crates/vaak-win32",
     "crates/vaak-cli",
 ]
+exclude = ["apps/vaak-settings/src-tauri"]
 
 [workspace.package]
 version = "0.1.0"

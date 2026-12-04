@@ -57,6 +57,24 @@ pub fn resample_linear(input: &[f32], src_rate: u32, dst_rate: u32) -> Vec<f32> 
     out
 }
 
+/// Lists available Windows WASAPI input device names.
+#[cfg(windows)]
+pub fn list_input_devices() -> Vec<String> {
+    let host = cpal::default_host();
+    match host.input_devices() {
+        Ok(devs) => devs.filter_map(|d| d.name().ok()).collect(),
+        Err(_) => Vec::new(),
+    }
+}
+
+/// Returns the current default Windows input device name, if available.
+#[cfg(windows)]
+pub fn default_input_device_name() -> Option<String> {
+    cpal::default_host()
+        .default_input_device()
+        .and_then(|d| d.name().ok())
+}
+
 /// Persistent warm WASAPI capture: opens the mic stream once on a dedicated thread so
 /// `start_recording()` and `stop_recording()` are instant (< 1 ms, zero device wake-up lag).
 #[cfg(windows)]
@@ -64,6 +82,7 @@ pub struct WasapiAudioCapture {
     capturing: Arc<AtomicBool>,
     samples: Arc<Mutex<Vec<f32>>>,
     rms_cb: Arc<Mutex<Option<Box<dyn Fn(f32) + Send>>>>,
+    level_tx: tokio::sync::broadcast::Sender<f32>,
     src_rate: u32,
 }
 
@@ -73,10 +92,12 @@ impl WasapiAudioCapture {
         let capturing = Arc::new(AtomicBool::new(false));
         let samples: Arc<Mutex<Vec<f32>>> = Arc::new(Mutex::new(Vec::with_capacity(48_000 * 15)));
         let rms_cb: Arc<Mutex<Option<Box<dyn Fn(f32) + Send>>>> = Arc::new(Mutex::new(None));
+        let (level_tx, _) = tokio::sync::broadcast::channel::<f32>(32);
 
         let cap_flag = Arc::clone(&capturing);
         let samples_cb = Arc::clone(&samples);
         let rms_slot = Arc::clone(&rms_cb);
+        let level_tx_cb = level_tx.clone();
         let (rate_tx, rate_rx) = bounded::<Result<u32>>(1);
 
         thread::spawn(move || {
@@ -99,11 +120,22 @@ impl WasapiAudioCapture {
                 };
 
                 let push_mono = move |mono: &[f32]| {
-                    if !cap_flag.load(Ordering::Relaxed) || mono.is_empty() {
+                    if mono.is_empty() {
+                        return;
+                    }
+                    let is_cap = cap_flag.load(Ordering::Relaxed);
+                    let has_monitors = level_tx_cb.receiver_count() > 0;
+                    if !is_cap && !has_monitors {
                         return;
                     }
                     let rms =
                         (mono.iter().map(|s| s * s).sum::<f32>() / mono.len() as f32).sqrt();
+                    if has_monitors {
+                        let _ = level_tx_cb.send(rms);
+                    }
+                    if !is_cap {
+                        return;
+                    }
                     if let Ok(guard) = rms_slot.try_lock() {
                         if let Some(cb) = guard.as_ref() {
                             cb(rms);
@@ -199,8 +231,13 @@ impl WasapiAudioCapture {
             capturing,
             samples,
             rms_cb,
+            level_tx,
             src_rate,
         }
+    }
+
+    pub fn subscribe_levels(&self) -> tokio::sync::broadcast::Receiver<f32> {
+        self.level_tx.subscribe()
     }
 }
 

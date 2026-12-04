@@ -3,6 +3,7 @@ pub mod clipboard;
 pub mod context;
 pub mod hotkey;
 pub mod hud;
+pub mod ipc_server;
 
 use vaak_core::ports::TargetKind;
 

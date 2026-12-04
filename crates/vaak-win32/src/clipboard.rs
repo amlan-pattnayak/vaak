@@ -196,9 +196,9 @@ impl TextInjector for Win32ClipboardInjector {
         }
 
         let method = if is_terminal {
-            "win32_clipboard_ctrl_shift_v"
+            "win32_clipboard_ctrl_shift_v".to_string()
         } else {
-            "win32_clipboard_ctrl_v"
+            "win32_clipboard_ctrl_v".to_string()
         };
         Ok(InjectOutcome::Injected { method })
     }

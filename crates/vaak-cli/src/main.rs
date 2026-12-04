@@ -6,7 +6,6 @@ use std::time::{Duration, Instant};
 use anyhow::Result;
 use vaak_core::config::{load_modes, resolve_mode, DictionaryConfig, VaakConfig};
 use vaak_core::pipeline::{effective_auto_send, format_target_badge, prepare_cleanup_stage};
-use vaak_core::ring_buffer::RingBuffer;
 use vaak_core::sidecar::SidecarManager;
 use vaak_core::wav::{encode_wav_16khz, trim_silence, TARGET_SAMPLE_RATE};
 
@@ -35,6 +34,40 @@ fn check_gpu() -> String {
     }
 }
 
+#[cfg(windows)]
+fn query_gpu_status() -> Option<vaak_core::ipc::GpuStatus> {
+    use std::os::windows::process::CommandExt;
+    use vaak_core::ipc::{GpuPart, GpuStatus};
+
+    let out = Command::new("nvidia-smi")
+        .creation_flags(0x0800_0000)
+        .args([
+            "--query-gpu=name,memory.total,memory.used",
+            "--format=csv,noheader,nounits",
+        ])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let line = String::from_utf8_lossy(&out.stdout);
+    let parts: Vec<&str> = line.trim().split(',').map(|s| s.trim()).collect();
+    if parts.len() < 3 {
+        return None;
+    }
+    let name = parts[0].to_string();
+    let total_mb = parts[1].parse::<u64>().ok()?;
+    let used_mb = parts[2].parse::<u64>().unwrap_or(0);
+    Some(GpuStatus {
+        name,
+        total_mb,
+        parts: vec![GpuPart {
+            label: "In use".to_string(),
+            mb: used_mb,
+        }],
+    })
+}
+
 fn run_doctor(root: &Path) -> Result<()> {
     println!("vaak doctor — config root: {}\n", root.display());
     println!("[GPU]    {}", check_gpu());
@@ -48,16 +81,32 @@ fn run_doctor(root: &Path) -> Result<()> {
             println!(
                 "[Bins]   {}  whisper-server={} | llama-server={}",
                 if w_bin && l_bin { "PASS" } else { "WARN" },
-                if w_bin { "present" } else { "missing (run scripts/fetch-sidecars.ps1)" },
-                if l_bin { "present" } else { "missing (run scripts/fetch-sidecars.ps1)" },
+                if w_bin {
+                    "present"
+                } else {
+                    "missing (run scripts/fetch-sidecars.ps1)"
+                },
+                if l_bin {
+                    "present"
+                } else {
+                    "missing (run scripts/fetch-sidecars.ps1)"
+                },
             );
             let stt_ok = root.join(&cfg.stt.local_model).exists();
             let llm_ok = root.join(&cfg.llm.local_model).exists();
             println!(
                 "[Models] {}  whisper={} | llm={}",
                 if stt_ok && llm_ok { "PASS" } else { "WARN" },
-                if stt_ok { "present" } else { "missing (run scripts/fetch-models.ps1)" },
-                if llm_ok { "present" } else { "missing (run scripts/fetch-models.ps1)" },
+                if stt_ok {
+                    "present"
+                } else {
+                    "missing (run scripts/fetch-models.ps1)"
+                },
+                if llm_ok {
+                    "present"
+                } else {
+                    "missing (run scripts/fetch-models.ps1)"
+                },
             );
             println!(
                 "[BYOK]   INFO  groq.enabled={} (local-only default)",
@@ -99,10 +148,15 @@ async fn run_test_record(root: &Path) -> Result<()> {
     let cfg = VaakConfig::load(&root.join("config.toml"))?;
     let dict = DictionaryConfig::load(&root.join("dictionary.toml")).unwrap_or_default();
     let modes = load_modes(&root.join("modes"))?;
-    let mode = resolve_mode(&modes, &cfg.general.default_mode, &TargetContext::default(), false)
-        .expect("at least one mode profile");
+    let mode = resolve_mode(
+        &modes,
+        &cfg.general.default_mode,
+        &TargetContext::default(),
+        false,
+    )
+    .expect("at least one mode profile");
 
-    println!("Starting local whisper-server + llama-server...");
+    println!("Starting local whisper-server (+ llama-server if configured)...");
     let sidecars = SidecarManager::start(&cfg, root)?;
     sidecars.wait_ready(Duration::from_secs(45)).await?;
     println!("Sidecars ready! Speak now for 5 seconds...");
@@ -115,7 +169,10 @@ async fn run_test_record(root: &Path) -> Result<()> {
     let t0 = Instant::now();
     let trimmed = trim_silence(&raw_pcm, TARGET_SAMPLE_RATE, 0.008);
     if trimmed.len() < (TARGET_SAMPLE_RATE as usize / 4) {
-        println!("No speech detected above threshold (captured {} samples).", raw_pcm.len());
+        println!(
+            "No speech detected above threshold (captured {} samples).",
+            raw_pcm.len()
+        );
         return Ok(());
     }
     let wav = encode_wav_16khz(&trimmed);
@@ -123,26 +180,76 @@ async fn run_test_record(root: &Path) -> Result<()> {
 
     let t_stt = Instant::now();
     let prime = dict.build_whisper_prompt(&[]);
-    let raw_text = sidecars.transcribe_wav(wav, &prime).await?;
+    let raw_text = if cfg.byok.groq.enabled && cfg.stt.provider == "groq" {
+        sidecars.transcribe_groq(&cfg, wav, &prime).await?
+    } else {
+        sidecars.transcribe_wav(wav, &prime).await?
+    };
     let stt_ms = t_stt.elapsed().as_millis();
 
     let (tier0_text, run_llm) = prepare_cleanup_stage(&raw_text, &cfg, &dict, mode)?;
 
     let t_llm = Instant::now();
     let final_text = if run_llm && !tier0_text.is_empty() {
-        sidecars
-            .cleanup_text(&mode.prompt.system, &dict.whisper_prime.terms, &tier0_text)
-            .await?
+        if cfg.byok.groq.enabled && cfg.llm.provider == "groq" {
+            sidecars
+                .cleanup_groq(&cfg, &mode.prompt.system, &dict.whisper_prime.terms, &tier0_text)
+                .await?
+        } else {
+            sidecars
+                .cleanup_text(&mode.prompt.system, &dict.whisper_prime.terms, &tier0_text)
+                .await?
+        }
     } else {
         tier0_text.clone()
     };
     let llm_ms = t_llm.elapsed().as_millis();
 
     println!("\n--- vaak test-record ---");
-    println!("Raw Whisper ({stt_ms} ms): {raw_text}");
-    println!("Tier 0:               {tier0_text}");
-    println!("Final ({llm_ms} ms, total {} ms): {final_text}", vad_ms + stt_ms + llm_ms);
+    println!("Raw STT ({stt_ms} ms): {raw_text}");
+    println!("Tier 0:              {tier0_text}");
+    println!(
+        "Final ({llm_ms} ms, total {} ms): {final_text}",
+        vad_ms + stt_ms + llm_ms
+    );
     Ok(())
+}
+
+#[cfg(windows)]
+fn friendly_app_name(ctx: &vaak_core::ports::TargetContext) -> (String, String) {
+    let lower = ctx.process_name.to_ascii_lowercase();
+    if ctx.kind == vaak_core::ports::TargetKind::TerminalWsl {
+        let name = if lower.contains("wezterm") {
+            "WezTerm"
+        } else if lower.contains("windowsterminal") {
+            "Windows Terminal"
+        } else {
+            ctx.process_name.trim_end_matches(".exe")
+        };
+        return (name.to_string(), "terminal".to_string());
+    }
+    let kind = if lower.contains("chrome") || lower.contains("msedge") || lower.contains("firefox")
+    {
+        "browser"
+    } else if lower.contains("slack") || lower.contains("discord") || lower.contains("teams") {
+        "chat"
+    } else {
+        "editor"
+    };
+    let stem = ctx
+        .process_name
+        .trim_end_matches(".exe")
+        .trim_end_matches(".EXE");
+    let app = if stem.is_empty() {
+        "Windows".to_string()
+    } else {
+        let mut chars = stem.chars();
+        match chars.next() {
+            Some(c) => c.to_uppercase().collect::<String>() + chars.as_str(),
+            None => "Windows".to_string(),
+        }
+    };
+    (app, kind.to_string())
 }
 
 #[cfg(windows)]
@@ -150,40 +257,75 @@ async fn run_daemon(root: &Path) -> Result<()> {
     use std::sync::Arc;
 
     use crossbeam_channel::unbounded;
+    use tokio::sync::mpsc;
+    use vaak_core::history::{new_record_id, now_iso_utc, DictationRecord, HistoryStore};
+    use vaak_core::ipc::{
+        CleanupStatus, DaemonStatus, IpcMessage, IpcRequest, MicStatus, SpeechStatus,
+    };
     use vaak_core::ports::{
         AudioCapture, ContextDetector, HotkeyEvent, HotkeyProvider, HudOverlay, HudState,
         InjectOutcome, TargetContext, TextInjector,
     };
-    use vaak_win32::audio::WasapiAudioCapture;
+    use vaak_win32::audio::{default_input_device_name, WasapiAudioCapture};
     use vaak_win32::clipboard::Win32ClipboardInjector;
     use vaak_win32::context::Win32ContextDetector;
     use vaak_win32::hotkey::Win32HotkeyProvider;
     use vaak_win32::hud::Win32PillHud;
+    use vaak_win32::ipc_server::{run_ipc_server, IpcCommand, IpcServerHandles};
 
-    let cfg = VaakConfig::load(&root.join("config.toml"))?;
-    let dict = DictionaryConfig::load(&root.join("dictionary.toml")).unwrap_or_default();
-    let modes = load_modes(&root.join("modes"))?;
+    let mut cfg = VaakConfig::load(&root.join("config.toml"))?;
+    let mut dict = DictionaryConfig::load(&root.join("dictionary.toml")).unwrap_or_default();
+    let mut modes = load_modes(&root.join("modes"))?;
 
     let hud = Arc::new(Win32PillHud::spawn());
     hud.set_state(HudState::WarmingGpu);
 
-    println!("Booting vaak local GPU sidecars (whisper-server + llama-server)...");
-    let sidecars = SidecarManager::start(&cfg, root)?;
+    println!("Booting vaak sidecars...");
+    let mut sidecars = SidecarManager::start(&cfg, root)?;
     sidecars.wait_ready(Duration::from_secs(45)).await?;
 
-    let audio = WasapiAudioCapture::new();
+    let audio = Arc::new(WasapiAudioCapture::new());
     let ctx_detector = Win32ContextDetector;
     let injector = Win32ClipboardInjector;
-    let hotkeys = Win32HotkeyProvider::new(cfg.hotkeys.double_tap_ms);
+    let hotkeys = Arc::new(Win32HotkeyProvider::new(cfg.hotkeys.double_tap_ms));
 
     let (hk_tx, hk_rx) = unbounded::<HotkeyEvent>();
     hotkeys.start(hk_tx)?;
 
-    let mut history: RingBuffer<String> = RingBuffer::new(cfg.general.history_limit);
+    // Forward crossbeam hotkey events into a tokio mpsc channel so the daemon can select! cleanly.
+    let (ev_tx, mut ev_rx) = mpsc::channel::<HotkeyEvent>(32);
+    std::thread::spawn(move || {
+        while let Ok(ev) = hk_rx.recv() {
+            if ev_tx.blocking_send(ev).is_err() {
+                break;
+            }
+        }
+    });
+
+    // Start the Windows named-pipe IPC server for `vaak-settings.exe`.
+    let (ipc_tx, mut ipc_rx) = mpsc::channel::<IpcCommand>(32);
+    let audio_ipc = Arc::clone(&audio);
+    let hk_ipc_keys = Arc::clone(&hotkeys);
+    let hk_ipc_cap = Arc::clone(&hotkeys);
+    let ipc_handles = Arc::new(IpcServerHandles {
+        cmd_tx: ipc_tx,
+        level_rx_factory: Arc::new(move || audio_ipc.subscribe_levels()),
+        key_rx_factory: Arc::new(move || hk_ipc_keys.subscribe_keys()),
+        set_key_capture: Arc::new(move |en| hk_ipc_cap.set_capture_mode(en)),
+    });
+    tokio::spawn(run_ipc_server(ipc_handles));
+
+    let mut history = HistoryStore::open(
+        root,
+        cfg.general.history_limit,
+        cfg.general.audio_ring_buffer,
+    )?;
     let mut active_ctx = TargetContext::default();
     let mut active_structured = false;
     let mut is_recording = false;
     let mut rec_started = Instant::now();
+    let mut last_activity = Instant::now();
+    let mut idle_tick = tokio::time::interval(Duration::from_secs(60));
 
     hud.set_state(HudState::Done {
         preview: "Ready — hold Right-Alt".to_string(),
@@ -194,207 +336,502 @@ async fn run_daemon(root: &Path) -> Result<()> {
         hud_boot.set_state(HudState::Hidden);
     });
 
-    println!("\nvaak is LIVE (floating pill enabled at bottom-center)!");
+    println!("\nvaak is LIVE (IPC pipe \\\\.\\pipe\\vaak-ipc ready)!");
     println!("  • Hold Right-Alt to dictate (double-tap for hands-free)");
     println!("  • Hold Right-Alt + Shift for structured Agent Prompt mode");
     println!("  • Press Escape to cancel, or Ctrl+C here to quit.\n");
 
     loop {
-        let ev = tokio::task::spawn_blocking({
-            let rx = hk_rx.clone();
-            move || rx.recv()
-        })
-        .await??;
-
-        match ev {
-            HotkeyEvent::StartRecording {
-                structured_override,
-            } => {
-                if is_recording {
-                    continue;
+        tokio::select! {
+            _ = idle_tick.tick() => {
+                let unload_min = cfg.general.idle_unload_minutes;
+                if unload_min > 0
+                    && !is_recording
+                    && last_activity.elapsed() >= Duration::from_secs(unload_min * 60)
+                    && (sidecars.is_whisper_running() || sidecars.is_llama_running())
+                {
+                    println!("[IDLE] Unloading local GPU sidecars after {unload_min}m idle.");
+                    sidecars.unload_idle();
                 }
-                active_ctx = ctx_detector.detect().unwrap_or_default();
-                active_structured = structured_override;
-                let mode = resolve_mode(
-                    &modes,
-                    &cfg.general.default_mode,
-                    &active_ctx,
-                    active_structured,
-                );
-                let badge = format_target_badge(&active_ctx);
-                let mode_label = mode
-                    .map(|m| m.label.clone())
-                    .unwrap_or_else(|| "DEFAULT".to_string());
-                let cloud_active = mode.map(|m| cfg.is_cloud_active(m)).unwrap_or(false);
+            }
+            Some(cmd) = ipc_rx.recv() => {
+                let resp = match cmd.req {
+                    IpcRequest::GetStatus => {
+                        let gpu = query_gpu_status();
+                        let model_path = root.join(&cfg.stt.local_model);
+                        let size_mb = std::fs::metadata(&model_path)
+                            .map(|m| m.len() / (1024 * 1024))
+                            .unwrap_or(580);
+                        let speech_state = if cfg.byok.groq.enabled && cfg.stt.provider == "groq" {
+                            "ready"
+                        } else if !model_path.exists() {
+                            "missing"
+                        } else if sidecars.is_whisper_running() {
+                            "ready"
+                        } else {
+                            "stopped"
+                        };
+                        let mic_name = default_input_device_name();
+                        let mic_connected = mic_name.is_some();
+                        let typical_ms = {
+                            let times: Vec<u64> = history
+                                .records()
+                                .iter()
+                                .take(5)
+                                .map(|r| r.total_ms)
+                                .collect();
+                            if times.is_empty() {
+                                None
+                            } else {
+                                let lo = *times.iter().min().unwrap();
+                                let hi = *times.iter().max().unwrap();
+                                Some([lo, hi])
+                            }
+                        };
+                        IpcMessage::Status(DaemonStatus {
+                            running: true,
+                            paused: hotkeys.is_paused(),
+                            speech: SpeechStatus {
+                                model: cfg
+                                    .stt
+                                    .local_model
+                                    .file_name()
+                                    .and_then(|s| s.to_str())
+                                    .unwrap_or("ggml-large-v3-turbo-q5_0.bin")
+                                    .to_string(),
+                                size_mb,
+                                device: if gpu.is_some() { "GPU".into() } else { "CPU".into() },
+                                state: speech_state.to_string(),
+                                typical_ms,
+                            },
+                            cleanup: CleanupStatus {
+                                provider: cfg.llm.provider.clone(),
+                                model: if cfg.llm.provider == "none" {
+                                    None
+                                } else if cfg.llm.provider == "groq" {
+                                    Some(cfg.byok.groq.llm_model.clone())
+                                } else {
+                                    cfg.llm
+                                        .local_model
+                                        .file_name()
+                                        .and_then(|s| s.to_str())
+                                        .map(String::from)
+                                },
+                            },
+                            cloud: cfg.byok.groq.enabled
+                                && (cfg.stt.provider == "groq" || cfg.llm.provider == "groq"),
+                            wsl: "not-set-up".to_string(),
+                            gpu,
+                            mic: MicStatus {
+                                chosen: if cfg.audio.device == "default" {
+                                    mic_name.unwrap_or_else(|| "System default".to_string())
+                                } else {
+                                    cfg.audio.device.clone()
+                                },
+                                connected: mic_connected,
+                                using_instead: None,
+                            },
+                        })
+                    }
+                    IpcRequest::ReloadConfig => {
+                        match (
+                            VaakConfig::load(&root.join("config.toml")),
+                            DictionaryConfig::load(&root.join("dictionary.toml")),
+                            load_modes(&root.join("modes")),
+                        ) {
+                            (Ok(new_cfg), Ok(new_dict), Ok(new_modes)) => {
+                                hotkeys.set_double_tap_ms(new_cfg.hotkeys.double_tap_ms);
+                                let _ = history.set_limits(
+                                    new_cfg.general.history_limit,
+                                    new_cfg.general.audio_ring_buffer,
+                                );
+                                cfg = new_cfg;
+                                dict = new_dict;
+                                modes = new_modes;
+                                println!("[CFG]  Reloaded config, dictionary, and modes.");
+                                IpcMessage::Ok
+                            }
+                            (Err(e), _, _) | (_, Err(e), _) | (_, _, Err(e)) => IpcMessage::Error {
+                                message: format!("reload failed: {e}"),
+                            },
+                        }
+                    }
+                    IpcRequest::SetPaused { paused } => {
+                        hotkeys.set_paused(paused);
+                        println!("[IPC]  paused={paused}");
+                        IpcMessage::Ok
+                    }
+                    IpcRequest::RestartSpeech => {
+                        match sidecars.restart_speech(&cfg, root) {
+                            Ok(()) => match sidecars.wait_ready(Duration::from_secs(45)).await {
+                                Ok(()) => IpcMessage::Ok,
+                                Err(e) => IpcMessage::Error {
+                                    message: format!("speech restart timed out: {e}"),
+                                },
+                            },
+                            Err(e) => IpcMessage::Error {
+                                message: format!("speech restart failed: {e}"),
+                            },
+                        }
+                    }
+                    IpcRequest::PasteAgain { id } => {
+                        if let Some(rec) = history.get(&id).cloned() {
+                            let ctx = ctx_detector.detect().unwrap_or_default();
+                            match injector.inject(&rec.text, &ctx, false) {
+                                Ok(_) => IpcMessage::Ok,
+                                Err(e) => IpcMessage::Error {
+                                    message: format!("paste failed: {e}"),
+                                },
+                            }
+                        } else {
+                            IpcMessage::Error {
+                                message: format!("dictation {id} not found"),
+                            }
+                        }
+                    }
+                    IpcRequest::Replay { id } => {
+                        match history.read_audio(&id) {
+                            Ok(wav) => {
+                                let prime = dict.build_whisper_prompt(&[]);
+                                let stt_res = if cfg.byok.groq.enabled && cfg.stt.provider == "groq" {
+                                    sidecars.transcribe_groq(&cfg, wav, &prime).await
+                                } else {
+                                    let _ = sidecars.ensure_started(&cfg, root);
+                                    let _ = sidecars.wait_ready(Duration::from_secs(30)).await;
+                                    sidecars.transcribe_wav(wav, &prime).await
+                                };
+                                match stt_res {
+                                    Ok(raw_text) => {
+                                        let ctx = ctx_detector.detect().unwrap_or_default();
+                                        let mode = resolve_mode(
+                                            &modes,
+                                            &cfg.general.default_mode,
+                                            &ctx,
+                                            true,
+                                        );
+                                        let final_text = if let Some(m) = mode {
+                                            let (t0, run_llm) =
+                                                prepare_cleanup_stage(&raw_text, &cfg, &dict, m)
+                                                    .unwrap_or((raw_text.clone(), false));
+                                            if run_llm && !t0.is_empty() {
+                                                if cfg.byok.groq.enabled && cfg.llm.provider == "groq" {
+                                                    sidecars
+                                                        .cleanup_groq(
+                                                            &cfg,
+                                                            &m.prompt.system,
+                                                            &dict.whisper_prime.terms,
+                                                            &t0,
+                                                        )
+                                                        .await
+                                                        .unwrap_or(t0)
+                                                } else {
+                                                    sidecars
+                                                        .cleanup_text(
+                                                            &m.prompt.system,
+                                                            &dict.whisper_prime.terms,
+                                                            &t0,
+                                                        )
+                                                        .await
+                                                        .unwrap_or(t0)
+                                                }
+                                            } else {
+                                                t0
+                                            }
+                                        } else {
+                                            raw_text
+                                        };
+                                        let _ = injector.inject(&final_text, &ctx, false);
+                                        IpcMessage::Ok
+                                    }
+                                    Err(e) => IpcMessage::Error {
+                                        message: format!("replay STT failed: {e}"),
+                                    },
+                                }
+                            }
+                            Err(e) => IpcMessage::Error {
+                                message: format!("replay audio unavailable: {e}"),
+                            },
+                        }
+                    }
+                    IpcRequest::SubscribeLevels | IpcRequest::SubscribeKeys => IpcMessage::Ok,
+                };
+                let _ = cmd.reply.send(resp);
+            }
+            Some(ev) = ev_rx.recv() => {
+                match ev {
+                    HotkeyEvent::StartRecording {
+                        structured_override,
+                    } => {
+                        if is_recording {
+                            continue;
+                        }
+                        last_activity = Instant::now();
+                        active_ctx = ctx_detector.detect().unwrap_or_default();
+                        active_structured = structured_override;
+                        let mode = resolve_mode(
+                            &modes,
+                            &cfg.general.default_mode,
+                            &active_ctx,
+                            active_structured,
+                        );
+                        let badge = format_target_badge(&active_ctx);
+                        let mode_label = mode
+                            .map(|m| m.label.clone())
+                            .unwrap_or_else(|| "DEFAULT".to_string());
+                        let cloud_active = mode.map(|m| cfg.is_cloud_active(m)).unwrap_or(false);
 
-                println!("[REC]  {badge} · {mode_label} ...");
-                hud.set_state(HudState::Listening {
-                    target_badge: badge.clone(),
-                    mode_badge: mode_label.clone(),
-                    cloud_active,
-                    rms: 0.0,
-                });
+                        println!("[REC]  {badge} · {mode_label} ...");
+                        hud.set_state(HudState::Listening {
+                            target_badge: badge.clone(),
+                            mode_badge: mode_label.clone(),
+                            cloud_active,
+                            rms: 0.0,
+                        });
 
-                let hud_rms = Arc::clone(&hud);
-                let badge_rms = badge.clone();
-                let mode_rms = mode_label.clone();
-                let last_draw = std::sync::Mutex::new(Instant::now());
+                        let hud_rms = Arc::clone(&hud);
+                        let badge_rms = badge.clone();
+                        let mode_rms = mode_label.clone();
+                        let last_draw = std::sync::Mutex::new(Instant::now());
 
-                if let Err(e) = audio.start_recording(Box::new(move |rms| {
-                    if let Ok(mut last) = last_draw.try_lock() {
-                        if last.elapsed() >= Duration::from_millis(50) {
-                            *last = Instant::now();
-                            hud_rms.set_state(HudState::Listening {
-                                target_badge: badge_rms.clone(),
-                                mode_badge: mode_rms.clone(),
-                                cloud_active,
-                                rms,
+                        if let Err(e) = audio.start_recording(Box::new(move |rms| {
+                            if let Ok(mut last) = last_draw.try_lock() {
+                                if last.elapsed() >= Duration::from_millis(33) {
+                                    *last = Instant::now();
+                                    hud_rms.set_state(HudState::Listening {
+                                        target_badge: badge_rms.clone(),
+                                        mode_badge: mode_rms.clone(),
+                                        cloud_active,
+                                        rms,
+                                    });
+                                }
+                            }
+                        })) {
+                            eprintln!("[ERR]  mic start failed: {e}");
+                            hud.set_state(HudState::Warning {
+                                message: "Mic error — check default input".to_string(),
                             });
+                            continue;
+                        }
+                        rec_started = Instant::now();
+                        is_recording = true;
+                    }
+                    HotkeyEvent::Cancel => {
+                        if is_recording {
+                            let _ = audio.stop_recording();
+                            is_recording = false;
+                            hud.set_state(HudState::Hidden);
+                            println!("[SKIP] cancelled.");
                         }
                     }
-                })) {
-                    eprintln!("[ERR]  mic start failed: {e}");
-                    hud.set_state(HudState::Warning {
-                        message: "Mic error — check default input".to_string(),
-                    });
-                    continue;
-                }
-                rec_started = Instant::now();
-                is_recording = true;
-            }
-            HotkeyEvent::Cancel => {
-                if is_recording {
-                    let _ = audio.stop_recording();
-                    is_recording = false;
-                    hud.set_state(HudState::Hidden);
-                    println!("[SKIP] cancelled.");
-                }
-            }
-            HotkeyEvent::StopRecording => {
-                if !is_recording {
-                    continue;
-                }
-                is_recording = false;
-                let hold_ms = rec_started.elapsed().as_millis();
-                let t_all = Instant::now();
+                    HotkeyEvent::StopRecording => {
+                        if !is_recording {
+                            continue;
+                        }
+                        is_recording = false;
+                        last_activity = Instant::now();
+                        let hold_ms = rec_started.elapsed().as_millis() as u64;
+                        let t_all = Instant::now();
 
-                let raw_pcm = match audio.stop_recording() {
-                    Ok(pcm) => pcm,
-                    Err(e) => {
-                        eprintln!("[ERR]  mic stop failed: {e}");
-                        hud.set_state(HudState::Hidden);
-                        continue;
-                    }
-                };
+                        let raw_pcm = match audio.stop_recording() {
+                            Ok(pcm) => pcm,
+                            Err(e) => {
+                                eprintln!("[ERR]  mic stop failed: {e}");
+                                hud.set_state(HudState::Hidden);
+                                continue;
+                            }
+                        };
 
-                let trimmed = trim_silence(&raw_pcm, TARGET_SAMPLE_RATE, 0.002);
-                if trimmed.len() < (TARGET_SAMPLE_RATE as usize / 6) {
-                    let peak = raw_pcm.iter().fold(0.0f32, |m, &s| m.max(s.abs()));
-                    let raw_ms = (raw_pcm.len() * 1000) / TARGET_SAMPLE_RATE as usize;
-                    println!(
-                        "[SKIP] too short / silence (held={}ms, raw_ms={}, peak={:.4}).",
-                        hold_ms, raw_ms, peak
-                    );
-                    hud.set_state(HudState::Warning {
-                        message: format!("No audio (held {hold_ms}ms · peak {peak:.3})"),
-                    });
-                    let hud_hide = Arc::clone(&hud);
-                    tokio::spawn(async move {
-                        tokio::time::sleep(Duration::from_millis(1400)).await;
-                        hud_hide.set_state(HudState::Hidden);
-                    });
-                    continue;
-                }
+                        let trimmed = trim_silence(&raw_pcm, TARGET_SAMPLE_RATE, 0.002);
+                        if trimmed.len() < (TARGET_SAMPLE_RATE as usize / 6) {
+                            let peak = raw_pcm.iter().fold(0.0f32, |m, &s| m.max(s.abs()));
+                            let raw_ms = (raw_pcm.len() * 1000) / TARGET_SAMPLE_RATE as usize;
+                            println!(
+                                "[SKIP] too short / silence (held={}ms, raw_ms={}, peak={:.4}).",
+                                hold_ms, raw_ms, peak
+                            );
+                            hud.set_state(HudState::Warning {
+                                message: format!("No audio (held {hold_ms}ms · peak {peak:.3})"),
+                            });
+                            let hud_hide = Arc::clone(&hud);
+                            tokio::spawn(async move {
+                                tokio::time::sleep(Duration::from_millis(1400)).await;
+                                hud_hide.set_state(HudState::Hidden);
+                            });
+                            continue;
+                        }
 
-                let Some(mode) = resolve_mode(
-                    &modes,
-                    &cfg.general.default_mode,
-                    &active_ctx,
-                    active_structured,
-                ) else {
-                    hud.set_state(HudState::Hidden);
-                    continue;
-                };
+                        let Some(mode) = resolve_mode(
+                            &modes,
+                            &cfg.general.default_mode,
+                            &active_ctx,
+                            active_structured,
+                        ) else {
+                            hud.set_state(HudState::Hidden);
+                            continue;
+                        };
 
-                let badge = format_target_badge(&active_ctx);
-                hud.set_state(HudState::Processing {
-                    target_badge: badge.clone(),
-                    mode_badge: mode.label.clone(),
-                    cloud_active: cfg.is_cloud_active(mode),
-                });
-
-                let wav = encode_wav_16khz(&trimmed);
-                let prime = dict.build_whisper_prompt(&[]);
-
-                let t_stt = Instant::now();
-                let raw_text = match sidecars.transcribe_wav(wav, &prime).await {
-                    Ok(t) => t,
-                    Err(e) => {
-                        eprintln!("[ERR]  whisper failed: {e}");
-                        hud.set_state(HudState::Warning {
-                            message: "Whisper error".to_string(),
+                        let badge = format_target_badge(&active_ctx);
+                        let cloud_active = cfg.is_cloud_active(mode);
+                        hud.set_state(HudState::Processing {
+                            target_badge: badge.clone(),
+                            mode_badge: mode.label.clone(),
+                            cloud_active,
                         });
-                        continue;
-                    }
-                };
-                let stt_ms = t_stt.elapsed().as_millis();
-                println!("[RAW]  ({stt_ms}ms) {raw_text}");
 
-                let (tier0_text, run_llm) = prepare_cleanup_stage(&raw_text, &cfg, &dict, mode)?;
-                if tier0_text.is_empty() {
-                    println!("[SKIP] empty after Tier 0.");
-                    hud.set_state(HudState::Hidden);
-                    continue;
-                }
+                        let wav = encode_wav_16khz(&trimmed);
+                        let audio_ms = (trimmed.len() as u64 * 1000) / TARGET_SAMPLE_RATE as u64;
+                        let dynamic_terms = active_ctx
+                            .wsl
+                            .as_ref()
+                            .map(|w| w.repo_terms.as_slice())
+                            .unwrap_or(&[]);
+                        let prime = dict.build_whisper_prompt(dynamic_terms);
 
-                let t_llm = Instant::now();
-                let final_text = if run_llm {
-                    match sidecars
-                        .cleanup_text(&mode.prompt.system, &dict.whisper_prime.terms, &tier0_text)
-                        .await
-                    {
-                        Ok(cleaned) if !cleaned.is_empty() => cleaned,
-                        Ok(_) => tier0_text,
-                        Err(e) => {
-                            eprintln!("[WARN] llm cleanup failed ({e}); falling back to Tier 0");
+                        let t_stt = Instant::now();
+                        let stt_result = if cfg.byok.groq.enabled && cfg.stt.provider == "groq" {
+                            sidecars.transcribe_groq(&cfg, wav.clone(), &prime).await
+                        } else {
+                            if !sidecars.is_whisper_running() {
+                                hud.set_state(HudState::WarmingGpu);
+                                if let Err(e) = sidecars.ensure_started(&cfg, root) {
+                                    eprintln!("[ERR]  sidecar start failed: {e}");
+                                    hud.set_state(HudState::Warning {
+                                        message: "Speech engine failed to start".to_string(),
+                                    });
+                                    continue;
+                                }
+                                if let Err(e) = sidecars.wait_ready(Duration::from_secs(45)).await {
+                                    eprintln!("[ERR]  sidecar ready timeout: {e}");
+                                    hud.set_state(HudState::Warning {
+                                        message: "Speech engine timed out".to_string(),
+                                    });
+                                    continue;
+                                }
+                                hud.set_state(HudState::Processing {
+                                    target_badge: badge.clone(),
+                                    mode_badge: mode.label.clone(),
+                                    cloud_active,
+                                });
+                            }
+                            sidecars.transcribe_wav(wav.clone(), &prime).await
+                        };
+
+                        let raw_text = match stt_result {
+                            Ok(t) => t,
+                            Err(e) => {
+                                eprintln!("[ERR]  STT failed: {e}");
+                                hud.set_state(HudState::Warning {
+                                    message: "Speech recognition error".to_string(),
+                                });
+                                continue;
+                            }
+                        };
+                        let stt_ms = t_stt.elapsed().as_millis();
+                        println!("[RAW]  ({stt_ms}ms) {raw_text}");
+
+                        let (tier0_text, run_llm) = prepare_cleanup_stage(&raw_text, &cfg, &dict, mode)?;
+                        if tier0_text.is_empty() {
+                            println!("[SKIP] empty after Tier 0.");
+                            hud.set_state(HudState::Hidden);
+                            continue;
+                        }
+
+                        let t_llm = Instant::now();
+                        let final_text = if run_llm {
+                            let llm_res = if cfg.byok.groq.enabled && cfg.llm.provider == "groq" {
+                                sidecars
+                                    .cleanup_groq(
+                                        &cfg,
+                                        &mode.prompt.system,
+                                        &dict.whisper_prime.terms,
+                                        &tier0_text,
+                                    )
+                                    .await
+                            } else {
+                                sidecars
+                                    .cleanup_text(
+                                        &mode.prompt.system,
+                                        &dict.whisper_prime.terms,
+                                        &tier0_text,
+                                    )
+                                    .await
+                            };
+                            match llm_res {
+                                Ok(cleaned) if !cleaned.is_empty() => cleaned,
+                                Ok(_) => tier0_text,
+                                Err(e) => {
+                                    eprintln!("[WARN] llm cleanup failed ({e}); falling back to Tier 0");
+                                    tier0_text
+                                }
+                            }
+                        } else {
                             tier0_text
-                        }
-                    }
-                } else {
-                    tier0_text
-                };
-                let llm_ms = t_llm.elapsed().as_millis();
+                        };
+                        let llm_ms = t_llm.elapsed().as_millis();
 
-                history.push(final_text.clone());
-                let auto_send = effective_auto_send(false, mode);
-                let outcome = injector.inject(&final_text, &active_ctx, auto_send)?;
-                let total_ms = t_all.elapsed().as_millis();
+                        let auto_send = effective_auto_send(cfg.general.dictate_and_send, mode);
+                        let outcome = injector.inject(&final_text, &active_ctx, auto_send)?;
+                        let total_ms = t_all.elapsed().as_millis() as u64;
 
-                match outcome {
-                    InjectOutcome::Injected { method } => {
-                        println!(
-                            "[DONE] {badge} · {} | {total_ms}ms (stt {stt_ms}ms, llm {llm_ms}ms) via {method}\n       -> {final_text}",
-                            mode.label
+                        let (app, kind) = friendly_app_name(&active_ctx);
+                        let detail = active_ctx
+                            .wsl
+                            .as_ref()
+                            .and_then(|w| w.leaf_command.clone());
+                        let words = final_text.split_whitespace().count();
+
+                        let (outcome_str, method_str, note) = match &outcome {
+                            InjectOutcome::Injected { method } => {
+                                println!(
+                                    "[DONE] {badge} · {} | {total_ms}ms (stt {stt_ms}ms, llm {llm_ms}ms) via {method}\n       -> {final_text}",
+                                    mode.label
+                                );
+                                hud.set_state(HudState::Done {
+                                    preview: final_text.clone(),
+                                });
+                                ("pasted".to_string(), method.clone(), None)
+                            }
+                            InjectOutcome::BlockedByUipiFallbackClipboard => {
+                                println!(
+                                    "[WARN] Target window is elevated (Admin/UIPI). Transcript copied — press Ctrl+V / Ctrl+Shift+V.\n       -> {final_text}"
+                                );
+                                hud.set_state(HudState::Warning {
+                                    message: "Admin window — press Ctrl+V".to_string(),
+                                });
+                                (
+                                    "clipboard".to_string(),
+                                    "clipboard_uipi_fallback".to_string(),
+                                    Some("Admin window — copied to clipboard instead".to_string()),
+                                )
+                            }
+                        };
+
+                        let _ = history.push(
+                            DictationRecord {
+                                id: new_record_id(),
+                                at: now_iso_utc(),
+                                app,
+                                detail,
+                                kind,
+                                mode: mode.id.clone(),
+                                text: final_text,
+                                words,
+                                outcome: outcome_str,
+                                method: method_str,
+                                note,
+                                audio_ms: Some(audio_ms),
+                                total_ms,
+                            },
+                            Some(&wav),
                         );
-                        hud.set_state(HudState::Done {
-                            preview: final_text.clone(),
-                        });
-                    }
-                    InjectOutcome::BlockedByUipiFallbackClipboard => {
-                        println!(
-                            "[WARN] Target window is elevated (Admin/UIPI). Transcript copied — press Ctrl+V / Ctrl+Shift+V.\n       -> {final_text}"
-                        );
-                        hud.set_state(HudState::Warning {
-                            message: "Admin window — press Ctrl+V".to_string(),
+
+                        let hud_done = Arc::clone(&hud);
+                        tokio::spawn(async move {
+                            tokio::time::sleep(Duration::from_millis(1500)).await;
+                            hud_done.set_state(HudState::Hidden);
                         });
                     }
                 }
-
-                let hud_done = Arc::clone(&hud);
-                tokio::spawn(async move {
-                    tokio::time::sleep(Duration::from_millis(1500)).await;
-                    hud_done.set_state(HudState::Hidden);
-                });
             }
         }
     }
@@ -415,7 +852,7 @@ async fn main() -> Result<()> {
             println!("vaak 0.1.0 — developer-first voice dictation for Windows + WSL2");
             println!("\nUsage:");
             println!("  vaak doctor        Check GPU, sidecars, models, config, and mode profiles");
-            println!("  vaak test-record   Record 5s via WASAPI and print Whisper + Qwen3 timings");
+            println!("  vaak test-record   Record 5s via WASAPI and print Whisper + LLM timings");
             println!("  vaak run           Start live Right-Alt dictation daemon (Windows + WezTerm/WSL)");
         }
     }

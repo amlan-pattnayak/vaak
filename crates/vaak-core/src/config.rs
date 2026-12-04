@@ -10,6 +10,8 @@ use crate::ports::TargetContext;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VaakConfig {
     pub general: GeneralConfig,
+    #[serde(default)]
+    pub hud: HudConfig,
     pub hotkeys: HotkeysConfig,
     pub audio: AudioConfig,
     pub stt: SttConfig,
@@ -23,6 +25,52 @@ pub struct GeneralConfig {
     pub history_limit: usize,
     pub audio_ring_buffer: usize,
     pub idle_unload_minutes: u64,
+    #[serde(default)]
+    pub sounds: bool,
+    #[serde(default)]
+    pub dictate_and_send: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HudConfig {
+    #[serde(default = "default_hud_backend")]
+    pub backend: String, // "rune" | "gdi"
+    #[serde(default = "default_hud_position")]
+    pub position: String, // "bottom" | "top"
+    #[serde(default = "default_hud_screen")]
+    pub screen: String, // "typing" | "main"
+    #[serde(default = "default_true")]
+    pub show_app: bool,
+    #[serde(default = "default_true")]
+    pub show_mode: bool,
+}
+
+fn default_hud_backend() -> String {
+    "rune".to_string()
+}
+
+fn default_hud_position() -> String {
+    "bottom".to_string()
+}
+
+fn default_hud_screen() -> String {
+    "typing".to_string()
+}
+
+fn default_true() -> bool {
+    true
+}
+
+impl Default for HudConfig {
+    fn default() -> Self {
+        Self {
+            backend: default_hud_backend(),
+            position: default_hud_position(),
+            screen: default_hud_screen(),
+            show_app: true,
+            show_mode: true,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -122,11 +170,29 @@ pub struct ModePrompt {
     pub system: String,
 }
 
+fn write_atomic(path: &Path, content: &str) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .with_context(|| format!("failed to create directory {}", parent.display()))?;
+    }
+    let tmp = path.with_extension("toml.tmp");
+    fs::write(&tmp, content)
+        .with_context(|| format!("failed to write temp file {}", tmp.display()))?;
+    fs::rename(&tmp, path)
+        .with_context(|| format!("failed to replace {}", path.display()))?;
+    Ok(())
+}
+
 impl VaakConfig {
     pub fn load(path: &Path) -> Result<Self> {
         let raw = fs::read_to_string(path)
             .with_context(|| format!("failed to read config at {}", path.display()))?;
         toml::from_str(&raw).with_context(|| format!("invalid TOML in {}", path.display()))
+    }
+
+    pub fn save(&self, path: &Path) -> Result<()> {
+        let content = toml::to_string_pretty(self).context("failed to serialize VaakConfig")?;
+        write_atomic(path, &content)
     }
 
     pub fn is_cloud_active(&self, mode: &ModeProfile) -> bool {
@@ -144,6 +210,12 @@ impl DictionaryConfig {
         let raw = fs::read_to_string(path)
             .with_context(|| format!("failed to read dictionary at {}", path.display()))?;
         toml::from_str(&raw).with_context(|| format!("invalid TOML in {}", path.display()))
+    }
+
+    pub fn save(&self, path: &Path) -> Result<()> {
+        let content =
+            toml::to_string_pretty(self).context("failed to serialize DictionaryConfig")?;
+        write_atomic(path, &content)
     }
 
     /// Builds a natural priming sentence (< 120 tokens) for Whisper `--prompt`.
@@ -181,6 +253,13 @@ pub fn load_modes(modes_dir: &Path) -> Result<Vec<ModeProfile>> {
     }
     modes.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(modes)
+}
+
+/// Saves a single mode profile to `<modes_dir>/<id>.toml` atomically.
+pub fn save_mode(modes_dir: &Path, mode: &ModeProfile) -> Result<()> {
+    let path = modes_dir.join(format!("{}.toml", mode.id));
+    let content = toml::to_string_pretty(mode).context("failed to serialize ModeProfile")?;
+    write_atomic(&path, &content)
 }
 
 /// Resolves the active mode given foreground context and optional structured override chord.

@@ -2,6 +2,9 @@ use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+
 use anyhow::{anyhow, Context, Result};
 use regex::Regex;
 use reqwest::multipart::{Form, Part};
@@ -9,6 +12,53 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::config::VaakConfig;
+
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+const KEYRING_SERVICE: &str = "vaak";
+const KEYRING_GROQ_USER: &str = "groq_api_key";
+
+pub fn get_groq_api_key() -> Result<Option<String>> {
+    let entry = keyring::Entry::new(KEYRING_SERVICE, KEYRING_GROQ_USER)?;
+    match entry.get_password() {
+        Ok(k) if !k.trim().is_empty() => Ok(Some(k)),
+        Ok(_) => Ok(None),
+        Err(keyring::Error::NoEntry) => Ok(None),
+        Err(e) => Err(anyhow!("keyring read failed: {e}")),
+    }
+}
+
+pub fn set_groq_api_key(key: &str) -> Result<()> {
+    let entry = keyring::Entry::new(KEYRING_SERVICE, KEYRING_GROQ_USER)?;
+    entry
+        .set_password(key.trim())
+        .map_err(|e| anyhow!("keyring write failed: {e}"))
+}
+
+pub fn delete_groq_api_key() -> Result<()> {
+    let entry = keyring::Entry::new(KEYRING_SERVICE, KEYRING_GROQ_USER)?;
+    match entry.delete_credential() {
+        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+        Err(e) => Err(anyhow!("keyring delete failed: {e}")),
+    }
+}
+
+/// Verifies a Groq API key with a lightweight GET `/models` request.
+pub async fn verify_groq_key(key: &str, base_url: &str) -> bool {
+    let client = match reqwest::Client::builder()
+        .timeout(Duration::from_secs(10))
+        .build()
+    {
+        Ok(c) => c,
+        Err(_) => return false,
+    };
+    let url = format!("{}/models", base_url.trim_end_matches('/'));
+    match client.get(&url).bearer_auth(key.trim()).send().await {
+        Ok(resp) => resp.status().is_success(),
+        Err(_) => false,
+    }
+}
 
 /// Manages local `whisper-server` and `llama-server` child processes and cleans them up on Drop.
 pub struct SidecarManager {
@@ -19,13 +69,73 @@ pub struct SidecarManager {
     llama_port: u16,
 }
 
+fn spawn_hidden(cmd: &mut Command) -> std::io::Result<Child> {
+    #[cfg(windows)]
+    {
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd.spawn()
+}
+
 impl SidecarManager {
     pub fn start(cfg: &VaakConfig, config_root: &Path) -> Result<Self> {
         let client = reqwest::Client::builder()
             .timeout(Duration::from_secs(30))
             .build()?;
 
-        let whisper = if cfg.stt.provider == "local" {
+        let mut mgr = Self {
+            whisper: None,
+            llama: None,
+            client,
+            whisper_port: cfg.stt.port,
+            llama_port: cfg.llm.port,
+        };
+        mgr.ensure_started(cfg, config_root)?;
+        Ok(mgr)
+    }
+
+    pub fn is_whisper_running(&mut self) -> bool {
+        if let Some(child) = self.whisper.as_mut() {
+            match child.try_wait() {
+                Ok(None) => return true,
+                _ => {
+                    self.whisper = None;
+                }
+            }
+        }
+        false
+    }
+
+    pub fn is_llama_running(&mut self) -> bool {
+        if let Some(child) = self.llama.as_mut() {
+            match child.try_wait() {
+                Ok(None) => return true,
+                _ => {
+                    self.llama = None;
+                }
+            }
+        }
+        false
+    }
+
+    /// Gracefully stops both local GPU sidecars to return VRAM to Windows.
+    pub fn unload_idle(&mut self) {
+        if let Some(mut c) = self.whisper.take() {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+        if let Some(mut c) = self.llama.take() {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+    }
+
+    /// Ensures required local sidecars for `cfg` are running (re-spawning if unloaded or exited).
+    pub fn ensure_started(&mut self, cfg: &VaakConfig, config_root: &Path) -> Result<()> {
+        self.whisper_port = cfg.stt.port;
+        self.llama_port = cfg.llm.port;
+
+        if cfg.stt.provider == "local" && !self.is_whisper_running() {
             let bin = config_root.join(&cfg.stt.local_bin);
             let model = config_root.join(&cfg.stt.local_model);
             if !bin.exists() {
@@ -55,15 +165,13 @@ impl SidecarManager {
                 ])
                 .stdout(Stdio::null())
                 .stderr(Stdio::null());
-            Some(
-                cmd.spawn()
+            self.whisper = Some(
+                spawn_hidden(&mut cmd)
                     .with_context(|| format!("failed to spawn {}", bin.display()))?,
-            )
-        } else {
-            None
-        };
+            );
+        }
 
-        let llama = if cfg.llm.provider == "local" {
+        if cfg.llm.provider == "local" && !self.is_llama_running() {
             let bin = config_root.join(&cfg.llm.local_bin);
             let model = config_root.join(&cfg.llm.local_model);
             if !bin.exists() {
@@ -97,21 +205,21 @@ impl SidecarManager {
                 ])
                 .stdout(Stdio::null())
                 .stderr(Stdio::null());
-            Some(
-                cmd.spawn()
+            self.llama = Some(
+                spawn_hidden(&mut cmd)
                     .with_context(|| format!("failed to spawn {}", bin.display()))?,
-            )
-        } else {
-            None
-        };
+            );
+        }
 
-        Ok(Self {
-            whisper,
-            llama,
-            client,
-            whisper_port: cfg.stt.port,
-            llama_port: cfg.llm.port,
-        })
+        Ok(())
+    }
+
+    pub fn restart_speech(&mut self, cfg: &VaakConfig, config_root: &Path) -> Result<()> {
+        if let Some(mut c) = self.whisper.take() {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+        self.ensure_started(cfg, config_root)
     }
 
     pub async fn wait_ready(&self, timeout: Duration) -> Result<()> {
@@ -285,6 +393,129 @@ impl SidecarManager {
             }
         }
         Ok(raw_text.to_string())
+    }
+
+    /// Cloud BYOK speech-to-text via Groq's OpenAI-compatible `/audio/transcriptions` endpoint.
+    pub async fn transcribe_groq(
+        &self,
+        cfg: &VaakConfig,
+        wav_bytes: Vec<u8>,
+        prompt: &str,
+    ) -> Result<String> {
+        let api_key = get_groq_api_key()?
+            .ok_or_else(|| anyhow!("Groq API key not found in Windows Credential Manager"))?;
+        let url = format!(
+            "{}/audio/transcriptions",
+            cfg.byok.groq.base_url.trim_end_matches('/')
+        );
+        let file_part = Part::bytes(wav_bytes)
+            .file_name("audio.wav")
+            .mime_str("audio/wav")?;
+
+        let mut form = Form::new()
+            .part("file", file_part)
+            .text("model", cfg.byok.groq.stt_model.clone())
+            .text("response_format", "json")
+            .text("temperature", "0");
+        if !cfg.stt.language.is_empty() && cfg.stt.language != "auto" {
+            form = form.text("language", cfg.stt.language.clone());
+        }
+        if !prompt.is_empty() {
+            form = form.text("prompt", prompt.to_string());
+        }
+
+        let resp = self
+            .client
+            .post(&url)
+            .bearer_auth(api_key)
+            .multipart(form)
+            .send()
+            .await
+            .with_context(|| format!("Groq STT request failed ({url})"))?;
+
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let body = resp.text().await.unwrap_or_default();
+            return Err(anyhow!("Groq STT returned {status}: {body}"));
+        }
+
+        #[derive(Deserialize)]
+        struct GroqSttResp {
+            text: String,
+        }
+        let parsed: GroqSttResp = resp.json().await?;
+        Ok(parsed.text.trim().to_string())
+    }
+
+    /// Cloud BYOK text cleanup via Groq's OpenAI-compatible `/chat/completions` endpoint.
+    pub async fn cleanup_groq(
+        &self,
+        cfg: &VaakConfig,
+        system_prompt: &str,
+        vocab_terms: &[String],
+        raw_text: &str,
+    ) -> Result<String> {
+        let api_key = get_groq_api_key()?
+            .ok_or_else(|| anyhow!("Groq API key not found in Windows Credential Manager"))?;
+        let url = format!(
+            "{}/chat/completions",
+            cfg.byok.groq.base_url.trim_end_matches('/')
+        );
+
+        let full_system = if vocab_terms.is_empty() {
+            system_prompt.to_string()
+        } else {
+            format!(
+                "{system_prompt}\nPreferred spelling for technical terms (only use if spoken): {}.",
+                vocab_terms.join(", ")
+            )
+        };
+
+        let body = json!({
+            "model": cfg.byok.groq.llm_model,
+            "messages": [
+                { "role": "system", "content": full_system },
+                { "role": "user", "content": raw_text }
+            ],
+            "temperature": 0.1,
+            "max_tokens": 512
+        });
+
+        let resp = self
+            .client
+            .post(&url)
+            .bearer_auth(api_key)
+            .json(&body)
+            .send()
+            .await
+            .with_context(|| format!("Groq LLM request failed ({url})"))?;
+
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let err_body = resp.text().await.unwrap_or_default();
+            return Err(anyhow!("Groq LLM returned {status}: {err_body}"));
+        }
+
+        #[derive(Deserialize)]
+        struct Msg {
+            content: String,
+        }
+        #[derive(Deserialize)]
+        struct Choice {
+            message: Msg,
+        }
+        #[derive(Deserialize)]
+        struct Resp {
+            choices: Vec<Choice>,
+        }
+        let parsed: Resp = resp.json().await?;
+        let text = parsed
+            .choices
+            .first()
+            .map(|c| c.message.content.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| raw_text.to_string());
+        Ok(text)
     }
 }
 

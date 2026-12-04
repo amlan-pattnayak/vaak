@@ -3,6 +3,15 @@ default_mode = "prose"
 history_limit = 10
 audio_ring_buffer = 5
 idle_unload_minutes = 15
+sounds = false
+dictate_and_send = false
+
+[hud]
+backend = "rune"
+position = "bottom"
+screen = "typing"
+show_app = true
+show_mode = true
 
 [hotkeys]
 primary = "RightAlt"
@@ -24,7 +33,7 @@ language = "en"
 port = 18171
 
 [llm]
-provider = "local"
+provider = "none"
 local_bin = "bin/llama/llama-server.exe"
 local_model = "models/Qwen3-1.7B-Q4_K_M.gguf"
 ctx_size = 2048

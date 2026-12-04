@@ -1,0 +1,83 @@
+use serde::{Deserialize, Serialize};
+
+use crate::ports::CapturedKey;
+
+/// Windows named pipe path used for IPC between the `vaak` daemon and `vaak-settings.exe`.
+pub const PIPE_NAME: &str = r"\\.\pipe\vaak-ipc";
+
+/// Requests sent from `vaak-settings.exe` to the `vaak` daemon (newline-delimited JSON).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum IpcRequest {
+    GetStatus,
+    ReloadConfig,
+    Replay { id: String },
+    PasteAgain { id: String },
+    RestartSpeech,
+    SetPaused { paused: bool },
+    /// Keeps the pipe open and streams `IpcMessage::Level` at ~30 Hz until closed.
+    SubscribeLevels,
+    /// Keeps the pipe open and streams raw `IpcMessage::Key` events from `WH_KEYBOARD_LL` until closed.
+    SubscribeKeys,
+}
+
+/// Responses and streaming events sent from the `vaak` daemon to `vaak-settings.exe`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum IpcMessage {
+    Status(DaemonStatus),
+    Ok,
+    Error { message: String },
+    Level { rms: f32 },
+    Key(CapturedKey),
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DaemonStatus {
+    pub running: bool,
+    pub paused: bool,
+    pub speech: SpeechStatus,
+    pub cleanup: CleanupStatus,
+    pub cloud: bool,
+    pub wsl: String, // "connected" | "not-set-up"
+    pub gpu: Option<GpuStatus>,
+    pub mic: MicStatus,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SpeechStatus {
+    pub model: String,
+    pub size_mb: u64,
+    pub device: String, // "GPU" | "CPU"
+    pub state: String,  // "ready" | "missing" | "downloading" | "stopped"
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub typical_ms: Option<[u64; 2]>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CleanupStatus {
+    pub provider: String, // "none" | "local" | "groq"
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GpuStatus {
+    pub name: String,
+    pub total_mb: u64,
+    pub parts: Vec<GpuPart>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GpuPart {
+    pub label: String,
+    pub mb: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MicStatus {
+    pub chosen: String,
+    pub connected: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub using_instead: Option<String>,
+}

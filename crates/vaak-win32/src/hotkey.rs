@@ -1,5 +1,7 @@
 #[cfg(windows)]
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+#[cfg(windows)]
+use std::sync::{Arc, OnceLock};
 #[cfg(windows)]
 use std::thread;
 #[cfg(windows)]
@@ -10,11 +12,16 @@ use anyhow::{anyhow, Result};
 #[cfg(windows)]
 use crossbeam_channel::{bounded, Sender};
 #[cfg(windows)]
-use vaak_core::ports::{HotkeyEvent, HotkeyProvider};
+use tokio::sync::broadcast;
+#[cfg(windows)]
+use vaak_core::ports::{CapturedKey, HotkeyEvent, HotkeyProvider};
 #[cfg(windows)]
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
 #[cfg(windows)]
-use windows::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_LSHIFT, VK_RMENU, VK_RSHIFT};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    VK_CONTROL, VK_ESCAPE, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_RCONTROL, VK_RMENU,
+    VK_RSHIFT, VK_RWIN, VK_SPACE,
+};
 #[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, DispatchMessageW, GetMessageW, SetWindowsHookExW, TranslateMessage, HHOOK,
@@ -32,6 +39,39 @@ struct RawKey {
 
 #[cfg(windows)]
 static RAW_KEY_TX: OnceLock<Sender<RawKey>> = OnceLock::new();
+
+/// Converts a Win32 virtual key code + extended flag into `(code, label)` for the settings hotkey recorder.
+#[cfg(windows)]
+fn vk_to_captured(vk: u16, is_extended: bool, down: bool) -> Option<CapturedKey> {
+    let (code, label) = match vk {
+        x if x == VK_RMENU.0 && is_extended => ("AltRight".to_string(), "Right Alt".to_string()),
+        x if x == VK_LMENU.0 => ("AltLeft".to_string(), "Left Alt".to_string()),
+        x if x == VK_RCONTROL.0 => ("ControlRight".to_string(), "Right Ctrl".to_string()),
+        x if x == VK_LCONTROL.0 || x == VK_CONTROL.0 => {
+            ("ControlLeft".to_string(), "Left Ctrl".to_string())
+        }
+        x if x == VK_RSHIFT.0 => ("ShiftRight".to_string(), "Right Shift".to_string()),
+        x if x == VK_LSHIFT.0 => ("ShiftLeft".to_string(), "Left Shift".to_string()),
+        x if x == VK_LWIN.0 => ("MetaLeft".to_string(), "Left Win".to_string()),
+        x if x == VK_RWIN.0 => ("MetaRight".to_string(), "Right Win".to_string()),
+        x if x == VK_SPACE.0 => ("Space".to_string(), "Space".to_string()),
+        x if x == VK_ESCAPE.0 => ("Escape".to_string(), "Esc".to_string()),
+        0x70..=0x87 => {
+            let n = vk - 0x70 + 1;
+            (format!("F{n}"), format!("F{n}"))
+        }
+        0x41..=0x5A => {
+            let ch = (vk as u8) as char;
+            (format!("Key{ch}"), ch.to_string())
+        }
+        0x30..=0x39 => {
+            let ch = (vk as u8) as char;
+            (format!("Digit{ch}"), ch.to_string())
+        }
+        _ => return None,
+    };
+    Some(CapturedKey { code, label, down })
+}
 
 #[cfg(windows)]
 unsafe extern "system" fn low_level_kb_proc(
@@ -68,13 +108,42 @@ unsafe extern "system" fn low_level_kb_proc(
 
 #[cfg(windows)]
 pub struct Win32HotkeyProvider {
-    pub double_tap_ms: u64,
+    double_tap_ms: Arc<AtomicU64>,
+    paused: Arc<AtomicBool>,
+    capture_mode: Arc<AtomicBool>,
+    key_tx: broadcast::Sender<CapturedKey>,
 }
 
 #[cfg(windows)]
 impl Win32HotkeyProvider {
     pub fn new(double_tap_ms: u64) -> Self {
-        Self { double_tap_ms }
+        let (key_tx, _) = broadcast::channel(64);
+        Self {
+            double_tap_ms: Arc::new(AtomicU64::new(double_tap_ms)),
+            paused: Arc::new(AtomicBool::new(false)),
+            capture_mode: Arc::new(AtomicBool::new(false)),
+            key_tx,
+        }
+    }
+
+    pub fn set_double_tap_ms(&self, ms: u64) {
+        self.double_tap_ms.store(ms, Ordering::Relaxed);
+    }
+
+    pub fn set_paused(&self, paused: bool) {
+        self.paused.store(paused, Ordering::Relaxed);
+    }
+
+    pub fn is_paused(&self) -> bool {
+        self.paused.load(Ordering::Relaxed)
+    }
+
+    pub fn set_capture_mode(&self, enabled: bool) {
+        self.capture_mode.store(enabled, Ordering::Relaxed);
+    }
+
+    pub fn subscribe_keys(&self) -> broadcast::Receiver<CapturedKey> {
+        self.key_tx.subscribe()
     }
 }
 
@@ -86,7 +155,10 @@ impl HotkeyProvider for Win32HotkeyProvider {
             .set(raw_tx)
             .map_err(|_| anyhow!("Win32HotkeyProvider already started"))?;
 
-        let double_tap_window = Duration::from_millis(self.double_tap_ms);
+        let double_tap_ms = Arc::clone(&self.double_tap_ms);
+        let paused = Arc::clone(&self.paused);
+        let capture_mode = Arc::clone(&self.capture_mode);
+        let key_tx = self.key_tx.clone();
 
         // State machine thread: handles Hold-to-Talk, Double-Tap Hands-Free, Shift structured chord, Escape cancel.
         thread::spawn(move || {
@@ -97,6 +169,17 @@ impl HotkeyProvider for Win32HotkeyProvider {
             let mut last_quick_tap: Option<Instant> = None;
 
             while let Ok(ev) = raw_rx.recv() {
+                if capture_mode.load(Ordering::Relaxed) {
+                    if let Some(captured) = vk_to_captured(ev.vk, ev.is_extended, ev.is_down) {
+                        let _ = key_tx.send(captured);
+                    }
+                    continue;
+                }
+
+                if paused.load(Ordering::Relaxed) {
+                    continue;
+                }
+
                 if ev.vk == VK_LSHIFT.0 || ev.vk == VK_RSHIFT.0 {
                     shift_down = ev.is_down;
                     continue;
@@ -113,6 +196,8 @@ impl HotkeyProvider for Win32HotkeyProvider {
                 if !is_right_alt {
                     continue;
                 }
+
+                let double_tap_window = Duration::from_millis(double_tap_ms.load(Ordering::Relaxed));
 
                 if ev.is_down && !right_alt_down {
                     right_alt_down = true;

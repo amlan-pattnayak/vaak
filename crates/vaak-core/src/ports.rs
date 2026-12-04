@@ -40,9 +40,17 @@ pub enum HotkeyEvent {
     Cancel,
 }
 
+/// Raw key event forwarded from the OS keyboard hook while the settings hotkey recorder is active.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CapturedKey {
+    pub code: String,
+    pub label: String,
+    pub down: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InjectOutcome {
-    Injected { method: &'static str },
+    Injected { method: String },
     BlockedByUipiFallbackClipboard,
 }
 

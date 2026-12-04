@@ -1,0 +1,6 @@
+/* Gesso (installed by the `base` item). Import this once from the project's CSS entry, after "tailwindcss".
+   It brings the Tailwind bridge (shadcn colour names, Gesso utilities, the dark variant) and the theme's
+   --gesso-* values, which the `theme-*` item writes to ./gesso-theme.css. SPEC §3.2, §7.1. */
+@import "./gesso-tokens.css";
+@import "./gesso-alias.css";
+@import "./gesso-theme.css";

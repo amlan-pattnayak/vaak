@@ -1,0 +1,55 @@
+# vaak-settings (mock-up, step 1)
+
+**Design rules: [`DESIGN.md`](DESIGN.md).** Read it before changing anything visual.
+
+The settings window for vaak, built as a browser mock-up first (doc `docs/05-ui-stack-and-design-research.md`, option A).
+It becomes the frontend of `vaak-settings.exe` (Tauri v2) later; nothing here talks to vaak yet.
+
+## Run it
+
+```bash
+pnpm install
+pnpm dev            # http://127.0.0.1:5181  (open from Windows Chrome: localhost:5181 forwards from WSL)
+pnpm build          # dist/ with relative asset paths, ready for Tauri's custom protocol
+```
+
+- Direction (mock-up only, not a product setting): `?d=tally` (default) or `?d=headline`.
+- Pill review sheet (every state, both directions, capsule vs 16 px corners, light and dark wallpaper): `?view=pill`.
+- Pages built: all nine (Home, History, Modes, Dictionary, Input, Models, Privacy & cloud, Appearance, Diagnostics). Every page reads and writes through the `Bridge`; a change on one page reaches Home and the sidebar through `bridge.onChange`.
+- Pages sheet: `?view=pages` (each page at its full length, half size, plus Modes without WSL, Models without a graphics card, Diagnostics with the speech engine stopped).
+- Scenarios (mock-up only): `?s=first-run|downloading|no-gpu|speech-stopped|mic-missing|vaak-off|history-off|long|wsl-off` (default `ok`), or the switcher at the bottom right (`?dock=0` hides it). Each scenario is its own mock vaak, so every page shows it.
+- Unhappy-states sheet: `?view=states` (12 whole windows at half size). Meter sheet: `?view=meter`.
+- `src/lib/issues.ts` turns vaak's status into issues; Home, the sidebar status line, the pill and Input all read from it.
+- Hold **Right Alt** anywhere in the window (or "Hold to try" on Home) for a pretend dictation: the pill and the sidebar lamp go Getting ready → Listening → Writing → Pasted.
+- Input → click a hotkey to change it; it listens in place, saves on release, Esc cancels, clashes are refused.
+
+## Structure
+
+| Path | What |
+| :--- | :--- |
+| `src/data/bridge.ts` | **The one seam.** Every page reads/writes through `Bridge`. |
+| `src/data/mock.ts` | Browser stand-in. Values follow `defaults/config.toml` and the owner's setup (clean-up off, 10 kept / audio for 5). The shipped app swaps in a Tauri-backed bridge in `src/data/index.ts`. |
+| `src/components/pill.tsx` | The pill in HTML (both directions). The shipped pill is drawn by Rune in the vaak process. |
+| `src/components/hotkey.tsx` | Hotkey chips + in-place recorder. Keys come from `bridge.listenKeys` — in the app, vaak's `WH_KEYBOARD_LL` hook, the only thing that sees Right Alt alone. |
+| `src/components/ui/*`, `src/lib/utils.ts`, `styles/gesso*.css` | **Vendored Gesso** (see `styles/GESSO_SOURCE`). Don't edit; re-run `pnpm vendor:gesso` to refresh from `../../../../gesso`. |
+| `styles/vaak-theme.css` | vaak's two directions over the vendored jacaranda theme; reserved colour roles (`--vaak-live`, `--vaak-level`, `--vaak-cloud`). |
+| `src/lib/sim.ts` | Mock-up only: the pretend dictation. |
+
+## Not checked yet
+
+- Motion checked frame by frame: the accordion rows only (open 261 ms, close 220 ms, no overshoot). Unverified: pill width spring, warming pulse, processing sweep, sidebar collapse, chevron turn, dropdown open, and the Home stage (caret blink, key chip filling, sample text landing and fading).
+- Checked as stills (2026-12-05): every unhappy state in dark at a 900×620 window (`?view=states&fw=900&fh=620`), and Home at 150% scaling. The owner's screens run at 100% (2560×1440 and 1920×1080), so 150% is the laptop-panel case: 1920×1080 at 150% leaves about 1280×672, which a 1000×680 default window does not fit. Size the Tauri window to fit there.
+- CSP: set in Tauri's config when the app is wrapped (the dev server needs inline scripts, so none in `index.html`).
+
+## Designed here, not built in vaak yet
+
+These pages show things the daemon doesn't do yet; each needs a decision before it's built:
+- The Groq key is kept in Windows Credential Manager (nothing stores it today).
+- Pill position (top or bottom) and "on which screen". The pill is fixed bottom-centre today.
+- Show the app / show the mode on the pill as switches.
+- Editable mode instructions, with "Back to vaak's wording".
+- Smaller speech models (Whisper small.en and base.en, sizes from Hugging Face). `fetch-models.ps1` fetches only large-v3 turbo.
+- Language choice (config has `language = "en"` only).
+- Log files and "Copy a report" (vaak has no log folder yet).
+- WSL "Set up" (installs the helper; the bridge isn't built).
+- The pill's app and mode badges carry 12 px glyphs (lucide AppWindow and WandSparkles). The Rune pill has to draw the same two glyphs; whether Rune can draw an icon path is unchecked.

@@ -1,0 +1,396 @@
+@import "tailwindcss";
+@import "../styles/gesso.css";
+@import "../styles/vaak-theme.css";
+@import "@fontsource/inter/400.css";
+@import "@fontsource/inter/500.css";
+@import "@fontsource/inter/600.css";
+@import "@fontsource/ibm-plex-mono/400.css";
+@import "@fontsource/ibm-plex-mono/500.css";
+@import "@fontsource/hind/400.css";
+@import "@fontsource/hind/500.css";
+@import "@fontsource/hind/600.css";
+
+/* ── Motion ──────────────────────────────────────────────────────────────────────────────────────
+   One spring for layout (critically damped, 240 ms, no overshoot) and one for arrivals. */
+:root {
+  --spring: linear(0, 0.054 5%, 0.170 10%, 0.305 15%, 0.435 20%, 0.552 25%, 0.650 30%, 0.731 35%, 0.795 40%, 0.845 45%, 0.884 50%, 0.913 55%, 0.936 60%, 0.953 65%, 0.965 70%, 0.975 75%, 0.981 80%, 0.986 85%, 0.990 90%, 0.993 95%, 1);
+  --hang: 34px; /* Headline: where the window's one rule sits */
+  /* Hind 600's Devanagari headstroke, measured from a render: its top is 0.077em below the text box's top
+     (line-height 1) and it is ~0.096em thick. Rules are set to match, so वाक्'s headstroke and the rule are one line. */
+  --stroke-top: 0.077em;
+}
+
+@layer base {
+  html, body, #root { height: 100%; }
+  body { @apply bg-background text-foreground font-body antialiased; overflow: hidden; font-size: 14px; }
+  :root[data-direction=tally] body { font-feature-settings: "cv11", "ss01"; }
+  button { cursor: default; }
+  :focus-visible { outline: 2px solid var(--gesso-focus); outline-offset: 2px; }
+}
+
+/* ── Window ──────────────────────────────────────────────────────────────────────────────────── */
+.shell { position: relative; display: grid; grid-template-columns: 216px minmax(0, 1fr); height: 100%; overflow: hidden; transition: grid-template-columns 240ms var(--spring); }
+.shell[data-collapsed] { grid-template-columns: 60px minmax(0, 1fr); }
+.sidebar { display: flex; min-height: 0; flex-direction: column; gap: 4px; padding: 0 12px 12px; border-right: 1px solid var(--gesso-line); background: var(--gesso-ground); }
+.page-pane { position: relative; min-height: 0; min-width: 0; background: var(--gesso-ground); }
+.page-col { max-width: 700px; margin: 0 auto; padding: 28px 40px 56px; }
+:root[data-direction=tally] .page-pane { background: var(--gesso-surface); }
+.sidebar-head { display: flex; height: 64px; align-items: center; padding: 0 8px; }
+
+.nav-item { display: flex; height: 34px; align-items: center; gap: 10px; padding: 0 10px; border-radius: var(--gesso-radius-control);
+  font-size: 13.5px; color: var(--gesso-text-2); transition: background-color 120ms, color 120ms; }
+.nav-item:hover { background: var(--gesso-fill); color: var(--gesso-text-1); }
+.nav-here, .nav-here:hover { background: var(--vaak-select); color: var(--gesso-text-1); font-weight: 500; }
+.nav-item:active { transform: scale(0.98); }
+.sidebar-foot { margin-top: auto; display: flex; flex-direction: column; gap: 10px; padding-top: 12px; border-top: 1px solid var(--gesso-line); }
+.status-line { display: flex; align-items: center; gap: 8px; padding: 0 6px; font-size: 12.5px; }
+
+/* Segmented (from outing-planner-lab): Gesso's toggle group with a lifted pill instead of a sunk key */
+.segmented { background: var(--gesso-raised); }
+.segmented [data-slot=toggle-group-item] { height: 28px; }
+.segmented [data-slot=toggle-group-item][data-pressed] { --gesso-key-down: 0; background: transparent; color: var(--gesso-on-accent); }
+.segmented-pill { position: absolute; inset: 0; border-radius: var(--gesso-radius-control); background: var(--gesso-accent); box-shadow: 0 1px 3px rgb(0 0 0 / 0.18); }
+
+/* ── Wordmarks ───────────────────────────────────────────────────────────────────────────────── */
+.wordmark { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; font-size: 17px; letter-spacing: -0.01em; color: var(--gesso-text-1); }
+.wm-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--vaak-live); }
+/* Headline: वाक् sits on the window's one rule (its headstroke is the rule), with "vaak" hanging beside it */
+.wordmark-h { position: relative; align-items: flex-start; gap: 10px; }
+.wm-deva { font-family: "Hind", sans-serif; font-size: 26px; line-height: 1; font-weight: 600; margin-top: calc(-1 * var(--stroke-top)); }
+.wm-latin { font-size: 13px; font-weight: 500; color: var(--gesso-text-2); padding-top: var(--wm-latin-top, 9px); }
+:root[data-direction=headline] .sidebar-head { align-items: flex-start; height: 72px; padding-top: var(--hang); }
+.h-topline { position: absolute; left: 0; right: 0; top: var(--hang); height: 2px; background: var(--vaak-rule); z-index: 5; pointer-events: none; }
+:root[data-direction=headline] .page-col { padding-top: calc(var(--hang) + 6px); }
+:root[data-direction=headline] .stage { margin-top: 0; }
+
+/* ── Lamp (status mark: one axis — off, warming, live, writing; amber ring = cloud) ─────────────── */
+.lamp { display: inline-block; width: 9px; height: 9px; flex: none; border-radius: 50%; box-sizing: border-box; border: 1.5px solid var(--gesso-text-3); }
+.lamp[data-phase=warming] { background: var(--gesso-text-3); animation: lamp-arm 1s ease-in-out infinite alternate; }
+.lamp[data-phase=listening] { border-color: var(--vaak-live); background: var(--vaak-live); box-shadow: 0 0 0 3px color-mix(in srgb, var(--vaak-live) 22%, transparent); }
+.lamp[data-phase=processing] { border-color: var(--gesso-text-2); background: var(--gesso-text-2); }
+.lamp[data-phase=warning] { border-color: var(--gesso-text-1); }
+.lamp[data-cloud] { box-shadow: 0 0 0 2px var(--vaak-cloud); }
+@keyframes lamp-arm { from { opacity: 0.35; } to { opacity: 1; } }
+
+/* ── Page furniture ──────────────────────────────────────────────────────────────────────────── */
+.page-title { font-family: var(--gesso-font-display); font-size: 22px; line-height: 1.2; font-weight: 600; letter-spacing: -0.015em; }
+:root[data-direction=headline] .page-title { font-size: 25px; letter-spacing: 0; line-height: 1.05; }
+.group-block { margin-top: 30px; }
+.group-label { padding-bottom: 8px; font-size: 12.5px; font-weight: 600; color: var(--gesso-text-2); }
+:root[data-direction=headline] .group-label { border-top: 1.5px solid var(--vaak-rule); padding-top: 3px; font-size: 13.5px; color: var(--gesso-text-1); }
+.rows { border-top: 1px solid var(--gesso-line); border-bottom: 1px solid var(--gesso-line); }
+:root[data-direction=headline] .rows { border-top: 0; }
+.rows > * + * { border-top: 1px solid var(--gesso-line); }
+.rows-flush > * + * { border-top: 1px solid var(--gesso-line); }
+.group-note { padding-top: 8px; font-size: 12px; color: var(--gesso-text-3); }
+
+.row { display: flex; min-height: 58px; align-items: center; gap: 14px; padding: 11px 0; }
+.row-button { transition: background-color 120ms; }
+.row-button:hover { background: var(--gesso-fill); }
+.row-button:active { background: var(--gesso-fill-2); }
+.row-title { font-size: 14px; font-weight: 500; color: var(--gesso-text-1); }
+.row-sub { font-size: 12.5px; line-height: 1.45; color: var(--gesso-text-2); }
+.row-value { font-size: 13px; color: var(--gesso-text-2); font-variant-numeric: tabular-nums; }
+.row-disabled { opacity: 0.5; }
+.row-below { display: flex; align-items: center; gap: 6px; margin-top: -4px; padding-bottom: 12px; font-size: 12.5px; color: var(--gesso-text-1); }
+
+/* ── Unhappy states ──────────────────────────────────────────────────────────────────────────── */
+/* a blocking issue's row: the one place Home asks you to act; plain ink, the button carries the weight */
+.row-issue .row-icon { color: var(--gesso-text-1); }
+.row-issue .row-title { font-weight: 600; }
+.off-band { display: flex; align-items: center; gap: 12px; margin-bottom: 24px; padding: 12px 12px 12px 16px; border-radius: var(--gesso-radius-container);
+  background: var(--gesso-raised); font-size: 13px; color: var(--gesso-text-1); }
+.progress { display: block; width: 100%; max-width: 360px; height: 6px; overflow: hidden; border-radius: 3px; background: var(--gesso-raised); }
+.progress > span { display: block; height: 100%; border-radius: 3px; background: var(--gesso-text-1); transition: width 300ms var(--spring); }
+.empty { display: flex; flex-direction: column; align-items: center; gap: 10px; margin-top: 12px; padding: 48px 24px; text-align: center;
+  border-top: 1px solid var(--gesso-line); border-bottom: 1px solid var(--gesso-line); }
+.empty .pill { margin-bottom: 10px; }
+.empty-title { font-size: 15px; font-weight: 600; }
+.empty-sub { max-width: 420px; font-size: 13px; line-height: 1.6; color: var(--gesso-text-2); }
+.drow-clamp { display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; }
+.binding:disabled { opacity: 0.5; pointer-events: none; }
+.review-frame { overflow: hidden; border-radius: 10px; border: 1px solid var(--gesso-line); background: var(--gesso-ground); }
+
+/* ── Keys ────────────────────────────────────────────────────────────────────────────────────── */
+.key-chip { display: inline-flex; height: 22px; align-items: center; padding: 0 7px; border-radius: max(3px, calc(var(--gesso-radius-control) - 3px));
+  background: var(--gesso-raised); font-size: 12px; font-weight: 500; color: var(--gesso-text-1); white-space: nowrap; }
+.key-gesture { font-size: 12px; color: var(--gesso-text-3); white-space: nowrap; }
+.binding { display: inline-flex; min-height: 32px; align-items: center; padding: 4px 8px; border-radius: var(--gesso-radius-control);
+  border: 1px solid transparent; transition: background-color 120ms, border-color 120ms; }
+.binding:hover { background: var(--gesso-fill); }
+.binding-listening, .binding-listening:hover { border-color: var(--gesso-accent); background: var(--vaak-select); }
+.binding-hint { font-size: 12.5px; color: var(--gesso-text-2); padding: 0 4px; }
+.icon-btn { display: grid; width: 28px; height: 28px; place-items: center; border-radius: var(--gesso-radius-control); color: var(--gesso-text-3); }
+.icon-btn:hover { background: var(--gesso-fill); color: var(--gesso-text-1); }
+.mini-level { display: inline-block; width: 64px; height: 4px; border-radius: 2px; background: var(--gesso-raised); overflow: hidden; }
+.mini-level > span { display: block; height: 100%; background: var(--vaak-level); transform-origin: left; transition: transform 60ms linear; }
+
+/* ── Home stage: a line in an app with its caret, and the pill where it really appears ───────── */
+/* One centred column, read top to bottom: what to do → where the words land → what you'll see. No taskbar drawing:
+   the stage's own bottom edge is the bottom of the screen. */
+.stage { position: relative; display: flex; flex-direction: column; align-items: center; overflow: hidden; border-radius: var(--gesso-radius-container);
+  border: 1px solid var(--gesso-line); background: var(--gesso-ground); text-align: center; }
+.stage-copy { display: flex; flex-direction: column; align-items: center; gap: 6px; max-width: 520px; padding: 24px 24px 0; }
+.stage-copy p { line-height: 1.6; }
+.stage[data-off] { padding-bottom: 24px; }
+.stage-floor { position: relative; display: flex; align-self: stretch; height: 84px; align-items: flex-end; justify-content: center; padding-bottom: 18px; }
+.stage[data-blocked] .stage-floor { height: 82px; }
+.stage-pill[data-phase=ready] .pill-text { color: var(--pill-muted); }
+
+/* the landing line: a plain field underline, the caret, and a hint that is also the try affordance */
+.landing { position: relative; display: flex; width: min(440px, calc(100% - 48px)); height: 36px; margin-top: 18px; align-items: center; gap: 1px;
+  border-bottom: 1px solid var(--gesso-line); text-align: left; cursor: default; user-select: none; -webkit-user-select: none;
+  transition: border-color 160ms; }
+.landing:hover { border-bottom-color: var(--gesso-text-3); }
+.landing[data-active] { border-bottom-color: var(--gesso-text-1); }
+.landing:focus-visible { outline: 2px solid var(--gesso-focus); outline-offset: 4px; border-radius: 2px; }
+.landing-hint { margin-left: 6px; overflow: hidden; font-size: 13.5px; color: var(--gesso-text-3); white-space: nowrap; text-overflow: ellipsis; }
+.hint-mouse { display: none; }
+.landing:hover:not([data-active]) .hint-key { display: none; }
+.landing:hover:not([data-active]) .hint-mouse { display: inline; }
+.landing-text { overflow: hidden; font-size: 14px; color: var(--gesso-text-1); white-space: nowrap; text-overflow: ellipsis;
+  animation: land-in 220ms var(--spring); }
+.landing-text[data-leaving] { opacity: 0; transition: opacity 280ms ease-out; }
+@keyframes land-in { from { opacity: 0; transform: translateY(3px); } }
+.caret { flex: none; width: 1.5px; height: 18px; border-radius: 1px; background: var(--gesso-text-1); animation: caret 1.06s steps(1) infinite; }
+.landing[data-active] .caret { animation: none; }
+@keyframes caret { 50% { opacity: 0; } }
+
+.key-chip { transition: background-color 90ms, color 90ms; }
+.key-chip[data-pressed] { background: var(--gesso-text-1); color: var(--gesso-ground); }
+
+/* ── The pill ────────────────────────────────────────────────────────────────────────────────── */
+.pill { --r: 22px; --badge-r: 14px; --rule-c: var(--pill-muted);
+  position: relative; box-sizing: content-box; display: inline-flex; height: 44px; overflow: hidden; flex: none;
+  border: 1px solid var(--pill-edge); border-radius: var(--r); background: var(--pill-ground); color: var(--pill-ink);
+  box-shadow: 0 8px 22px rgb(0 0 0 / 0.26), 0 1px 3px rgb(0 0 0 / 0.30);
+  transition: width 240ms var(--spring); font-family: "Inter", system-ui, sans-serif; }
+.pill[data-shape=r16] { --r: 16px; --badge-r: 8px; }
+.pill[data-phase=warming] { animation: pill-in 180ms var(--spring); }
+@keyframes pill-in { from { opacity: 0; transform: scale(0.96); } }
+.pill-inner { display: inline-flex; height: 44px; align-items: center; gap: 10px; padding: 0 8px 0 16px; width: max-content; white-space: nowrap; }
+.pill[data-phase=ready] .pill-inner, .pill[data-phase=warning] .pill-inner { padding-right: 18px; }
+.pill .lamp { width: 10px; height: 10px; border-color: var(--pill-muted); }
+.pill .lamp[data-phase=warming] { background: var(--pill-muted); }
+.pill .lamp[data-phase=listening] { border-color: var(--pill-live); background: var(--pill-live); box-shadow: 0 0 0 3px color-mix(in srgb, var(--pill-live) 28%, transparent); }
+.pill .lamp[data-phase=processing] { border-color: var(--pill-ink); background: var(--pill-ink); }
+.pill .lamp[data-cloud] { box-shadow: 0 0 0 2px var(--pill-ground), 0 0 0 3.5px var(--pill-cloud); }
+.lamp-icon { width: 16px; height: 16px; flex: none; color: var(--pill-level); }
+.pill[data-phase=warning] .lamp-icon { color: var(--pill-ink); }
+.t-meter { position: relative; display: block; width: 56px; height: 6px; flex: none; overflow: hidden; border-radius: 3px; background: rgb(255 255 255 / 0.12); }
+.t-meter-fill { position: absolute; inset: 0; background: var(--pill-level); transform-origin: left; transition: transform 60ms linear; border-radius: 3px; }
+.t-meter[data-phase=warming] { opacity: 0.5; }
+.t-meter[data-phase=processing]::after { content: ""; position: absolute; top: 0; bottom: 0; width: 18px; border-radius: 3px; background: rgb(255 255 255 / 0.55);
+  animation: sweep 900ms ease-in-out infinite alternate; }
+@keyframes sweep { from { left: 0; } to { left: calc(100% - 18px); } }
+.pill-text { font-size: 13.5px; font-weight: 500; }
+.pill-muted { color: var(--pill-muted); font-weight: 400; }
+.pill-badges { display: inline-flex; gap: 4px; }
+.pill-badge { display: inline-flex; height: 28px; align-items: center; padding: 0 10px; border-radius: var(--badge-r); background: rgb(255 255 255 / 0.08);
+  font-family: "IBM Plex Mono", monospace; font-size: 11.5px; color: var(--pill-ink); }
+.pill-mode { letter-spacing: 0.06em; }
+.pill-cloud { background: transparent; box-shadow: inset 0 0 0 1px var(--pill-cloud); color: var(--pill-cloud); }
+
+/* Tally meters (components/meters.tsx). Transitions are off: the ballistics already run per frame. */
+.m-peak { position: relative; display: block; width: 56px; height: 6px; flex: none; border-radius: 3px; background: rgb(255 255 255 / 0.12); }
+.m-peak-fill { position: absolute; inset: 0; border-radius: 3px; background: var(--pill-level); transform-origin: left; }
+/* the held peak: a 3 px segment; its dark left edge keeps it apart from the bar when they meet, as ladder segments are */
+.m-peak-seg { position: absolute; top: 0; bottom: 0; left: 0; width: 3px; border-radius: 1px; background: var(--pill-level); box-shadow: -1.5px 0 0 var(--pill-ground); }
+.m-peak-seg[data-hot] { background: var(--pill-ink); }
+.m-ladder { display: inline-flex; height: 10px; flex: none; gap: 1.5px; align-items: stretch; }
+.m-seg { width: 3px; border-radius: 1px; background: rgb(255 255 255 / 0.10); }
+.m-seg[data-on] { background: var(--pill-level); }
+.m-seg[data-on][data-hot] { background: var(--pill-ink); }
+.m-bloom { position: relative; display: inline-grid; width: 18px; height: 18px; flex: none; place-items: center; margin-left: -4px; }
+.m-bloom-halo { position: absolute; width: 10px; height: 10px; border-radius: 50%; background: var(--pill-live); }
+.m-bloom-core { position: relative; width: 10px; height: 10px; border-radius: 50%; background: var(--pill-live); }
+.m-beads { position: relative; display: block; width: 60px; height: 14px; flex: none; }
+.m-bead { position: absolute; right: 0; top: 50%; margin-top: -4px; border-radius: 50%; background: var(--pill-level); translate: 0 calc(4px - 50%); }
+
+/* Headline pill: वाक्, then a rule that runs on from its headstroke; everything else hangs from the rule */
+.pill[data-v=headline] { font-family: "Hind", system-ui, sans-serif; }
+.pill[data-v=headline][data-phase=listening] { --rule-c: var(--pill-live); }
+.pill[data-v=headline][data-cloud][data-phase=listening] { --rule-c: var(--pill-cloud); }
+.pill[data-v=headline][data-phase=done], .pill[data-v=headline][data-phase=processing], .pill[data-v=headline][data-phase=warning] { --rule-c: var(--pill-ink); }
+.pill[data-v=headline] .pill-inner { align-items: flex-start; gap: 0; padding: 0 16px 0 16px; }
+.h-word { font-size: 21px; line-height: 1; font-weight: 600; color: var(--rule-c); padding-top: 13px; margin-top: calc(-1 * var(--stroke-top)); transition: color 160ms; }
+.h-hang { display: inline-flex; align-items: flex-start; gap: 9px; margin-top: 13px; margin-left: -1px; padding: 0 0 0 9px; border-top: 2px solid var(--rule-c); transition: border-color 160ms; min-width: 40px; }
+.h-bars { display: inline-flex; gap: 2px; }
+.h-bar { width: 3px; background: var(--rule-c); border-radius: 0 0 1.5px 1.5px; transition: height 70ms linear; }
+.h-bars[data-phase=processing] .h-bar { animation: drip 700ms ease-in-out infinite alternate; }
+.h-bars[data-phase=processing] .h-bar:nth-child(3n+1) { animation-delay: -0.23s; }
+.h-bars[data-phase=processing] .h-bar:nth-child(3n+2) { animation-delay: -0.46s; }
+@keyframes drip { from { height: 2px; } to { height: 7px; } }
+.h-bars[data-phase=warming] { opacity: 0.5; }
+.h-check { width: 15px; height: 15px; margin-top: 2px; flex: none; color: var(--pill-ink); }
+.pill[data-v=headline] .pill-text { font-size: 14.5px; line-height: 1; padding-top: 4px; }
+.pill[data-v=headline] .pill-badges { gap: 10px; padding-top: 4px; }
+.pill[data-v=headline] .pill-badge { height: auto; padding: 0; background: none; font-size: 11px; line-height: 1.2; color: var(--pill-muted); }
+.pill[data-v=headline] .pill-cloud { box-shadow: none; color: var(--pill-cloud); }
+
+/* ── Dictation rows ──────────────────────────────────────────────────────────────────────────── */
+.outcome { display: inline-block; width: 8px; height: 8px; flex: none; border-radius: 50%; box-sizing: border-box; }
+.outcome[data-outcome=pasted] { background: var(--gesso-success); }
+.outcome[data-outcome=clipboard] { border: 1.5px solid var(--gesso-text-2); }
+.outcome[data-outcome=failed] { border: 1.5px solid var(--gesso-danger); background: color-mix(in srgb, var(--gesso-danger) 25%, transparent); }
+.drow { transition: background-color 120ms; padding: 0 12px; }
+.drow:hover { background: var(--gesso-fill); }
+.drow-open, .drow-open:hover { background: var(--vaak-select); }
+.drow-head { display: grid; width: 100%; grid-template-columns: 40px 8px minmax(0, 150px) minmax(0, 1fr) auto 48px 16px; align-items: center; gap: 12px; padding: 12px 0; text-align: left; }
+.drow-time { font-family: var(--gesso-font-mono); font-size: 12px; color: var(--gesso-text-2); font-variant-numeric: tabular-nums; }
+.drow-target { display: flex; min-width: 0; align-items: center; gap: 6px; font-size: 13px; color: var(--gesso-text-1); white-space: nowrap; overflow: hidden; }
+.drow-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--gesso-text-2); }
+.mode-chip { display: inline-flex; height: 20px; align-items: center; padding: 0 7px; border-radius: max(3px, calc(var(--gesso-radius-control) - 3px)); background: var(--gesso-fill-2); font-size: 11.5px; color: var(--gesso-text-2); }
+.play-chip { display: inline-flex; height: 22px; align-items: center; justify-content: center; gap: 4px; border-radius: 11px; background: var(--gesso-raised);
+  font-family: var(--gesso-font-mono); font-size: 11px; color: var(--gesso-text-1); font-variant-numeric: tabular-nums; }
+.play-chip-none { background: none; }
+.drow-body { display: flex; flex-direction: column; gap: 10px; padding: 0 0 14px 72px; }
+.drow-full { white-space: pre-line; font-size: 14px; line-height: 1.55; color: var(--gesso-text-1); }
+.drow-note { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--gesso-text-2); }
+.drow-actions { display: flex; align-items: center; gap: 2px; }
+.drow-meta { margin-right: auto; font-size: 12px; color: var(--gesso-text-3); font-variant-numeric: tabular-nums; }
+.text-btn { display: inline-flex; height: 28px; align-items: center; gap: 6px; padding: 0 8px; border-radius: var(--gesso-radius-control); font-size: 12.5px; color: var(--gesso-text-1); }
+.text-btn:hover { background: var(--gesso-fill-2); }
+.text-btn:active { transform: scale(0.96); }
+
+/* ── Graphics memory bar ─────────────────────────────────────────────────────────────────────── */
+.gpu-bar { display: flex; width: 100%; max-width: 360px; height: 6px; overflow: hidden; border-radius: 3px; background: var(--gesso-raised); gap: 1px; }
+.gpu-seg[data-i="0"], .gpu-key[data-i="0"] { background: var(--gesso-text-1); }
+.gpu-seg[data-i="1"], .gpu-key[data-i="1"] { background: var(--gesso-text-3); }
+.gpu-key { display: inline-block; width: 7px; height: 7px; border-radius: 2px; }
+
+/* ── Review sheet (mock-up only) ─────────────────────────────────────────────────────────────── */
+.review-wall { display: flex; flex-direction: column; gap: 12px; padding: 16px; border-radius: 12px; }
+.review-wall[data-wall=light] { background: #d6dbe2; color: #1b1d22; }
+.review-wall[data-wall=dark] { background: #2b3039; color: #e8eaee; }
+.review-label { opacity: 0.8; }
+
+@media (prefers-reduced-motion: reduce) {
+  .collapse, .collapse-inner, .row-chevron { transition: none; }
+  .pill, .t-meter-fill, .h-bar, .mini-level > span { transition: none; }
+  .pill[data-phase=warming], .lamp[data-phase=warming], .t-meter[data-phase=processing]::after, .h-bars[data-phase=processing] .h-bar { animation: none; }
+}
+
+/* Mock-up only: the scenario switcher (a native select is fine here: it is not part of the product) */
+.scenario-dock { position: fixed; right: 14px; bottom: 14px; z-index: 50; display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 12px;
+  border-radius: 10px; background: #1b1c20; color: #e9eaee; font-size: 12px; box-shadow: 0 6px 20px rgb(0 0 0 / 0.3); }
+.scenario-dock select { background: #2a2b31; color: inherit; border-radius: 6px; padding: 3px 6px; font-size: 12px; }
+
+/* ── Settings pages (Modes, Dictionary, Models, Privacy, Appearance, Diagnostics) ─────────────── */
+/* cloud is the one other colour: only for what leaves this PC */
+.text-cloud { color: var(--vaak-cloud); font-weight: 600; }
+.link-btn { color: var(--gesso-text-1); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--gesso-line); }
+.link-btn:hover { text-decoration-color: currentColor; }
+.row-tag { margin-left: 8px; padding: 1px 6px; border-radius: 4px; background: var(--gesso-fill-2); font-size: 11.5px; font-weight: 500; color: var(--gesso-text-2); vertical-align: 1px; }
+.group-apart { margin-top: 56px; }
+
+/* a choice made by its whole row */
+.radio-row { cursor: pointer; }
+.radio-row[data-disabled] { cursor: default; }
+.radio-row[data-disabled] .row-title, .radio-row[data-disabled] > [role=radio] { opacity: 0.55; }
+.model-state { display: inline-flex; min-width: 96px; align-items: center; justify-content: flex-end; gap: 8px; font-size: 12.5px; color: var(--gesso-text-3); }
+.progress-sm { width: 40px; height: 4px; }
+.progress-run { position: relative; display: block; width: 40%; height: 100%; border-radius: 2px; background: var(--gesso-text-1); animation: run 1.1s ease-in-out infinite alternate; }
+@keyframes run { from { transform: translateX(0); } to { transform: translateX(150%); } }
+
+/* Privacy: the route your words take, read left to right; no boxes, just the words and arrows */
+.route { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; margin-top: 4px; padding: 14px 0 16px; border-top: 1px solid var(--gesso-line); border-bottom: 1px solid var(--gesso-line);
+  font-size: 13.5px; color: var(--gesso-text-2); }
+.route-step b { font-weight: 600; color: var(--gesso-text-1); }
+.route-step[data-cloud] b { color: var(--vaak-cloud); }
+.route-step[data-off] { color: var(--gesso-text-3); }
+.route-step[data-off] b { color: var(--gesso-text-3); font-weight: 500; }
+.route-arrow { width: 14px; height: 14px; align-self: center; color: var(--gesso-text-3); }
+
+/* Diagnostics */
+.check-icon { color: var(--gesso-text-3); }
+.check-row[data-state=pass] .check-icon { color: var(--vaak-level); }
+.check-row[data-state=warn] .check-icon, .check-row[data-state=fail] .check-icon { color: var(--gesso-text-1); }
+.check-row[data-state=fail] .row-title { font-weight: 600; }
+.check-row[data-state=skip] .row-title { color: var(--gesso-text-2); }
+.log-lines { margin: -2px 0 14px 32px; padding: 10px 12px; overflow-x: auto; border-radius: var(--gesso-radius-control); background: var(--gesso-raised);
+  font-family: var(--gesso-font-mono); font-size: 11.5px; line-height: 1.7; color: var(--gesso-text-1); white-space: pre; }
+
+/* Modes */
+.add-row { gap: 8px; }
+.add-btn { display: flex; width: 100%; height: 48px; align-items: center; gap: 12px; padding-left: 0; font-size: 13.5px; font-weight: 500; color: var(--gesso-text-2); }
+.add-btn:hover { color: var(--gesso-text-1); }
+.add-btn:disabled { opacity: 0.5; pointer-events: none; }
+.add-btn svg { width: 18px; }
+.mode-head { display: flex; width: 100%; align-items: center; gap: 14px; text-align: left; }
+.mode-chip-lg { width: 84px; flex: none; justify-content: center; height: 24px; font-family: "IBM Plex Mono", monospace; font-size: 11.5px; letter-spacing: 0.04em;
+  text-transform: uppercase; color: var(--gesso-text-1); background: var(--gesso-raised); }
+.mode-row .row-sub { color: var(--gesso-text-1); font-size: 13.5px; }
+.mode-row .drow-body { padding-left: 98px; }
+.lock-line { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--gesso-text-2); }
+
+/* Dictionary */
+.term-field { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 12px 0; }
+.term { display: inline-flex; height: 28px; align-items: center; gap: 2px; padding: 0 4px 0 10px; border-radius: 14px; background: var(--gesso-raised); font-size: 13px; color: var(--gesso-text-1); }
+.term button { display: grid; width: 20px; height: 20px; place-items: center; border-radius: 10px; color: var(--gesso-text-3); }
+.term button:hover { background: var(--gesso-fill-2); color: var(--gesso-text-1); }
+.term-add { flex: 1; min-width: 160px; }
+.term-add input { width: 100%; height: 28px; padding: 0 6px; background: transparent; font-size: 13px; color: var(--gesso-text-1); outline: none; }
+.term-add input::placeholder { color: var(--gesso-text-3); }
+.disclose { margin-top: 6px; }
+.prompt-quote { margin: 6px 0 0; max-width: 560px; font-size: 13px; line-height: 1.6; color: var(--gesso-text-2); font-style: italic; }
+.prompt-quote::before { content: "\201C"; } .prompt-quote::after { content: "\201D"; }
+.fix-row { display: grid; grid-template-columns: minmax(0, 1fr) 16px minmax(0, 1fr) 72px; align-items: center; gap: 12px; min-height: 44px; }
+.fix-row > :last-child { justify-self: end; }
+.fix-head { min-height: 32px; font-size: 12px; color: var(--gesso-text-3); }
+.fix-add { padding: 10px 0; }
+.fix-heard { font-size: 13.5px; color: var(--gesso-text-2); }
+.fix-written { font-size: 13.5px; font-weight: 500; color: var(--gesso-text-1); }
+
+/* Appearance: a plain frame for your screen, the real pill at the edge you chose */
+.pill-screen { display: flex; height: 168px; justify-content: center; margin: 14px 0; padding: 16px; border-radius: var(--gesso-radius-container); border: 1px solid var(--gesso-line); background: var(--gesso-ground); }
+.pill-screen[data-pos=bottom] { align-items: flex-end; }
+.pill-screen[data-pos=top] { align-items: flex-start; }
+
+/* ── Dropdowns: the list opens over its own field, 6 px past it on every side, so it reads as the field opening up ──
+   Base UI lines the chosen item's text up with the field's text ("item-aligned", data-side=none). The field's text
+   starts 12 px in; an item's starts 4 + 14 = 18 px in, so the list sits 6 px left of the field, and is 12 px wider. */
+[data-slot=select-content][data-side=none] { min-width: calc(var(--anchor-width) + 12px); }
+[data-slot=select-content][data-side=none] [data-slot=select-item] { padding-left: 14px; }
+
+/* ── Pill badges: a 12 px glyph says which is the app and which is the mode ─────────────────── */
+.pill-badge { gap: 5px; }
+.pill-badge-icon { width: 12px; height: 12px; flex: none; color: var(--pill-muted); }
+.pill-cloud .pill-badge-icon { color: inherit; }
+
+/* ── Rows that open in place: a chevron that turns ──────────────────────────────────────────── */
+.row-chevron { width: 16px; height: 16px; flex: none; color: var(--gesso-text-3); transition: transform 240ms var(--spring); }
+.drow-open .row-chevron, [aria-expanded=true] > .row-chevron { transform: rotate(180deg); color: var(--gesso-text-2); }
+.drow-head:hover .row-chevron, .mode-head:hover .row-chevron { color: var(--gesso-text-1); }
+
+/* ── Collapsible sidebar: 216 px with labels, 60 px with icons; the grid column eases between them ── */
+.sidebar { overflow: hidden; }
+.sidebar-head { justify-content: space-between; gap: 4px; padding-right: 0; }
+.sidebar-wordmark { overflow: hidden; white-space: nowrap; transition: opacity 160ms; }
+.sidebar-toggle { flex: none; }
+.nav-item { overflow: hidden; white-space: nowrap; }
+.nav-label, .status-text { transition: opacity 160ms; }
+.shell[data-collapsed] .sidebar { padding-left: 12px; padding-right: 12px; }
+.shell[data-collapsed] .sidebar-head { justify-content: center; padding: 0; }
+.shell[data-collapsed] .sidebar-wordmark { display: none; }
+.shell[data-collapsed] .nav-item { justify-content: center; padding: 0; gap: 0; }
+.shell[data-collapsed] .nav-label, .shell[data-collapsed] .status-text { opacity: 0; width: 0; overflow: hidden; }
+.shell[data-collapsed] .status-line { justify-content: center; padding: 0; gap: 0; height: 20px; }
+.theme-cycle { align-self: center; width: 36px; height: 32px; background: var(--gesso-raised); color: var(--gesso-text-1); }
+
+/* ── One width for a group: its lines, its dividers and any row tint (hover, open, selected) ──────
+   A group's rows run 12 px past the text column on each side; each row pads its content back in by 12 px. So the
+   text lines up with the page title and the group label, and every line and tint in the group shares one width. */
+.rows { margin-left: -12px; margin-right: -12px; }
+.rows .row, .rows .row-below, .rows .add-btn, .rows .term-field, .rows > .fix-row { padding-left: 12px; padding-right: 12px; }
+.rows .row-button { width: 100%; }
+.rows .pill-screen { margin-left: 12px; margin-right: 12px; }
+.rows .log-lines { margin-left: 44px; margin-right: 12px; }
+.rows .rows-flush .drow, .rows > .drow { padding-left: 12px; padding-right: 12px; }
+
+/* ── Rows that open in place: height on the spring (critically damped, 260 ms), contents fade and settle 4 px ──
+   0fr → 1fr animates to the body's natural height without measuring it. Closing is a touch quicker than opening. */
+.collapse { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 220ms var(--spring); }
+.collapse[data-open] { grid-template-rows: 1fr; transition-duration: 260ms; }
+.collapse-inner { min-height: 0; overflow: hidden; opacity: 0; transform: translateY(-4px); transition: opacity 120ms ease-out, transform 220ms var(--spring); }
+.collapse[data-open] > .collapse-inner { opacity: 1; transform: none; transition: opacity 200ms ease-out 40ms, transform 260ms var(--spring); }

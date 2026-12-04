@@ -1,0 +1,159 @@
+/* vaak's two candidate directions, layered over the vendored Gesso theme (gesso-theme.css, jacaranda).
+   Only values that differ are set here; every other --gesso-* value comes from the vendored theme, so no component
+   reads an undefined variable. The direction is chosen by <html data-direction="tally|headline"> (mock-up only:
+   set from ?d= in the URL), the mode by .dark / .light (Auto / Light / Dark, remembered).
+
+   Colour roles shared by both directions (vaak's own, not Gesso's):
+     --vaak-live   the voice is live (Tally: the tally lamp; Headline: the ultramarine rule)
+     --vaak-level  the microphone level
+     --vaak-cloud  audio is leaving the machine. Reserved: nothing else in vaak may use this hue.
+   --gesso-warning is pointed away from amber so warnings never read as "cloud". */
+
+/* ── Tally: graphite studio gear and one tally lamp ───────────────────────────────────────────── */
+:root[data-direction=tally] {
+  --gesso-font-body: "Inter", system-ui, sans-serif;
+  --gesso-font-display: "Inter", system-ui, sans-serif;
+  --gesso-font-voice: "Inter", system-ui, sans-serif;
+  --gesso-font-mono: "IBM Plex Mono", ui-monospace, monospace;
+  --gesso-radius-container: 12px;
+  --gesso-radius-control: 8px;
+  --gesso-radius-media: 12px;
+
+  --gesso-ground: #f3f4f6;
+  --gesso-surface: #fbfbfc;
+  --gesso-panel: #fbfbfc;
+  --gesso-raised: #e8e9ec;
+  --gesso-ink: #16171a;
+  --gesso-text-1: #16171a;
+  --gesso-text-2: #4d4f57;
+  --gesso-text-3: #686a72;
+  --gesso-edge: #8a8c93;
+  --gesso-edge-strong: #6f7178;
+  --gesso-line: color-mix(in srgb, var(--gesso-ink) 9%, transparent);
+  --gesso-focus: #16171a;
+  /* selection is ink, never the lamp: red means "live" and nothing else */
+  --gesso-accent: #16171a;
+  --gesso-accent-hover: #2b2d32;
+  --gesso-accent-text: #16171a;
+  --gesso-on-accent: #fbfbfc;
+  --gesso-success: #1b8a47;
+  --gesso-warning: #16171a;
+  --gesso-danger: #c42f25;
+
+  --vaak-live: #d9342a;
+  --vaak-level: #1b9a4e;
+  --vaak-cloud: #a86200;
+  --vaak-select: color-mix(in srgb, var(--gesso-ink) 7%, transparent);
+}
+:root[data-direction=tally].dark {
+  --gesso-ground: #111214;
+  --gesso-surface: #18191c;
+  --gesso-panel: #1d1e22;
+  --gesso-raised: #222327;
+  --gesso-ink: #ecedef;
+  --gesso-text-1: #ecedef;
+  --gesso-text-2: #a8aab1;
+  --gesso-text-3: #8a8c93;
+  --gesso-edge: #63656c;
+  --gesso-edge-strong: #7c7e85;
+  --gesso-line: color-mix(in srgb, var(--gesso-ink) 9%, transparent);
+  --gesso-focus: #ecedef;
+  --gesso-accent: #ecedef;
+  --gesso-accent-hover: #ffffff;
+  --gesso-accent-text: #ecedef;
+  --gesso-on-accent: #111214;
+  --gesso-success: #43c472;
+  --gesso-warning: #ecedef;
+  --gesso-danger: #f0574c;
+
+  --vaak-live: #f2463a;
+  --vaak-level: #3ccb6b;
+  --vaak-cloud: #f0a531;
+  --vaak-select: color-mix(in srgb, var(--gesso-ink) 8%, transparent);
+}
+
+/* ── Headline: chalk and ink, and the headstroke letters hang from (शिरोरेखा) ─────────────────── */
+:root[data-direction=headline] {
+  --gesso-font-body: "Hind", system-ui, sans-serif;
+  --gesso-font-display: "Hind", system-ui, sans-serif;
+  --gesso-font-voice: "Hind", system-ui, sans-serif;
+  --gesso-font-mono: "IBM Plex Mono", ui-monospace, monospace;
+  /* the rule is the device, so corners are near-square: 8 / 4 */
+  --gesso-radius-container: 8px;
+  --gesso-radius-control: 4px;
+  --gesso-radius-media: 8px;
+
+  --gesso-ground: #ecedf1;
+  --gesso-surface: #f7f7fa;
+  --gesso-panel: #f7f7fa;
+  --gesso-raised: #e0e2e9;
+  --gesso-ink: #12131c;
+  --gesso-text-1: #12131c;
+  --gesso-text-2: #474a5a;
+  --gesso-text-3: #5f6274;
+  --gesso-edge: #84879a;
+  --gesso-edge-strong: #6a6d80;
+  --gesso-line: color-mix(in srgb, var(--gesso-ink) 10%, transparent);
+  --gesso-focus: #3a52d6;
+  --gesso-accent: #3a52d6;
+  --gesso-accent-hover: #2f45bd;
+  --gesso-accent-text: #3248c7;
+  --gesso-on-accent: #f7f7fa;
+  --gesso-success: #1d7f4a;
+  --gesso-warning: #12131c;
+  --gesso-danger: #b8302e;
+
+  --vaak-live: #3a52d6;
+  --vaak-level: #3a52d6;
+  --vaak-cloud: #9a5b00;
+  --vaak-select: color-mix(in srgb, var(--gesso-accent) 10%, transparent);
+  --vaak-rule: var(--gesso-ink);
+}
+:root[data-direction=headline].dark {
+  --gesso-ground: #12131c;
+  --gesso-surface: #181a25;
+  --gesso-panel: #1d1f2c;
+  --gesso-raised: #232533;
+  --gesso-ink: #ecedf1;
+  --gesso-text-1: #ecedf1;
+  --gesso-text-2: #aeb1c2;
+  --gesso-text-3: #8d90a3;
+  --gesso-edge: #5e6176;
+  --gesso-edge-strong: #777a90;
+  --gesso-line: color-mix(in srgb, var(--gesso-ink) 10%, transparent);
+  --gesso-focus: #8e9dfa;
+  --gesso-accent: #7186f6;
+  --gesso-accent-hover: #8a9bfa;
+  --gesso-accent-text: #93a2fb;
+  --gesso-on-accent: #0e1020;
+  --gesso-success: #5fcf8c;
+  --gesso-warning: #ecedf1;
+  --gesso-danger: #f2706a;
+
+  --vaak-live: #7186f6;
+  --vaak-level: #7186f6;
+  --vaak-cloud: #eda23a;
+  --vaak-select: color-mix(in srgb, var(--gesso-accent) 14%, transparent);
+  --vaak-rule: var(--gesso-ink);
+}
+
+/* The pill sits on any wallpaper, so it is dark in both modes (as the Rune pill is). Keyed to the pill's own
+   direction (data-v), so the review sheet can show both side by side. */
+.pill[data-v=tally] {
+  --pill-ground: #141518;
+  --pill-ink: #eeeff1;
+  --pill-muted: #9a9ca3;
+  --pill-edge: rgb(255 255 255 / 0.10);
+  --pill-live: #f2463a;
+  --pill-level: #3ccb6b;
+  --pill-cloud: #f0a531;
+}
+.pill[data-v=headline] {
+  --pill-ground: #12131c;
+  --pill-ink: #ecedf1;
+  --pill-muted: #9295a8;
+  --pill-edge: rgb(255 255 255 / 0.10);
+  --pill-live: #8e9dfa;
+  --pill-level: #8e9dfa;
+  --pill-cloud: #f0a531;
+}

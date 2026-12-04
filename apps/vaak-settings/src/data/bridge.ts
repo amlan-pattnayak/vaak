@@ -1,0 +1,191 @@
+// The one seam between the settings window and vaak. Pages read and write only through `Bridge`.
+// Today it is backed by `mock.ts` (browser mock-up, one mock per scenario). In the shipped app the same interface is
+// implemented over Tauri commands that talk to the vaak process (config files + a named pipe for live state).
+
+export type ModeId = "prose" | "raw" | "agent-light" | "agent-structured" | "shell-translate";
+
+export const MODE_LABEL: Record<ModeId, string> = {
+  prose: "Prose",
+  raw: "Raw",
+  "agent-light": "Agent",
+  "agent-structured": "Structured",
+  "shell-translate": "Shell",
+};
+
+export type SpeechModel = {
+  model: string;
+  sizeMb: number;
+  /** Where it runs. "CPU" when no NVIDIA graphics card was found. */
+  device: "GPU" | "CPU";
+  state: "ready" | "missing" | "downloading" | "stopped";
+  download?: { doneMb: number; mbPerS: number };
+  typicalMs?: [number, number]; // measured on this PC; absent until there is something to measure
+};
+
+export type Status = {
+  /** Is the vaak process running? The settings app is separate and works without it (changes apply on start). */
+  running: boolean;
+  speech: SpeechModel;
+  cleanup: { provider: "none" | "local" | "groq"; model?: string };
+  cloud: boolean;
+  wsl: "connected" | "not-set-up";
+  /** null: no NVIDIA graphics card. */
+  gpu: { name: string; totalMb: number; parts: { label: string; mb: number }[] } | null;
+  mic: { chosen: string; connected: boolean; usingInstead?: string };
+};
+
+/** A key as the keyboard hook reports it: side matters (Right Alt is not Left Alt). */
+export type Key = { code: string; label: string };
+
+export type Binding = { keys: Key[]; gesture: "hold" | "double-tap" | "press" };
+
+export type InputSettings = {
+  dictate: Binding;
+  handsFree: Binding;
+  structured: Binding;
+  cancel: Binding;
+  doubleTapMs: number;
+  device: string;
+  lazyOpen: boolean;
+  sounds: boolean;
+  dictateAndSend: boolean;
+};
+
+export type Device = { id: string; name: string; detail?: string; connected?: boolean };
+
+export type Outcome = "pasted" | "clipboard" | "failed";
+
+export type Dictation = {
+  id: string;
+  at: string; // ISO time
+  app: string; // what the user would call the target
+  detail?: string; // e.g. nvim, claude
+  kind: "terminal" | "editor" | "browser" | "chat";
+  mode: ModeId;
+  text: string;
+  words: number;
+  outcome: Outcome;
+  note?: string; // why it fell back or failed
+  audioMs?: number; // present only while the audio is still kept (the last 5)
+  totalMs: number;
+};
+
+/* ── Modes (modes/*.toml + [general] default_mode) ─────────────────────────────────────────────── */
+export type Mode = {
+  id: ModeId;
+  /** What it does, in one line. */
+  summary: string;
+  /** Which clean-up model it uses: none (Raw), the local model, the stronger one, or your Groq key. */
+  tier: "none" | "default" | "strong" | "byok";
+  /** Shell: vaak never presses Enter for you. Fixed; not a setting. */
+  neverEnter: boolean;
+  /** The clean-up instructions sent with each dictation (empty for Raw). */
+  instructions: string;
+  /** true when the instructions differ from vaak's own. */
+  edited: boolean;
+  /** vaak's own instructions, to go back to. */
+  original: string;
+};
+/** A Windows app (by its .exe) or a tmux pane (by the command running in it, read through WSL) → a mode. */
+export type ModeRule = { kind: "app" | "pane"; match: string; name: string; mode: ModeId };
+export type ModesSettings = { defaultMode: ModeId; rules: ModeRule[]; modes: Mode[] };
+
+/* ── Dictionary (dictionary.toml) ──────────────────────────────────────────────────────────────── */
+export type DictionarySettings = {
+  /** [whisper_prime] terms: names Whisper should expect. */
+  terms: string[];
+  /** [phonetic_map]: what Whisper wrote → what you meant. Applied after speech to text, before clean-up. */
+  corrections: { heard: string; written: string }[];
+};
+
+/* ── Models ([stt], [llm], [general] idle_unload_minutes) ──────────────────────────────────────── */
+export type ModelFile = {
+  id: string;
+  name: string;
+  file: string;
+  sizeMb: number;
+  state: "ready" | "missing" | "downloading";
+  /** One plain line: what it's good for. */
+  note: string;
+};
+export type ModelSettings = {
+  speech: { chosen: string; options: ModelFile[]; language: string };
+  cleanup: { provider: "none" | "local" | "groq"; local: ModelFile; skipUnderWords: number };
+  /** Free the graphics memory after this many idle minutes (0 = never). */
+  idleUnloadMin: number;
+};
+
+/* ── Privacy & cloud ([byok.groq], [general] history limits, clipboard) ────────────────────────── */
+export type PrivacySettings = {
+  /** Where speech to text runs. "groq" needs a saved key. */
+  speech: "local" | "groq";
+  groq: { keySaved: boolean; keyEnd?: string; checked?: "ok" | "rejected" };
+  keepText: number;
+  keepAudio: number;
+};
+
+/* ── Appearance (the pill) ─────────────────────────────────────────────────────────────────────── */
+export type PillSettings = {
+  position: "bottom" | "top";
+  screen: "typing" | "main";
+  showApp: boolean;
+  showMode: boolean;
+};
+
+/* ── Diagnostics (vaak doctor, plus live checks only the running app can do) ───────────────────── */
+export type Check = {
+  id: "gpu" | "config" | "sidecars" | "models" | "speech" | "mic" | "hotkey" | "paste" | "wsl" | "dictionary" | "modes";
+  label: string;
+  state: "pass" | "warn" | "fail" | "skip";
+  detail: string;
+  /** Lines from a log, shown on request. */
+  log?: string[];
+};
+export type About = { version: string; build: string; configDir: string; logDir: string };
+
+/** What the keyboard hook reports while a hotkey row is listening. */
+export type KeyEvent = { key: Key; down: boolean };
+
+export interface Bridge {
+  status(): Promise<Status>;
+  input(): Promise<InputSettings>;
+  /** Saves immediately; vaak picks the change up without a restart (or when it next starts). */
+  setInput<K extends keyof InputSettings>(key: K, value: InputSettings[K]): Promise<void>;
+  devices(): Promise<Device[]>;
+  history(): Promise<Dictation[]>;
+  /** How many dictations and audio clips vaak keeps. text = 0 means history is off. */
+  keepLimits(): Promise<{ text: number; audio: number }>;
+  /** Live microphone level, 0–1, about 30 times a second, while subscribed. Nothing while vaak isn't running. */
+  onLevel(cb: (level: number) => void): () => void;
+  /** Raw key events from vaak's keyboard hook while a hotkey row is listening (it sees Right Alt on its own). */
+  listenKeys(cb: (e: KeyEvent) => void): () => void;
+  replay(id: string): Promise<void>;
+  pasteAgain(id: string): Promise<void>;
+  startVaak(): Promise<void>;
+  downloadModel(): Promise<void>;
+  restartSpeech(): Promise<void>;
+
+  modes(): Promise<ModesSettings>;
+  setModes(v: ModesSettings): Promise<void>;
+  /** Windows apps open right now, to pick from when adding a rule. */
+  runningApps(): Promise<{ exe: string; name: string }[]>;
+  dictionary(): Promise<DictionarySettings>;
+  setDictionary(v: DictionarySettings): Promise<void>;
+  /** The sentence Whisper is given before each dictation, built from the terms (vaak's build_whisper_prompt). */
+  whisperPrompt(terms: string[]): string;
+  models(): Promise<ModelSettings>;
+  setModels(v: ModelSettings): Promise<void>;
+  privacy(): Promise<PrivacySettings>;
+  setPrivacy(v: PrivacySettings): Promise<void>;
+  /** Stores the key in Windows Credential Manager (never in config.toml) and tries it once against Groq. */
+  saveGroqKey(key: string): Promise<"ok" | "rejected">;
+  forgetGroqKey(): Promise<void>;
+  pill(): Promise<PillSettings>;
+  setPill(v: PillSettings): Promise<void>;
+  checks(): Promise<Check[]>;
+  about(): Promise<About>;
+  clearHistory(): Promise<void>;
+  resetSettings(): Promise<void>;
+  /** Called after any setting changes, so every view that shows it reloads (Home, the sidebar). */
+  onChange(cb: () => void): () => void;
+}

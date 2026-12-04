@@ -1,0 +1,66 @@
+import { useEffect, useState } from "react";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { PAGES, Shell, type PageId } from "@/components/shell";
+import { Home } from "@/pages/Home";
+import { Input } from "@/pages/Input";
+import { History } from "@/pages/History";
+import { Modes } from "@/pages/Modes";
+import { Dictionary } from "@/pages/Dictionary";
+import { Models } from "@/pages/Models";
+import { Privacy } from "@/pages/Privacy";
+import { Appearance } from "@/pages/Appearance";
+import { Diagnostics } from "@/pages/Diagnostics";
+import { PagesReview } from "@/pages/PagesReview";
+import { PillReview } from "@/pages/PillReview";
+import { MeterReview } from "@/pages/MeterReview";
+import { StatesReview } from "@/pages/StatesReview";
+import { view } from "@/lib/direction";
+import { SCENARIOS, scenario, type Scenario } from "@/data";
+
+const fromHash = (): PageId => { const h = location.hash.slice(2) as PageId; return PAGES.some((p) => p.id === h) ? h : "home"; };
+
+/** Mock-up only: switch scenario (reloads with ?s=). Hidden with ?dock=0. */
+function ScenarioDock() {
+  if (new URLSearchParams(location.search).get("dock") === "0") return null;
+  const pick = (s: Scenario) => { const q = new URLSearchParams(location.search); q.set("s", s); location.search = q.toString(); };
+  return (
+    <label className="scenario-dock">
+      <span>Mock-up scenario</span>
+      <select value={scenario} onChange={(e) => pick(e.target.value as Scenario)}>
+        {(Object.keys(SCENARIOS) as Scenario[]).map((s) => <option key={s} value={s}>{SCENARIOS[s]}</option>)}
+      </select>
+    </label>
+  );
+}
+
+export function PageView({ page, go, historyOpen }: { page: PageId; go: (p: PageId) => void; historyOpen?: string }) {
+  switch (page) {
+    case "home": return <Home go={go} />;
+    case "history": return <History go={go} initialOpen={historyOpen} />;
+    case "modes": return <Modes />;
+    case "dictionary": return <Dictionary />;
+    case "input": return <Input />;
+    case "models": return <Models go={go} />;
+    case "privacy": return <Privacy go={go} />;
+    case "appearance": return <Appearance />;
+    case "diagnostics": return <Diagnostics />;
+  }
+}
+
+export function App() {
+  const [page, setPage] = useState<PageId>(fromHash);
+  useEffect(() => { const f = () => setPage(fromHash()); window.addEventListener("hashchange", f); return () => window.removeEventListener("hashchange", f); }, []);
+  const go = (p: PageId) => { location.hash = `/${p}`; };
+  if (view === "pill") return <PillReview />;
+  if (view === "meter") return <MeterReview />;
+  if (view === "states") return <StatesReview />;
+  if (view === "pages") return <PagesReview />;
+  return (
+    <TooltipProvider>
+      <Shell page={page} onPage={go}>
+        <PageView page={page} go={go} historyOpen={scenario === "long" ? "d11" : "d8"} />
+      </Shell>
+      <ScenarioDock />
+    </TooltipProvider>
+  );
+}

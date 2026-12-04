@@ -1,0 +1,322 @@
+// Browser stand-in for vaak: one mock per scenario, so every unhappy state can be looked at on every page.
+// "ok" follows the real defaults (defaults/config.toml) and the owner's setup: clean-up off, Whisper large-v3 turbo on
+// the RTX 4050, 10 dictations kept and audio for the last 5.
+import type { About, Bridge, Check, Device, Dictation, DictionarySettings, InputSettings, Key, KeyEvent, ModelSettings, ModesSettings, PillSettings, PrivacySettings, Status } from "./bridge";
+
+export const SCENARIOS = {
+  ok: "Everything working",
+  "first-run": "First run",
+  downloading: "Speech model downloading",
+  "no-gpu": "No NVIDIA graphics card",
+  "speech-stopped": "Speech engine stopped",
+  "mic-missing": "Microphone unplugged",
+  "vaak-off": "vaak not running",
+  "history-off": "History turned off",
+  long: "A very long dictation",
+  "wsl-off": "WSL not set up",
+} as const;
+export type Scenario = keyof typeof SCENARIOS;
+
+const RIGHT_ALT: Key = { code: "AltRight", label: "Right Alt" };
+
+const INPUT: InputSettings = {
+  dictate: { keys: [RIGHT_ALT], gesture: "hold" },
+  handsFree: { keys: [RIGHT_ALT], gesture: "double-tap" },
+  structured: { keys: [RIGHT_ALT, { code: "ShiftLeft", label: "Shift" }], gesture: "hold" },
+  cancel: { keys: [{ code: "Escape", label: "Esc" }], gesture: "press" },
+  doubleTapMs: 300,
+  device: "default",
+  lazyOpen: true,
+  sounds: false,
+  dictateAndSend: false,
+};
+
+const STATUS: Status = {
+  running: true,
+  speech: { model: "Whisper large-v3 turbo", sizeMb: 574, device: "GPU", state: "ready", typicalMs: [350, 880] },
+  cleanup: { provider: "none" },
+  cloud: false,
+  wsl: "connected",
+  gpu: { name: "RTX 4050 Laptop", totalMb: 6141, parts: [{ label: "Speech model", mb: 1180 }, { label: "Other apps", mb: 760 }] },
+  mic: { chosen: "default", connected: true },
+};
+
+const DEVICES: Device[] = [
+  { id: "default", name: "Same as Windows", detail: "Microphone Array (Realtek Audio)" },
+  { id: "realtek", name: "Microphone Array (Realtek Audio)" },
+  { id: "bt", name: "Headset (Bluetooth Hands-Free)", detail: "Lower quality while in use" },
+  { id: "usb", name: "Microphone (USB Audio Device)" },
+];
+
+const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
+const HISTORY: Dictation[] = [
+  { id: "d10", at: ago(4), app: "WezTerm", detail: "claude", kind: "terminal", mode: "agent-light", words: 17, outcome: "pasted", audioMs: 6200, totalMs: 720,
+    text: "Add a retry with exponential backoff to the sidecar health check and cap it at five attempts." },
+  { id: "d9", at: ago(11), app: "WezTerm", detail: "nvim", kind: "editor", mode: "prose", words: 14, outcome: "pasted", audioMs: 5100, totalMs: 610,
+    text: "This resamples the 48 kHz capture down to 16 kHz before it reaches Whisper." },
+  { id: "d8", at: ago(26), app: "Windows Terminal", detail: "PowerShell · admin", kind: "terminal", mode: "shell-translate", words: 6, outcome: "clipboard", audioMs: 3400, totalMs: 940,
+    note: "The window runs as administrator, so vaak can't paste into it. The text is on the clipboard.",
+    text: "Get-NetTCPConnection -LocalPort 18171 -State Listen" },
+  { id: "d7", at: ago(48), app: "Chrome", detail: "GitHub", kind: "browser", mode: "prose", words: 16, outcome: "pasted", audioMs: 5900, totalMs: 680,
+    text: "Looks good to me. One nit: the error message should name the config key that failed." },
+  { id: "d6", at: ago(95), app: "Notepad", kind: "editor", mode: "prose", words: 11, outcome: "pasted", audioMs: 4300, totalMs: 530,
+    text: "Renew the domain before the twentieth and check the invoice amount." },
+  { id: "d5", at: ago(160), app: "WezTerm", detail: "claude", kind: "terminal", mode: "agent-structured", words: 41, outcome: "pasted", totalMs: 2140,
+    text: "Goal: move the clipboard injector behind the TextInjector port.\n- keep the Win+V exclusion formats\n- keep the sequence guard\n- add a test for the staged Ctrl+Shift+V path" },
+  { id: "d4", at: ago(60 * 24 + 30), app: "Slack", kind: "chat", mode: "prose", words: 8, outcome: "pasted", totalMs: 470,
+    text: "Running ten minutes late, start without me." },
+  { id: "d3", at: ago(60 * 24 + 75), app: "WezTerm", detail: "nvim", kind: "editor", mode: "raw", words: 8, outcome: "pasted", totalMs: 410,
+    text: "todo check vad threshold on the bluetooth headset" },
+  { id: "d2", at: ago(60 * 24 + 140), app: "Notepad", kind: "editor", mode: "prose", words: 9, outcome: "failed", totalMs: 0,
+    note: "The window closed before the text was ready. Nothing was pasted.",
+    text: "Draft the release notes for version zero point two." },
+  { id: "d1", at: ago(60 * 24 + 210), app: "Chrome", detail: "Gmail", kind: "browser", mode: "prose", words: 22, outcome: "pasted", totalMs: 760,
+    text: "Thanks for the quick turnaround. I've attached the signed copy and will send the remaining forms by Monday morning." },
+];
+
+const LONG: Dictation = { id: "d11", at: new Date(Date.now() - 60_000).toISOString(), app: "WezTerm", detail: "claude", kind: "terminal", mode: "prose",
+  words: 175, outcome: "pasted", audioMs: 58000, totalMs: 2310, text: "Okay so here's the plan for the settings window. First, the home page should always say whether vaak can dictate right now, and if it can't, say exactly why and offer the one thing that fixes it, right there, without sending me through a setup flow. Second, the history page needs to cope with long dictations like this one, so the row stays one line and the full text opens in place, but even then it shouldn't push everything else off the screen, so clamp it to a few lines and let me ask for the rest. Third, when the microphone I picked isn't connected, don't silently switch; tell me which one you're using instead and switch back when mine returns. Fourth, if there's no NVIDIA card, say that speech will be slower and offer a smaller model or my own Groq key, but never turn the cloud on by itself. And finally, if vaak itself isn't running, the settings should still open and still save, and just say that changes apply when it starts." };
+
+// defaults/modes/*.toml, in the words the page uses
+const MODES: ModesSettings = {
+  defaultMode: "prose",
+  rules: [
+    { kind: "pane", match: "claude", name: "Claude Code", mode: "agent-light" },
+    { kind: "pane", match: "codex", name: "Codex", mode: "agent-light" },
+    { kind: "pane", match: "herdr", name: "herdr", mode: "agent-light" },
+    { kind: "pane", match: "aider", name: "Aider", mode: "agent-light" },
+    { kind: "pane", match: "zsh", name: "zsh", mode: "shell-translate" },
+    { kind: "pane", match: "bash", name: "bash", mode: "shell-translate" },
+    { kind: "pane", match: "fish", name: "fish", mode: "shell-translate" },
+    { kind: "app", match: "wezterm-gui.exe", name: "WezTerm", mode: "agent-light" },
+    { kind: "app", match: "WindowsTerminal.exe", name: "Windows Terminal", mode: "agent-light" },
+    { kind: "app", match: "alacritty.exe", name: "Alacritty", mode: "agent-light" },
+    { kind: "app", match: "chrome.exe", name: "Chrome", mode: "prose" },
+    { kind: "app", match: "msedge.exe", name: "Edge", mode: "prose" },
+    { kind: "app", match: "slack.exe", name: "Slack", mode: "prose" },
+    { kind: "app", match: "olk.exe", name: "Outlook", mode: "prose" },
+    { kind: "app", match: "obsidian.exe", name: "Obsidian", mode: "prose" },
+  ],
+  modes: [
+    { id: "prose", tier: "default", neverEnter: false, edited: false, original: "",
+      summary: "Clean sentences for chat, email and notes: filler words out, punctuation in.",
+      instructions: "You clean dictated prose for chat, email, and notes. Remove filler words (um, uh, like), resolve mid-sentence self-corrections, and fix punctuation and capitalization naturally. Output ONLY the cleaned text." },
+    { id: "agent-light", tier: "default", neverEnter: false, edited: false, original: "",
+      summary: "Tidies instructions for a coding agent, keeping your wording, file paths and flags.",
+      instructions: "You clean dictated developer instructions for a CLI coding agent. Remove filler words (um, uh, like) and resolve mid-sentence self-corrections. Preserve the speaker's phrasing, technical terms, file paths, and CLI flags verbatim. Output ONLY the cleaned text." },
+    { id: "agent-structured", tier: "default", neverEnter: false, edited: false, original: "",
+      summary: "Turns rambling into a one-line goal and a list, for coding agents.",
+      instructions: "Turn the speaker's spoken instructions into a concise, structured prompt for a coding agent: a clear 1-sentence goal followed by crisp bulleted constraints or files mentioned. Resolve all self-corrections. Never invent requirements the speaker did not state. Output ONLY the formatted prompt." },
+    { id: "shell-translate", tier: "strong", neverEnter: true, edited: false, original: "",
+      summary: "Turns a plain request into one shell command, for bash, zsh or PowerShell.",
+      instructions: "Translate the user's plain-language request into a single safe shell command for their active shell (bash/zsh in WSL2, or PowerShell on Windows). Output ONLY the command with no markdown fences and no explanation." },
+    { id: "raw", tier: "none", neverEnter: false, edited: false,
+      summary: "Exactly what Whisper heard. No clean-up; your dictionary still applies.", instructions: "", original: "" },
+  ],
+};
+
+MODES.modes.forEach((m) => { m.original = m.instructions; });
+
+const DICTIONARY: DictionarySettings = {
+  terms: ["tmux", "Neovim", "WSL2", "herdr", "WezTerm", "TypeScript", "Rust", "Cargo.toml", "SPEC.md", "vaak"],
+  corrections: [
+    { heard: "tea mux", written: "tmux" }, { heard: "t max", written: "tmux" }, { heard: "neo vim", written: "Neovim" },
+    { heard: "neowim", written: "Neovim" }, { heard: "new wim", written: "Neovim" }, { heard: "herder", written: "herdr" },
+    { heard: "wez term", written: "WezTerm" }, { heard: "spec dot md", written: "SPEC.md" }, { heard: "varc", written: "vaak" },
+  ],
+};
+
+// sizes from huggingface.co/ggerganov/whisper.cpp and unsloth/Qwen3-1.7B-GGUF, in MB (10^6 bytes)
+const MODELS: ModelSettings = {
+  speech: {
+    chosen: "large-v3-turbo", language: "en",
+    options: [
+      { id: "large-v3-turbo", name: "Whisper large-v3 turbo", file: "ggml-large-v3-turbo-q5_0.bin", sizeMb: 574, state: "ready",
+        note: "The most accurate. Fast on an NVIDIA graphics card, slow on the processor. Any language." },
+      { id: "small.en", name: "Whisper small", file: "ggml-small.en-q5_1.bin", sizeMb: 190, state: "missing",
+        note: "English only. Good for everyday dictation and much quicker on the processor." },
+      { id: "base.en", name: "Whisper base", file: "ggml-base.en-q5_1.bin", sizeMb: 60, state: "missing",
+        note: "English only. The quickest; gets more names and jargon wrong." },
+    ],
+  },
+  cleanup: {
+    provider: "none", skipUnderWords: 5,
+    local: { id: "qwen3-1.7b", name: "Qwen3 1.7B", file: "Qwen3-1.7B-Q4_K_M.gguf", sizeMb: 1107, state: "ready",
+      note: "Runs on this PC. Each dictation takes a little longer." },
+  },
+  idleUnloadMin: 15,
+};
+
+const PRIVACY: PrivacySettings = { speech: "local", groq: { keySaved: false }, keepText: 10, keepAudio: 5 };
+const PILL: PillSettings = { position: "bottom", screen: "typing", showApp: true, showMode: true };
+const ABOUT: About = { version: "0.1.0", build: "4dad124", configDir: "%APPDATA%\\vaak", logDir: "%APPDATA%\\vaak\\logs" };
+
+/** The checks `vaak doctor` runs, plus the ones only the running app can do, read from the same status as Home. */
+function checksOf(st: Status, m: ModelSettings, dict: DictionarySettings, modes: ModesSettings, input: InputSettings, devices: Device[]): Check[] {
+  const off = !st.running, sp = st.speech;
+  const mic = devices.find((d) => d.id === st.mic.chosen);
+  const key = input.dictate.keys.map((k) => k.label).join(" + ");
+  return [
+    st.gpu
+      ? { id: "gpu", label: "Graphics card", state: "pass", detail: `${st.gpu.name}, ${(st.gpu.totalMb / 1024).toFixed(1)} GB. Speech runs on it.` }
+      : { id: "gpu", label: "Graphics card", state: "warn", detail: "No NVIDIA graphics card found. Speech runs on the processor, so it's slower." },
+    { id: "config", label: "Settings files", state: "pass",
+      detail: `config.toml, dictionary.toml (${dict.terms.length} words, ${dict.corrections.length} corrections) and ${modes.modes.length} modes read without errors.` },
+    { id: "sidecars", label: "Speech and clean-up engines", state: "pass", detail: "whisper-server and llama-server are installed." },
+    sp.state === "missing"
+      ? { id: "models", label: "Models", state: "fail", detail: `${sp.model} isn't downloaded. Download it on Home or in Models.` }
+      : sp.state === "downloading"
+        ? { id: "models", label: "Models", state: "warn", detail: `${sp.model} is downloading (${Math.round((sp.download!.doneMb / sp.sizeMb) * 100)}%).` }
+        : { id: "models", label: "Models", state: "pass", detail: `${sp.model}${m.cleanup.local.state === "ready" ? ` and ${m.cleanup.local.name}` : ""} are downloaded.` },
+    off ? { id: "speech", label: "Speech engine", state: "skip", detail: "Checked while vaak is running." }
+      : sp.state === "stopped"
+        ? { id: "speech", label: "Speech engine", state: "fail", detail: "whisper-server closed at 10:42 and wasn't restarted. Its log says the graphics card ran out of memory.",
+            log: ["10:42:07  whisper-server  loading ggml-large-v3-turbo-q5_0.bin", "10:42:09  whisper-server  CUDA error: out of memory", "10:42:09  vaak            speech engine exited (code 1); not restarted"] }
+        : sp.state !== "ready" ? { id: "speech", label: "Speech engine", state: "skip", detail: "Starts once the speech model is downloaded." }
+          : { id: "speech", label: "Speech engine", state: "pass", detail: `Answering. ${sp.device === "GPU" ? "On the graphics card." : "On the processor."}` },
+    off ? { id: "mic", label: "Microphone", state: "skip", detail: "Checked while vaak is running." }
+      : st.mic.connected
+        ? { id: "mic", label: "Microphone", state: "pass", detail: `${mic?.name ?? "Default"}${mic?.detail ? ` (${mic.detail})` : ""} is connected.` }
+        : { id: "mic", label: "Microphone", state: "warn", detail: `${mic?.name ?? "Your microphone"} isn't connected. Using ${st.mic.usingInstead} until it's back.` },
+    off ? { id: "hotkey", label: "Hotkey", state: "skip", detail: "Checked while vaak is running." }
+      : { id: "hotkey", label: "Hotkey", state: "pass", detail: `${key} reaches vaak. It won't reach windows running as administrator.` },
+    st.wsl === "connected"
+      ? { id: "wsl", label: "WSL", state: "pass", detail: "Connected. vaak can see which tmux pane you're in." }
+      : { id: "wsl", label: "WSL", state: "skip", detail: "Not set up. vaak pastes into terminals through Windows, without knowing the tmux pane." },
+  ];
+}
+
+const LABELS: Record<string, string> = {
+  AltRight: "Right Alt", AltLeft: "Left Alt", ControlRight: "Right Ctrl", ControlLeft: "Ctrl", ShiftLeft: "Shift", ShiftRight: "Right Shift",
+  MetaLeft: "Win", MetaRight: "Win", Escape: "Esc", Space: "Space", CapsLock: "Caps Lock", Enter: "Enter", Tab: "Tab",
+};
+const keyOf = (e: KeyboardEvent): Key => ({ code: e.code, label: LABELS[e.code] ?? (e.key.length === 1 ? e.key.toUpperCase() : e.key) });
+const wait = <T,>(v: T) => new Promise<T>((r) => setTimeout(() => r(structuredClone(v)), 60));
+
+function scenarioData(s: Scenario) {
+  const status: Status = structuredClone(STATUS);
+  const input: InputSettings = structuredClone(INPUT);
+  let history: Dictation[] = HISTORY;
+  const models: ModelSettings = structuredClone(MODELS);
+  const privacy: PrivacySettings = structuredClone(PRIVACY);
+  const turbo = models.speech.options[0];
+  switch (s) {
+    case "first-run":
+      status.speech = { ...status.speech, state: "missing", typicalMs: undefined };
+      turbo.state = "missing"; models.cleanup.local.state = "missing";
+      status.gpu!.parts = [{ label: "Other apps", mb: 760 }];
+      history = [];
+      break;
+    case "downloading":
+      status.speech = { ...status.speech, state: "downloading", download: { doneMb: 356, mbPerS: 11.8 }, typicalMs: undefined };
+      turbo.state = "downloading"; models.cleanup.local.state = "missing";
+      status.gpu!.parts = [{ label: "Other apps", mb: 760 }];
+      history = [];
+      break;
+    case "no-gpu":
+      status.gpu = null;
+      status.speech = { ...status.speech, device: "CPU", typicalMs: undefined };
+      break;
+    case "speech-stopped":
+      status.speech = { ...status.speech, state: "stopped" };
+      status.gpu!.parts = [{ label: "Other apps", mb: 760 }];
+      break;
+    case "mic-missing":
+      input.device = "bt";
+      status.mic = { chosen: "bt", connected: false, usingInstead: "Microphone Array (Realtek Audio)" };
+      break;
+    case "vaak-off":
+      status.running = false;
+      break;
+    case "history-off":
+      privacy.keepText = 0; privacy.keepAudio = 0;
+      history = [];
+      break;
+    case "long":
+      history = [LONG, ...HISTORY.slice(0, 9)];
+      break;
+    case "wsl-off":
+      // without the WSL bridge vaak only sees the terminal window, never the pane
+      status.wsl = "not-set-up";
+      history = HISTORY.map((h) => (h.app === "WezTerm" ? { ...h, detail: undefined } : h));
+      break;
+  }
+  const modes = structuredClone(MODES);
+  return { status, input, history, models, privacy, modes, dictionary: structuredClone(DICTIONARY), pill: { ...PILL } };
+}
+
+/** A mock vaak in the given scenario. */
+export function createMockBridge(s: Scenario): Bridge {
+  const d = scenarioData(s);
+  const devices = DEVICES.map((x) => ({ ...x, connected: !(s === "mic-missing" && x.id === "bt") }));
+  const subs = new Set<() => void>();
+  const changed = () => setTimeout(() => subs.forEach((f) => f()), 0);
+  // Home and the sidebar read clean-up and cloud from status; keep them in step with Models and Privacy
+  const status = (): Status => ({
+    ...d.status,
+    cleanup: { provider: d.models.cleanup.provider, model: d.models.cleanup.provider === "local" ? d.models.cleanup.local.name : undefined },
+    cloud: d.privacy.speech === "groq" || d.models.cleanup.provider === "groq",
+  });
+  return {
+    status: () => wait(status()),
+    input: () => wait(d.input),
+    setInput: async (key, value) => { d.input = { ...d.input, [key]: value }; changed(); },
+    devices: () => wait(devices),
+    history: () => wait(d.history),
+    keepLimits: () => wait({ text: d.privacy.keepText, audio: d.privacy.keepAudio }),
+    onLevel(cb) {
+      if (!d.status.running) return () => {};
+      // speech-like: syllables on a slow phrase envelope, with pauses
+      let t = 0;
+      const id = setInterval(() => {
+        t += 1 / 30;
+        const phrase = Math.max(0, Math.sin(t * 0.9)) ** 0.6;
+        const syll = 0.55 + 0.45 * Math.abs(Math.sin(t * 7.3 + Math.sin(t * 2.1)));
+        cb(Math.min(1, phrase * syll * (0.75 + Math.random() * 0.25)));
+      }, 1000 / 30);
+      return () => clearInterval(id);
+    },
+    listenKeys(cb) {
+      // In the browser the page's own key events stand in for vaak's keyboard hook.
+      const on = (down: boolean) => (e: KeyboardEvent) => { if (e.repeat) return; e.preventDefault(); cb({ key: keyOf(e), down } satisfies KeyEvent); };
+      const dn = on(true), up = on(false);
+      window.addEventListener("keydown", dn, true);
+      window.addEventListener("keyup", up, true);
+      return () => { window.removeEventListener("keydown", dn, true); window.removeEventListener("keyup", up, true); };
+    },
+    replay: async () => {},
+    pasteAgain: async () => {},
+    startVaak: async () => {},
+    downloadModel: async () => {},
+    restartSpeech: async () => {},
+    modes: () => wait(d.modes),
+    setModes: async (v) => { d.modes = structuredClone(v); changed(); },
+    runningApps: () => wait([
+      { exe: "Code.exe", name: "Visual Studio Code" }, { exe: "notepad.exe", name: "Notepad" }, { exe: "Discord.exe", name: "Discord" },
+      { exe: "WINWORD.EXE", name: "Word" }, { exe: "Notion.exe", name: "Notion" },
+    ]),
+    dictionary: () => wait(d.dictionary),
+    setDictionary: async (v) => { d.dictionary = structuredClone(v); changed(); },
+    whisperPrompt: (terms) => (terms.length ? `Developer dictating notes and coding instructions mentioning ${terms.join(", ")}.` : ""),
+    models: () => wait(d.models),
+    setModels: async (v) => { d.models = structuredClone(v); changed(); },
+    privacy: () => wait(d.privacy),
+    setPrivacy: async (v) => { d.privacy = structuredClone(v); changed(); },
+    saveGroqKey: async (key) => {
+      await new Promise((r) => setTimeout(r, 700));
+      const ok = /^gsk_[A-Za-z0-9]{20,}$/.test(key.trim());
+      d.privacy.groq = ok ? { keySaved: true, keyEnd: key.trim().slice(-4), checked: "ok" } : { keySaved: false, checked: "rejected" };
+      changed();
+      return ok ? "ok" : "rejected";
+    },
+    forgetGroqKey: async () => { d.privacy.groq = { keySaved: false }; if (d.privacy.speech === "groq") d.privacy.speech = "local";
+      if (d.models.cleanup.provider === "groq") d.models.cleanup.provider = "none"; changed(); },
+    pill: () => wait(d.pill),
+    setPill: async (v) => { d.pill = { ...v }; changed(); },
+    checks: () => wait(checksOf(d.status, d.models, d.dictionary, d.modes, d.input, devices)),
+    about: () => wait(ABOUT),
+    clearHistory: async () => { d.history = []; changed(); },
+    resetSettings: async () => { const f = scenarioData("ok"); d.input = f.input; d.modes = f.modes; d.dictionary = f.dictionary; d.pill = f.pill; changed(); },
+    onChange: (cb) => { subs.add(cb); return () => { subs.delete(cb); }; },
+  };
+}

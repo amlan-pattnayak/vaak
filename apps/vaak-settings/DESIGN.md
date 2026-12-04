@@ -1,0 +1,204 @@
+# vaak settings: design decisions
+
+These are the owner's decisions for the settings window and the pill preview (2026-12-05). Each rule carries its
+reason. Read this before changing anything visual in `apps/vaak-settings/`. When a change would break a rule, ask the
+owner first. Then update the rule here in the same commit.
+
+Values live in code, and this document names where. Colours and radii are in `styles/vaak-theme.css`. Motion, rows
+and the pill are in `src/index.css`. What vaak says is wrong lives in `src/lib/issues.ts`. Research and the options
+that were turned down are in `../../../docs/05-ui-stack-and-design-research.md` (outside this repo).
+
+## 1. What this app is
+
+- **The window:** `vaak-settings.exe` is a separate Tauri v2 window. It is built with React, and with Gesso
+  components that are vendored, not linked. It opens from the tray and exits when closed. The vaak process keeps the
+  pill, the tray and the dictation pipeline.
+- **The seam:** every page reads and writes through `Bridge` (`src/data/bridge.ts`). Today a mock implements it
+  (`src/data/mock.ts`, one mock per scenario); the shipped app implements it over Tauri. Pages never fake their own
+  data, and a page that needs new data adds it to `Bridge` first.
+- **One source of truth:** a change on one page reaches every view that shows it, through `bridge.onChange` and
+  `useLoad` (`src/lib/use.ts`). Home's rows read settings from the bridge; they never hard-code "Off" or
+  "Local only".
+- **Mock-up only:** the scenario switcher, the `?view=` review sheets and `src/lib/sim.ts` (the pretend dictation)
+  exist only in the mock-up.
+  - In the shipped app, live state arrives over the pipe.
+  - The components that show live state stay the same.
+
+## 2. Shape
+
+- **Layout:** a sidebar of plain pages beside one centred column, about 700 px. Each page does one job. The owner
+  rejected clever layouts as too complex, so keep plain rows on plain pages.
+- **The sidebar collapses** to a 60 px icon rail.
+  - A button at the top and Ctrl+B both toggle it, and the choice is remembered (`vaak:sidebar`).
+  - In the rail, every control stays usable. Page names show as tooltips, the status line shrinks to its dot or
+    icon, and the theme becomes one button that cycles through the three themes.
+- **Home** starts with the stage. The stage is one centred column, read top to bottom:
+  - what to do, with the hotkey as a key chip that fills while the key is held;
+  - a text line with a blinking cursor, which is where your words land and also the "try it" control (hold it with
+    the mouse);
+  - the pill, at the stage's bottom edge.
+
+  After a try, the sample sentence appears whole, because vaak pastes and does not type. Nothing on the stage is
+  drawn to look like a taskbar.
+- **Direction:** Tally. Headline is dropped; its code (`data-direction=headline`, `HeadlineBody`, Hind) is still in
+  the mock-up and is removed at the next clean-up. Build only Tally from now on.
+- **Window size:** the window must fit a 1080p screen at 150% scaling, which leaves about 1280×672. Every state was
+  checked at 900×620. The planned 1000×680 default is too tall; size the Tauri window to fit.
+
+## 3. Colour: ink, plus three reserved hues
+
+- **The accent is ink** (`--gesso-accent` = ink). Primary buttons, selected segments and the progress bar are ink.
+- **Each hue has one meaning:**
+
+  | Hue | Token | Means only |
+  |---|---|---|
+  | Red | `--vaak-live` | live: the pill's lamp while listening; the wordmark's dot is that same tally lamp |
+  | Green | `--vaak-level` | the microphone level, a check that passed, and the pill's "done" check |
+  | Amber | `--vaak-cloud` | something leaves this PC (Groq). Every cloud choice, route step and badge uses it. Nothing else does. |
+
+- **Warnings and problems are ink**, with a TriangleAlert icon and a heavier title, never red or amber. Red already
+  means live and amber means cloud.
+- **Destructive actions** (Clear history, Reset settings) use an outline button plus a confirm dialog, and the
+  dialog's confirm button is ink. Gesso's `danger` red is never used.
+- **No other colour enters.** Greys come from Gesso's text tiers and lines.
+
+## 4. Type and words
+
+- **Fonts:** Inter for everything, in sentence case.
+- **IBM Plex Mono** is only for times, paths, key text, the pill's badges and the mode chips. Those chips are the one
+  place with capitals.
+- **Words:** plain, modern labels, so "graphics memory", not VRAM, and "your Groq key", not BYOK. Every problem says
+  what happened and offers the one thing that fixes it.
+- **Claims must be true of the code.** Before writing what vaak does, read the crate that does it. These claims were
+  verified against the code:
+  - Corrections ignore capitals, match whole words, and run before clean-up (`crates/vaak-core/src/tier0.rs`).
+  - Short dictations skip clean-up unless you correct yourself mid-sentence (same file).
+  - After pasting, vaak restores copied text, but a copied image or file is lost
+    (`crates/vaak-win32/src/clipboard.rs`).
+  - Dictations are kept out of Win+V history and cloud clipboard sync (same file).
+- **Numbers are measured or absent.** Where nothing has been measured, write "Not measured yet". Model sizes come
+  from Hugging Face. Never estimate a speed.
+- **Process notes stay out of the product.** Owner quotes and decision notes belong in this document, never in the
+  UI.
+
+## 5. Rows and groups
+
+- **Groups have no cards:** a sentence-case label over rows separated by hairlines.
+- **Row anatomy:** an 18 px icon, a title, and one grey line of detail on the left; the control or a summary value on
+  the right.
+  - A row that opens a page ends in a right chevron.
+  - A row that expands in place ends in a down chevron that turns when the row opens. The owner asked for this
+    chevron: rows that open need a visible sign that they do.
+- **One width per group.** The group's top and bottom lines, the dividers between rows, and every hover, open or
+  selected tint share one width.
+  - The rows run 12 px past the text column on each side, and each row pads its content back in by 12 px. Text still
+    lines up with the page title and the group label.
+  - Anything new inside `.rows` follows the same rule (`src/index.css`, "One width for a group").
+  - The owner flagged mismatched widths twice, first the dividers and then the tint.
+- **Open or selected = a full-width tint.** Never an inset rounded highlight, and never a card inside a card.
+- **Expandable rows** open in place through `<Collapse>` (`src/components/collapse.tsx`). Long text is clamped, with
+  "Show all N words".
+- **Cards in one row or grid** share one width and height.
+
+## 6. Controls
+
+- **Use Gesso's vendored components** (`src/components/ui/`); never use native selects.
+  - Every Select gets `items`, so the field shows the label and not the value. `Choice` (`src/components/choice.tsx`)
+    wraps this for short lists.
+  - Re-vendor with `pnpm vendor:gesso`. After that, diff `src/components/ui`, because local changes are overwritten.
+- **A dropdown opens over its own field, 6 px past it on every side**, so it reads as the field opening up. The owner
+  rejected a sliver of field showing behind the list. This is done with CSS on `[data-side=none]`, and it holds for
+  any Select. Next to the window's top or bottom edge, Base UI falls back to opening above or below the field.
+- **Which control:**
+
+  | Choice | Control |
+  |---|---|
+  | On/off | Switch |
+  | One of several, where each option needs a sentence | A radio row: the whole row picks it, and an option that's unavailable explains why in its own row |
+  | Two or three short options | Segmented |
+  | Longer lists | Choice |
+
+- **Hotkeys are flat key chips, never keycaps.** A binding records in place, from vaak's keyboard hook, so Right Alt
+  on its own works.
+- **Edits happen in place and save immediately.** There is no Save button, with one exception: the Groq key is tried
+  against Groq before it is stored.
+  - Adding a rule turns the list's last row into the form.
+  - A dialog appears only to confirm something destructive.
+  - Changing a setting never sends the user back through setup.
+- **Themes:** Auto, Light and Dark, remembered, with Auto following Windows live. Both themes must hold up; check
+  every new surface in dark.
+
+## 7. Motion
+
+- **One spring:** `--spring` is critically damped, as a CSS `linear()` curve, so it settles without overshoot. Layout
+  moves never overshoot.
+- **Budgets (300 ms or less):**
+
+  | Motion | Duration |
+  |---|---|
+  | Pill width | 240 ms |
+  | Segmented pill | 240 ms (Motion, bounce 0) |
+  | Chevron | 240 ms |
+  | Accordion open | 260 ms; contents fade in and settle 4 px |
+  | Accordion close | 220 ms |
+  | Pill appear | 180 ms, fade + scale 0.96 → 1 |
+
+- **Reduced motion:** under `prefers-reduced-motion`, rows and chevrons switch without animating.
+- **Verify motion frame by frame,** not from stills. Sample the value every animation frame in one headless page and
+  check three things: it reaches its final value within budget, it never goes past it, and it never reverses. This
+  is how the accordion was checked: open settled at 261 ms and close at 220 ms, with no overshoot.
+
+## 8. Unhappy states
+
+- **One source:** `issuesOf(status)` (`src/lib/issues.ts`) feeds Home's "Needs a look" and "Needs a decision", the
+  sidebar status line, the warning the pill shows, and the problem lines on Input. Diagnostics reads the same status.
+  A problem never appears in one place and goes missing in another.
+- **Each issue has two flags:**
+  - `blocking`: whether you can still dictate. It changes Home's headline and makes the pill show the reason when you
+    try.
+  - `kind`: problem or decision. No NVIDIA graphics card is a decision, not an error.
+- **The sidebar never says "Ready" while something is wrong.**
+- **vaak not running:** settings still open and save. Home says it once, with a Start button; every other page shows
+  a band. Hotkeys are disabled, with the reason given.
+- **Empty states** use the real pill as their picture, never a hand-drawn illustration. "No history yet" and
+  "history is off" are different states.
+- **Scenarios** (`?s=`): `ok`, `first-run`, `downloading`, `no-gpu`, `speech-stopped`, `mic-missing`, `vaak-off`,
+  `history-off`, `long`, `wsl-off`. A new state gets a scenario, and every page has to read right in it.
+
+## 9. The pill
+
+The real pill is drawn by Rune in the vaak process. The settings window only previews it, so the preview must stay
+something Rune can draw.
+
+- **Rune's limits:** animate only what Rune's live bindings can change (opacity, offset, scale, fill, size, text
+  colour, border, shadow, width fraction). Put flair on the page around the pill, not on the pill.
+- **Anatomy, left to right:**
+  1. the lamp: grey while warming, red while live, a green check when done, a triangle for a warning;
+  2. the level meter;
+  3. the state in words;
+  4. the app badge, with a 12 px window glyph;
+  5. the mode badge, with a 12 px wand glyph.
+
+  The glyphs are there because the owner couldn't tell which badge was the app and which was the mode. Rune must
+  draw the same two glyphs; whether it can draw an icon path is unchecked.
+- **The level meter** is one bar:
+  - it rises in 12 ms and falls over 300 ms;
+  - a 3 px peak segment holds for 0.7 s, then falls at 0.8 per second;
+  - the peak turns white in the top seventh.
+
+  The owner chose this so it doesn't look like Handy's or Wispr Flow's bars. The Rune pill uses the same numbers
+  (`src/components/meters.tsx`).
+
+## 10. Checking work
+
+- **The laptop is fragile** (WSL2, 7.6 GB). Use one headless browser at a time, briefly; never run a batch of
+  screenshots, and never run a browser during a build.
+- **Review sheets put many states in one screenshot:**
+  - `?view=states` shows unhappy states as whole windows at half size. `&fw=&fh=` sets the window size.
+  - `?view=pages` shows every page at full length.
+  - `?view=meter` and `?view=pill` show the meter and pill sheets.
+- **Popups render outside the zoomed frames,** so check an open Select or dialog in a real window.
+- **Measure alignment instead of eyeballing it:** element edges, line widths, and the text start against the page
+  title.
+- **Designed but not built** in the vaak process yet: listed in `README.md`. Each item needs the owner's decision
+  before it's built.

@@ -460,7 +460,7 @@ async fn get_checks() -> Vec<CheckRow> {
 
 #[tauri::command]
 async fn start_level_stream(app: AppHandle, state: State<'_, Arc<StreamState>>) -> Result<(), String> {
-    stop_level_stream(state.clone()).await;
+    let _ = stop_level_stream(state.clone()).await;
     #[cfg(windows)]
     {
         use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -495,15 +495,16 @@ async fn start_level_stream(app: AppHandle, state: State<'_, Arc<StreamState>>) 
 }
 
 #[tauri::command]
-async fn stop_level_stream(state: State<'_, Arc<StreamState>>) {
+async fn stop_level_stream(state: State<'_, Arc<StreamState>>) -> Result<(), String> {
     if let Some(h) = state.level_abort.lock().await.take() {
         h.abort();
     }
+    Ok(())
 }
 
 #[tauri::command]
 async fn start_key_stream(app: AppHandle, state: State<'_, Arc<StreamState>>) -> Result<(), String> {
-    stop_key_stream(state.clone()).await;
+    let _ = stop_key_stream(state.clone()).await;
     #[cfg(windows)]
     {
         use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -538,10 +539,11 @@ async fn start_key_stream(app: AppHandle, state: State<'_, Arc<StreamState>>) ->
 }
 
 #[tauri::command]
-async fn stop_key_stream(state: State<'_, Arc<StreamState>>) {
+async fn stop_key_stream(state: State<'_, Arc<StreamState>>) -> Result<(), String> {
     if let Some(h) = state.key_abort.lock().await.take() {
         h.abort();
     }
+    Ok(())
 }
 
 #[derive(Deserialize)]

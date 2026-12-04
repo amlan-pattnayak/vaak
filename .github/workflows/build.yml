@@ -18,6 +18,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
 
       - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
 
       - name: Run workspace tests
         run: cargo test -p vaak-core -p vaak-bridge-proto -p vaak-win32
@@ -81,6 +83,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: apps/vaak-settings/src-tauri
+          cache-on-failure: true
 
       - name: Install frontend dependencies
         working-directory: apps/vaak-settings

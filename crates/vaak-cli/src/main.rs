@@ -395,7 +395,7 @@ async fn run_daemon(
                     }
                     TrayAction::Quit => {
                         println!("[TRAY] quitting vaak...");
-                        break;
+                        break Ok(());
                     }
                 }
             }
@@ -953,7 +953,7 @@ fn main() -> Result<()> {
                             }
                         };
                         let hud_trait: std::sync::Arc<dyn vaak_core::ports::HudOverlay> =
-                            std::sync::Arc::clone(&rune_hud);
+                            rune_hud.clone();
                         if let Err(e) =
                             rt.block_on(run_daemon(&root_worker, hud_trait, Some(rune_hud.clone()), Some(tray_rx)))
                         {

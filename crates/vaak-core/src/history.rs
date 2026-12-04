@@ -121,11 +121,13 @@ impl HistoryStore {
             self.records.truncate(self.text_limit);
         }
 
+        let audio_dir = self.root.join("audio");
         let mut kept_audio_ids = HashSet::new();
         let mut kept_audio = 0usize;
         for rec in &mut self.records {
             if rec.audio_ms.is_some() {
-                if kept_audio < self.audio_limit && self.audio_path(&rec.id).exists() {
+                let wav_path = audio_dir.join(format!("{}.wav", rec.id));
+                if kept_audio < self.audio_limit && wav_path.exists() {
                     kept_audio += 1;
                     kept_audio_ids.insert(rec.id.clone());
                 } else {
@@ -134,7 +136,6 @@ impl HistoryStore {
             }
         }
 
-        let audio_dir = self.root.join("audio");
         if let Ok(entries) = fs::read_dir(&audio_dir) {
             for entry in entries.flatten() {
                 let path = entry.path();

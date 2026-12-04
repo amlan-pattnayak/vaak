@@ -258,12 +258,18 @@ fn launch_settings_exe() {
         if let Some(dir) = exe.parent() {
             let settings = dir.join("vaak-settings.exe");
             if settings.exists() {
-                let _ = Command::new(settings).spawn();
+                println!("[TRAY] launching {}", settings.display());
+                if let Err(e) = Command::new(&settings).spawn() {
+                    eprintln!("[ERR]  failed to launch {}: {e}", settings.display());
+                }
                 return;
             }
         }
     }
-    let _ = Command::new("vaak-settings.exe").spawn();
+    println!("[TRAY] launching vaak-settings.exe from PATH");
+    if let Err(e) = Command::new("vaak-settings.exe").spawn() {
+        eprintln!("[ERR]  failed to launch vaak-settings.exe: {e}");
+    }
 }
 
 #[cfg(windows)]

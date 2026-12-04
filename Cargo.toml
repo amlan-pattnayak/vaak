@@ -4,6 +4,7 @@ members = [
     "crates/vaak-bridge",
     "crates/vaak-bridge-proto",
     "crates/vaak-core",
+    "crates/vaak-hud-rune",
     "crates/vaak-win32",
     "crates/vaak-cli",
 ]
@@ -27,3 +28,21 @@ tokio = { version = "1.43", features = ["rt-multi-thread", "macros", "time", "pr
 toml = "0.8"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[profile.release-small]
+inherits = "release"
+lto = "fat"
+codegen-units = 1
+strip = true
+
+# Required by Rune (Cargo does not inherit [patch.crates-io] from git dependencies).
+[patch.crates-io]
+winit = { git = "https://github.com/anomalyco/rune", rev = "53c3ea58550d8aa4e8d463bb295487648b64fdc8" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "53c3ea58550d8aa4e8d463bb295487648b64fdc8" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "53c3ea58550d8aa4e8d463bb295487648b64fdc8" }
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "53c3ea58550d8aa4e8d463bb295487648b64fdc8" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "53c3ea58550d8aa4e8d463bb295487648b64fdc8" }
+accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "53c3ea58550d8aa4e8d463bb295487648b64fdc8" }
+accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "53c3ea58550d8aa4e8d463bb295487648b64fdc8" }
+accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "53c3ea58550d8aa4e8d463bb295487648b64fdc8" }
+accesskit_unix = { git = "https://github.com/anomalyco/rune", rev = "53c3ea58550d8aa4e8d463bb295487648b64fdc8" }

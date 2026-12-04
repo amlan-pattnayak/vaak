@@ -253,7 +253,26 @@ fn friendly_app_name(ctx: &vaak_core::ports::TargetContext) -> (String, String) 
 }
 
 #[cfg(windows)]
-async fn run_daemon(root: &Path) -> Result<()> {
+fn launch_settings_exe() {
+    if let Ok(exe) = env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let settings = dir.join("vaak-settings.exe");
+            if settings.exists() {
+                let _ = Command::new(settings).spawn();
+                return;
+            }
+        }
+    }
+    let _ = Command::new("vaak-settings.exe").spawn();
+}
+
+#[cfg(windows)]
+async fn run_daemon(
+    root: &Path,
+    hud: std::sync::Arc<dyn vaak_core::ports::HudOverlay>,
+    rune_hud: Option<std::sync::Arc<vaak_hud_rune::RunePillHud>>,
+    mut tray_rx: Option<tokio::sync::mpsc::UnboundedReceiver<vaak_hud_rune::TrayAction>>,
+) -> Result<()> {
     use std::sync::Arc;
 
     use crossbeam_channel::unbounded;
@@ -263,14 +282,14 @@ async fn run_daemon(root: &Path) -> Result<()> {
         CleanupStatus, DaemonStatus, IpcMessage, IpcRequest, MicStatus, SpeechStatus,
     };
     use vaak_core::ports::{
-        AudioCapture, ContextDetector, HotkeyEvent, HotkeyProvider, HudOverlay, HudState,
-        InjectOutcome, TargetContext, TextInjector,
+        AudioCapture, ContextDetector, HotkeyEvent, HotkeyProvider, HudState, InjectOutcome,
+        TargetContext, TextInjector,
     };
+    use vaak_hud_rune::TrayAction;
     use vaak_win32::audio::{default_input_device_name, WasapiAudioCapture};
     use vaak_win32::clipboard::Win32ClipboardInjector;
     use vaak_win32::context::Win32ContextDetector;
     use vaak_win32::hotkey::Win32HotkeyProvider;
-    use vaak_win32::hud::Win32PillHud;
     use vaak_win32::ipc_server::{run_ipc_server, IpcCommand, IpcServerHandles};
     use vaak_win32::wsl_bridge::WslBridgeClient;
 
@@ -278,7 +297,6 @@ async fn run_daemon(root: &Path) -> Result<()> {
     let mut dict = DictionaryConfig::load(&root.join("dictionary.toml")).unwrap_or_default();
     let mut modes = load_modes(&root.join("modes"))?;
 
-    let hud = Arc::new(Win32PillHud::spawn());
     hud.set_state(HudState::WarmingGpu);
 
     println!("Booting vaak sidecars...");
@@ -351,6 +369,36 @@ async fn run_daemon(root: &Path) -> Result<()> {
 
     loop {
         tokio::select! {
+            Some(action) = async {
+                match tray_rx.as_mut() {
+                    Some(rx) => rx.recv().await,
+                    None => std::future::pending().await,
+                }
+            } => {
+                match action {
+                    TrayAction::OpenSettings => launch_settings_exe(),
+                    TrayAction::TogglePause => {
+                        let next = !hotkeys.is_paused();
+                        hotkeys.set_paused(next);
+                        println!("[TRAY] paused={next}");
+                    }
+                    TrayAction::ReplayLast => {
+                        if let Some(last) = history.latest().cloned() {
+                            if let Ok(wav) = history.read_audio(&last.id) {
+                                let prime = dict.build_whisper_prompt(&[]);
+                                if let Ok(raw_text) = sidecars.transcribe_wav(wav, &prime).await {
+                                    let ctx = ctx_detector.detect().unwrap_or_default();
+                                    let _ = injector.inject(&raw_text, &ctx, false);
+                                }
+                            }
+                        }
+                    }
+                    TrayAction::Quit => {
+                        println!("[TRAY] quitting vaak...");
+                        break;
+                    }
+                }
+            }
             _ = idle_tick.tick() => {
                 let unload_min = cfg.general.idle_unload_minutes;
                 if unload_min > 0
@@ -457,6 +505,9 @@ async fn run_daemon(root: &Path) -> Result<()> {
                                     new_cfg.general.history_limit,
                                     new_cfg.general.audio_ring_buffer,
                                 );
+                                if let Some(ref rh) = rune_hud {
+                                    rh.update_hud_config(&new_cfg.hud);
+                                }
                                 cfg = new_cfg;
                                 dict = new_dict;
                                 modes = new_modes;
@@ -865,17 +916,54 @@ async fn run_daemon(root: &Path) -> Result<()> {
     }
 }
 
-#[tokio::main]
-async fn main() -> Result<()> {
+fn main() -> Result<()> {
     let args: Vec<String> = env::args().skip(1).collect();
     let root = config_root();
 
     match args.first().map(String::as_str) {
         Some("doctor") => run_doctor(&root)?,
         #[cfg(windows)]
-        Some("test-record") => run_test_record(&root).await?,
+        Some("test-record") => {
+            let rt = tokio::runtime::Runtime::new()?;
+            rt.block_on(run_test_record(&root))?;
+        }
         #[cfg(windows)]
-        Some("run") => run_daemon(&root).await?,
+        Some("run") => {
+            let cfg = VaakConfig::load(&root.join("config.toml"))?;
+            if cfg.hud.backend.eq_ignore_ascii_case("gdi") {
+                let hud = std::sync::Arc::new(vaak_win32::hud::Win32PillHud::spawn());
+                let rt = tokio::runtime::Runtime::new()?;
+                rt.block_on(run_daemon(&root, hud, None, None))?;
+            } else {
+                let (tray_tx, tray_rx) =
+                    tokio::sync::mpsc::unbounded_channel::<vaak_hud_rune::TrayAction>();
+                let root_worker = root.clone();
+                vaak_hud_rune::run_rune_host(
+                    cfg.hud.clone(),
+                    move |action| {
+                        let _ = tray_tx.send(action);
+                    },
+                    move |rune_hud| {
+                        let rt = match tokio::runtime::Runtime::new() {
+                            Ok(r) => r,
+                            Err(e) => {
+                                eprintln!("failed to create tokio runtime: {e}");
+                                rune_hud.quit();
+                                return;
+                            }
+                        };
+                        let hud_trait: std::sync::Arc<dyn vaak_core::ports::HudOverlay> =
+                            std::sync::Arc::clone(&rune_hud);
+                        if let Err(e) =
+                            rt.block_on(run_daemon(&root_worker, hud_trait, Some(rune_hud.clone()), Some(tray_rx)))
+                        {
+                            eprintln!("vaak daemon error: {e}");
+                        }
+                        rune_hud.quit();
+                    },
+                );
+            }
+        }
         _ => {
             println!("vaak 0.1.0 — developer-first voice dictation for Windows + WSL2");
             println!("\nUsage:");

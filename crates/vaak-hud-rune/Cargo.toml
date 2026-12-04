@@ -1,0 +1,11 @@
+[package]
+name = "vaak-hud-rune"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+vaak-core = { path = "../vaak-core" }
+
+[target.'cfg(windows)'.dependencies]
+rune = { git = "https://github.com/anomalyco/rune", rev = "53c3ea58550d8aa4e8d463bb295487648b64fdc8", default-features = false, features = ["embedded-fonts"] }

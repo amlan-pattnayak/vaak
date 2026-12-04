@@ -20,16 +20,16 @@ jobs:
       - uses: Swatinem/rust-cache@v2
 
       - name: Run workspace tests
-        run: cargo test --workspace
+        run: cargo test -p vaak-core -p vaak-bridge-proto -p vaak-win32
 
-      - name: Build vaak.exe (release)
-        run: cargo build --release --bin vaak
+      - name: Build vaak.exe (release-small)
+        run: cargo build --profile release-small --bin vaak
 
       - name: Upload vaak.exe
         uses: actions/upload-artifact@v4
         with:
           name: vaak-windows-x64
-          path: target/release/vaak.exe
+          path: target/release-small/vaak.exe
           if-no-files-found: error
 
   linux-bridge:

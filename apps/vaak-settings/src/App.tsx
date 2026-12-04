@@ -14,14 +14,15 @@ import { PagesReview } from "@/pages/PagesReview";
 import { PillReview } from "@/pages/PillReview";
 import { MeterReview } from "@/pages/MeterReview";
 import { StatesReview } from "@/pages/StatesReview";
+import { invoke } from "@tauri-apps/api/core";
 import { view } from "@/lib/direction";
-import { SCENARIOS, scenario, type Scenario } from "@/data";
+import { isTauri, SCENARIOS, scenario, type Scenario } from "@/data";
 
 const fromHash = (): PageId => { const h = location.hash.slice(2) as PageId; return PAGES.some((p) => p.id === h) ? h : "home"; };
 
-/** Mock-up only: switch scenario (reloads with ?s=). Hidden with ?dock=0. */
+/** Mock-up only: switch scenario (reloads with ?s=). Hidden in Tauri and with ?dock=0. */
 function ScenarioDock() {
-  if (new URLSearchParams(location.search).get("dock") === "0") return null;
+  if (isTauri || new URLSearchParams(location.search).get("dock") === "0") return null;
   const pick = (s: Scenario) => { const q = new URLSearchParams(location.search); q.set("s", s); location.search = q.toString(); };
   return (
     <label className="scenario-dock">
@@ -50,6 +51,11 @@ export function PageView({ page, go, historyOpen }: { page: PageId; go: (p: Page
 export function App() {
   const [page, setPage] = useState<PageId>(fromHash);
   useEffect(() => { const f = () => setPage(fromHash()); window.addEventListener("hashchange", f); return () => window.removeEventListener("hashchange", f); }, []);
+  useEffect(() => {
+    if (isTauri) {
+      requestAnimationFrame(() => { invoke("show_window").catch(() => {}); });
+    }
+  }, []);
   const go = (p: PageId) => { location.hash = `/${p}`; };
   if (view === "pill") return <PillReview />;
   if (view === "meter") return <MeterReview />;

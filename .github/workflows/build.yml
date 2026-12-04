@@ -60,12 +60,9 @@ jobs:
           path: target/x86_64-unknown-linux-musl/release/vaak-bridge
           if-no-files-found: error
 
-  settings-ui:
-    name: Settings UI (vaak-settings)
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: apps/vaak-settings
+  windows-settings:
+    name: Windows settings app (vaak-settings.exe)
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
 
@@ -79,8 +76,27 @@ jobs:
           cache: pnpm
           cache-dependency-path: apps/vaak-settings/pnpm-lock.yaml
 
-      - name: Install dependencies
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/vaak-settings/src-tauri
+
+      - name: Install frontend dependencies
+        working-directory: apps/vaak-settings
         run: pnpm install --frozen-lockfile
 
-      - name: Typecheck and build
+      - name: Build frontend (dist/)
+        working-directory: apps/vaak-settings
         run: pnpm build
+
+      - name: Build vaak-settings.exe (Tauri v2 release)
+        working-directory: apps/vaak-settings/src-tauri
+        run: cargo build --release --bin vaak-settings
+
+      - name: Upload vaak-settings.exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: vaak-settings-windows-x64
+          path: apps/vaak-settings/src-tauri/target/release/vaak-settings.exe
+          if-no-files-found: error

@@ -1,0 +1,505 @@
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import type {
+  About,
+  Bridge,
+  Check,
+  Device,
+  Dictation,
+  DictionarySettings,
+  InputSettings,
+  KeyEvent,
+  Mode,
+  ModeId,
+  ModeRule,
+  ModelSettings,
+  ModesSettings,
+  PillSettings,
+  PrivacySettings,
+  Status,
+} from "./bridge";
+
+type RustConfig = {
+  general: {
+    default_mode: string;
+    history_limit: number;
+    audio_ring_buffer: number;
+    idle_unload_minutes: number;
+    sounds: boolean;
+    dictate_and_send: boolean;
+  };
+  hud: {
+    backend: string;
+    position: string;
+    screen: string;
+    show_app: boolean;
+    show_mode: boolean;
+  };
+  hotkeys: {
+    primary: string;
+    double_tap_ms: number;
+    structured_modifier: string;
+    cancel_key: string;
+  };
+  audio: {
+    device: string;
+    lazy_open: boolean;
+    vad_threshold: number;
+    vad_min_silence_ms: number;
+  };
+  stt: {
+    provider: string;
+    local_bin: string;
+    local_model: string;
+    language: string;
+    port: number;
+  };
+  llm: {
+    provider: string;
+    local_bin: string;
+    local_model: string;
+    ctx_size: number;
+    port: number;
+    bypass_max_words: number;
+  };
+  byok: {
+    groq: {
+      enabled: boolean;
+      stt_model: string;
+      llm_model: string;
+      base_url: string;
+    };
+  };
+};
+
+type RustMode = {
+  id: string;
+  label: string;
+  model_tier: "none" | "default" | "strong" | "byok";
+  never_auto_execute: boolean;
+  match: { processes: string[]; tmux_commands: string[] };
+  prompt: { system: string };
+};
+
+type RustDict = {
+  whisper_prime: { terms: string[] };
+  phonetic_map: Record<string, string>;
+};
+
+const MODE_SUMMARIES: Record<string, string> = {
+  prose: "Natural sentences for chat, email and notes.",
+  raw: "What Whisper heard, with dictionary fixes only.",
+  "agent-light": "Light clean-up for coding agents and terminals.",
+  "agent-structured": "Turns rambling instructions into goal and constraints.",
+  "shell-translate": "Turns plain English into a shell command (never runs it).",
+};
+
+function keyFromConfig(name: string): { code: string; label: string } {
+  if (name === "RightAlt" || name === "AltRight") return { code: "AltRight", label: "Right Alt" };
+  if (name === "Shift" || name === "ShiftLeft") return { code: "ShiftLeft", label: "Shift" };
+  if (name === "Escape") return { code: "Escape", label: "Esc" };
+  return { code: name, label: name };
+}
+
+export function createTauriBridge(): Bridge {
+  const listeners = new Set<() => void>();
+  const notify = () => listeners.forEach((fn) => fn());
+
+  const loadConfig = () => invoke<RustConfig>("get_config");
+  const saveConfig = async (cfg: RustConfig) => {
+    await invoke("save_config", { cfg });
+    notify();
+  };
+
+  return {
+    async status(): Promise<Status> {
+      const s = await invoke<{
+        running: boolean;
+        speech: {
+          model: string;
+          size_mb: number;
+          device: "GPU" | "CPU";
+          state: "ready" | "missing" | "downloading" | "stopped";
+          typical_ms?: [number, number];
+        };
+        cleanup: { provider: "none" | "local" | "groq"; model?: string };
+        cloud: boolean;
+        wsl: "connected" | "not-set-up";
+        gpu: { name: string; total_mb: number; parts: { label: string; mb: number }[] } | null;
+        mic: { chosen: string; connected: boolean; using_instead?: string };
+      }>("get_status");
+
+      return {
+        running: s.running,
+        speech: {
+          model: s.speech.model,
+          sizeMb: s.speech.size_mb,
+          device: s.speech.device,
+          state: s.speech.state,
+          typicalMs: s.speech.typical_ms,
+        },
+        cleanup: s.cleanup,
+        cloud: s.cloud,
+        wsl: s.wsl,
+        gpu: s.gpu ? { name: s.gpu.name, totalMb: s.gpu.total_mb, parts: s.gpu.parts } : null,
+        mic: {
+          chosen: s.mic.chosen,
+          connected: s.mic.connected,
+          usingInstead: s.mic.using_instead,
+        },
+      };
+    },
+
+    async input(): Promise<InputSettings> {
+      const cfg = await loadConfig();
+      const primary = keyFromConfig(cfg.hotkeys.primary);
+      const modifier = keyFromConfig(cfg.hotkeys.structured_modifier);
+      const cancel = keyFromConfig(cfg.hotkeys.cancel_key);
+      return {
+        dictate: { keys: [primary], gesture: "hold" },
+        handsFree: { keys: [primary], gesture: "double-tap" },
+        structured: { keys: [primary, modifier], gesture: "hold" },
+        cancel: { keys: [cancel], gesture: "press" },
+        doubleTapMs: cfg.hotkeys.double_tap_ms,
+        device: cfg.audio.device,
+        lazyOpen: cfg.audio.lazy_open,
+        sounds: cfg.general.sounds,
+        dictateAndSend: cfg.general.dictate_and_send,
+      };
+    },
+
+    async setInput(key, value) {
+      const cfg = await loadConfig();
+      if (key === "doubleTapMs") cfg.hotkeys.double_tap_ms = value as number;
+      if (key === "device") cfg.audio.device = value as string;
+      if (key === "lazyOpen") cfg.audio.lazy_open = value as boolean;
+      if (key === "sounds") cfg.general.sounds = value as boolean;
+      if (key === "dictateAndSend") cfg.general.dictate_and_send = value as boolean;
+      if (key === "dictate") {
+        const b = value as InputSettings["dictate"];
+        if (b.keys[0]) cfg.hotkeys.primary = b.keys[0].code;
+      }
+      if (key === "cancel") {
+        const b = value as InputSettings["cancel"];
+        if (b.keys[0]) cfg.hotkeys.cancel_key = b.keys[0].code;
+      }
+      await saveConfig(cfg);
+    },
+
+    async devices(): Promise<Device[]> {
+      const names = await invoke<string[]>("get_devices");
+      return [
+        { id: "default", name: "System default", detail: "Follows Windows", connected: true },
+        ...names.map((n) => ({ id: n, name: n, connected: true })),
+      ];
+    },
+
+    async history(): Promise<Dictation[]> {
+      const rows = await invoke<
+        {
+          id: string;
+          at: string;
+          app: string;
+          detail?: string;
+          kind: "terminal" | "editor" | "browser" | "chat";
+          mode: ModeId;
+          text: string;
+          words: number;
+          outcome: "pasted" | "clipboard" | "failed";
+          note?: string;
+          audio_ms?: number;
+          total_ms: number;
+        }[]
+      >("get_history");
+      return rows.map((r) => ({
+        id: r.id,
+        at: r.at,
+        app: r.app,
+        detail: r.detail,
+        kind: r.kind,
+        mode: r.mode,
+        text: r.text,
+        words: r.words,
+        outcome: r.outcome,
+        note: r.note,
+        audioMs: r.audio_ms,
+        totalMs: r.total_ms,
+      }));
+    },
+
+    async keepLimits() {
+      const cfg = await loadConfig();
+      return { text: cfg.general.history_limit, audio: cfg.general.audio_ring_buffer };
+    },
+
+    onLevel(cb: (level: number) => void): () => void {
+      let unlisten: (() => void) | null = null;
+      let active = true;
+      listen<number>("vaak:level", (e) => cb(e.payload)).then((u) => {
+        if (!active) u();
+        else unlisten = u;
+      });
+      invoke("start_level_stream").catch(() => {});
+      return () => {
+        active = false;
+        unlisten?.();
+        invoke("stop_level_stream").catch(() => {});
+      };
+    },
+
+    listenKeys(cb: (e: KeyEvent) => void): () => void {
+      let unlisten: (() => void) | null = null;
+      let active = true;
+      listen<{ code: string; label: string; down: boolean }>("vaak:key", (e) => {
+        cb({ key: { code: e.payload.code, label: e.payload.label }, down: e.payload.down });
+      }).then((u) => {
+        if (!active) u();
+        else unlisten = u;
+      });
+      invoke("start_key_stream").catch(() => {});
+      return () => {
+        active = false;
+        unlisten?.();
+        invoke("stop_key_stream").catch(() => {});
+      };
+    },
+
+    async replay(id: string) {
+      await invoke("replay_dictation", { id });
+      notify();
+    },
+
+    async pasteAgain(id: string) {
+      await invoke("paste_again", { id });
+    },
+
+    async startVaak() {
+      await invoke("start_vaak");
+      setTimeout(notify, 800);
+    },
+
+    async downloadModel() {
+      notify();
+    },
+
+    async restartSpeech() {
+      await invoke("restart_speech");
+      notify();
+    },
+
+    async modes(): Promise<ModesSettings> {
+      const [cfg, rawModes] = await Promise.all([loadConfig(), invoke<RustMode[]>("get_modes")]);
+      const rules: ModeRule[] = [];
+      const modes: Mode[] = rawModes.map((m) => {
+        for (const p of m.match.processes) {
+          rules.push({ kind: "app", match: p, name: p.replace(/\.exe$/i, ""), mode: m.id as ModeId });
+        }
+        for (const t of m.match.tmux_commands) {
+          rules.push({ kind: "pane", match: t, name: t, mode: m.id as ModeId });
+        }
+        return {
+          id: m.id as ModeId,
+          summary: MODE_SUMMARIES[m.id] ?? m.label,
+          tier: m.model_tier,
+          neverEnter: m.never_auto_execute,
+          instructions: m.prompt.system,
+          edited: false,
+          original: m.prompt.system,
+        };
+      });
+      return { defaultMode: cfg.general.default_mode as ModeId, rules, modes };
+    },
+
+    async setModes(v: ModesSettings) {
+      const rawModes = await invoke<RustMode[]>("get_modes");
+      const byId = new Map(rawModes.map((m) => [m.id, m]));
+      const updated: RustMode[] = v.modes.map((m) => {
+        const prev = byId.get(m.id);
+        const processes = v.rules.filter((r) => r.kind === "app" && r.mode === m.id).map((r) => r.match);
+        const tmux_commands = v.rules.filter((r) => r.kind === "pane" && r.mode === m.id).map((r) => r.match);
+        return {
+          id: m.id,
+          label: prev?.label ?? m.id.toUpperCase(),
+          model_tier: m.tier,
+          never_auto_execute: m.id === "shell-translate" ? true : m.neverEnter,
+          match: { processes, tmux_commands },
+          prompt: { system: m.instructions },
+        };
+      });
+      await invoke("save_modes", { modes: updated, defaultMode: v.defaultMode });
+      notify();
+    },
+
+    async runningApps() {
+      return [
+        { exe: "wezterm-gui.exe", name: "WezTerm" },
+        { exe: "WindowsTerminal.exe", name: "Windows Terminal" },
+        { exe: "chrome.exe", name: "Chrome" },
+        { exe: "Code.exe", name: "VS Code" },
+        { exe: "Notepad.exe", name: "Notepad" },
+      ];
+    },
+
+    async dictionary(): Promise<DictionarySettings> {
+      const d = await invoke<RustDict>("get_dictionary");
+      return {
+        terms: d.whisper_prime.terms,
+        corrections: Object.entries(d.phonetic_map).map(([heard, written]) => ({ heard, written })),
+      };
+    },
+
+    async setDictionary(v: DictionarySettings) {
+      const phonetic_map: Record<string, string> = {};
+      for (const c of v.corrections) phonetic_map[c.heard] = c.written;
+      await invoke("save_dictionary", {
+        dict: { whisper_prime: { terms: v.terms }, phonetic_map },
+      });
+      notify();
+    },
+
+    whisperPrompt(terms: string[]): string {
+      if (terms.length === 0) return "";
+      return `Developer dictating notes and coding instructions mentioning ${terms.join(", ")}.`;
+    },
+
+    async models(): Promise<ModelSettings> {
+      const cfg = await loadConfig();
+      const speechFile = cfg.stt.local_model.split(/[\\/]/).pop() ?? "ggml-large-v3-turbo-q5_0.bin";
+      return {
+        speech: {
+          chosen: speechFile,
+          language: cfg.stt.language,
+          options: [
+            {
+              id: speechFile,
+              name: "Whisper large-v3 turbo",
+              file: speechFile,
+              sizeMb: 580,
+              state: "ready",
+              note: "Best accuracy for developer terms and accents.",
+            },
+          ],
+        },
+        cleanup: {
+          provider: cfg.llm.provider as "none" | "local" | "groq",
+          local: {
+            id: "qwen3-1.7b",
+            name: "Qwen3 1.7B",
+            file: cfg.llm.local_model.split(/[\\/]/).pop() ?? "Qwen3-1.7B-Q4_K_M.gguf",
+            sizeMb: 1200,
+            state: "ready",
+            note: "Optional local clean-up model.",
+          },
+          skipUnderWords: cfg.llm.bypass_max_words,
+        },
+        idleUnloadMin: cfg.general.idle_unload_minutes,
+      };
+    },
+
+    async setModels(v: ModelSettings) {
+      const cfg = await loadConfig();
+      cfg.stt.language = v.speech.language;
+      cfg.llm.provider = v.cleanup.provider;
+      cfg.llm.bypass_max_words = v.cleanup.skipUnderWords;
+      cfg.general.idle_unload_minutes = v.idleUnloadMin;
+      await saveConfig(cfg);
+    },
+
+    async privacy(): Promise<PrivacySettings> {
+      const [cfg, keyInfo] = await Promise.all([
+        loadConfig(),
+        invoke<{ key_saved: boolean; key_end?: string }>("get_groq_key_info"),
+      ]);
+      return {
+        speech: cfg.stt.provider === "groq" ? "groq" : "local",
+        groq: { keySaved: keyInfo.key_saved, keyEnd: keyInfo.key_end },
+        keepText: cfg.general.history_limit,
+        keepAudio: cfg.general.audio_ring_buffer,
+      };
+    },
+
+    async setPrivacy(v: PrivacySettings) {
+      const cfg = await loadConfig();
+      cfg.stt.provider = v.speech;
+      cfg.general.history_limit = v.keepText;
+      cfg.general.audio_ring_buffer = v.keepAudio;
+      await saveConfig(cfg);
+    },
+
+    async saveGroqKey(key: string): Promise<"ok" | "rejected"> {
+      const res = await invoke<"ok" | "rejected">("save_groq_key", { key });
+      notify();
+      return res;
+    },
+
+    async forgetGroqKey() {
+      await invoke("forget_groq_key");
+      notify();
+    },
+
+    async pill(): Promise<PillSettings> {
+      const cfg = await loadConfig();
+      return {
+        position: cfg.hud.position === "top" ? "top" : "bottom",
+        screen: cfg.hud.screen === "main" ? "main" : "typing",
+        showApp: cfg.hud.show_app,
+        showMode: cfg.hud.show_mode,
+      };
+    },
+
+    async setPill(v: PillSettings) {
+      const cfg = await loadConfig();
+      cfg.hud.position = v.position;
+      cfg.hud.screen = v.screen;
+      cfg.hud.show_app = v.showApp;
+      cfg.hud.show_mode = v.showMode;
+      await saveConfig(cfg);
+    },
+
+    async checks(): Promise<Check[]> {
+      return invoke<Check[]>("get_checks");
+    },
+
+    async about(): Promise<About> {
+      const a = await invoke<{
+        version: string;
+        build: string;
+        config_dir: string;
+        log_dir: string;
+      }>("get_about");
+      return {
+        version: a.version,
+        build: a.build,
+        configDir: a.config_dir,
+        logDir: a.log_dir,
+      };
+    },
+
+    async clearHistory() {
+      await invoke("clear_history");
+      notify();
+    },
+
+    async resetSettings() {
+      const cfg = await loadConfig();
+      cfg.general.default_mode = "prose";
+      cfg.general.history_limit = 10;
+      cfg.general.audio_ring_buffer = 5;
+      cfg.general.idle_unload_minutes = 15;
+      cfg.general.sounds = false;
+      cfg.general.dictate_and_send = false;
+      cfg.hud.position = "bottom";
+      cfg.hud.screen = "typing";
+      cfg.hud.show_app = true;
+      cfg.hud.show_mode = true;
+      cfg.llm.provider = "none";
+      cfg.stt.provider = "local";
+      await saveConfig(cfg);
+    },
+
+    onChange(cb: () => void): () => void {
+      listeners.add(cb);
+      return () => listeners.delete(cb);
+    },
+  };
+}

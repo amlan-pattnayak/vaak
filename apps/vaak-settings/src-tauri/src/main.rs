@@ -1,0 +1,581 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+use std::env;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Emitter, Manager, State};
+use tokio::sync::Mutex;
+use vaak_core::config::{
+    load_modes, save_mode, DictionaryConfig, ModeProfile, ModelTier, VaakConfig,
+};
+use vaak_core::history::{DictationRecord, HistoryStore};
+use vaak_core::ipc::{
+    CleanupStatus, DaemonStatus, GpuStatus, IpcMessage, IpcRequest, MicStatus, SpeechStatus,
+};
+use vaak_core::sidecar::{
+    delete_groq_api_key, get_groq_api_key, set_groq_api_key, verify_groq_key,
+};
+
+struct StreamState {
+    level_abort: Mutex<Option<tokio::task::AbortHandle>>,
+    key_abort: Mutex<Option<tokio::task::AbortHandle>>,
+}
+
+impl Default for StreamState {
+    fn default() -> Self {
+        Self {
+            level_abort: Mutex::new(None),
+            key_abort: Mutex::new(None),
+        }
+    }
+}
+
+fn config_root() -> PathBuf {
+    if let Ok(appdata) = env::var("APPDATA") {
+        return PathBuf::from(appdata).join("vaak");
+    }
+    if let Ok(home) = env::var("HOME") {
+        return PathBuf::from(home).join(".config").join("vaak");
+    }
+    PathBuf::from(".vaak")
+}
+
+fn load_cfg(root: &Path) -> Result<VaakConfig, String> {
+    VaakConfig::load(&root.join("config.toml")).map_err(|e| e.to_string())
+}
+
+#[cfg(windows)]
+async fn ipc_call(req: IpcRequest) -> Result<IpcMessage, String> {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    use tokio::net::windows::named_pipe::ClientOptions;
+    use vaak_core::ipc::PIPE_NAME;
+
+    let pipe = ClientOptions::new()
+        .open(PIPE_NAME)
+        .map_err(|e| format!("daemon not reachable: {e}"))?;
+    let (read_half, mut write_half) = tokio::io::split(pipe);
+    let mut line = serde_json::to_string(&req).map_err(|e| e.to_string())?;
+    line.push('\n');
+    write_half
+        .write_all(line.as_bytes())
+        .await
+        .map_err(|e| e.to_string())?;
+    write_half.flush().await.map_err(|e| e.to_string())?;
+
+    let mut reader = BufReader::new(read_half);
+    let mut resp_line = String::new();
+    let n = reader
+        .read_line(&mut resp_line)
+        .await
+        .map_err(|e| e.to_string())?;
+    if n == 0 {
+        return Err("daemon closed IPC pipe".into());
+    }
+    serde_json::from_str(resp_line.trim()).map_err(|e| e.to_string())
+}
+
+#[cfg(not(windows))]
+async fn ipc_call(_req: IpcRequest) -> Result<IpcMessage, String> {
+    Err("named pipe IPC is Windows-only".into())
+}
+
+async fn notify_reload() {
+    let _ = ipc_call(IpcRequest::ReloadConfig).await;
+}
+
+#[tauri::command]
+fn show_window(app: AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.show();
+    }
+}
+
+#[tauri::command]
+async fn get_status() -> Result<DaemonStatus, String> {
+    if let Ok(IpcMessage::Status(status)) = ipc_call(IpcRequest::GetStatus).await {
+        return Ok(status);
+    }
+
+    // Daemon not running — compute offline status from local files so settings still work.
+    let root = config_root();
+    let cfg = load_cfg(&root)?;
+    let model_path = root.join(&cfg.stt.local_model);
+    let size_mb = std::fs::metadata(&model_path)
+        .map(|m| m.len() / (1024 * 1024))
+        .unwrap_or(580);
+    let state = if model_path.exists() {
+        "stopped"
+    } else {
+        "missing"
+    };
+    #[cfg(windows)]
+    let mic_name = vaak_win32::audio::default_input_device_name();
+    #[cfg(not(windows))]
+    let mic_name: Option<String> = None;
+
+    Ok(DaemonStatus {
+        running: false,
+        paused: false,
+        speech: SpeechStatus {
+            model: cfg
+                .stt
+                .local_model
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("ggml-large-v3-turbo-q5_0.bin")
+                .to_string(),
+            size_mb,
+            device: "GPU".to_string(),
+            state: state.to_string(),
+            typical_ms: None,
+        },
+        cleanup: CleanupStatus {
+            provider: cfg.llm.provider.clone(),
+            model: if cfg.llm.provider == "none" {
+                None
+            } else {
+                Some(cfg.byok.groq.llm_model.clone())
+            },
+        },
+        cloud: cfg.byok.groq.enabled
+            && (cfg.stt.provider == "groq" || cfg.llm.provider == "groq"),
+        wsl: "not-set-up".to_string(),
+        gpu: None::<GpuStatus>,
+        mic: MicStatus {
+            chosen: if cfg.audio.device == "default" {
+                mic_name.clone().unwrap_or_else(|| "System default".into())
+            } else {
+                cfg.audio.device.clone()
+            },
+            connected: mic_name.is_some(),
+            using_instead: None,
+        },
+    })
+}
+
+#[tauri::command]
+fn get_config() -> Result<VaakConfig, String> {
+    load_cfg(&config_root())
+}
+
+#[tauri::command]
+async fn save_config(cfg: VaakConfig) -> Result<(), String> {
+    let root = config_root();
+    cfg.save(&root.join("config.toml"))
+        .map_err(|e| e.to_string())?;
+    notify_reload().await;
+    Ok(())
+}
+
+#[tauri::command]
+fn get_devices() -> Vec<String> {
+    #[cfg(windows)]
+    {
+        vaak_win32::audio::list_input_devices()
+    }
+    #[cfg(not(windows))]
+    {
+        Vec::new()
+    }
+}
+
+#[tauri::command]
+fn get_history() -> Result<Vec<DictationRecord>, String> {
+    let root = config_root();
+    let cfg = load_cfg(&root)?;
+    let store = HistoryStore::open(&root, cfg.general.history_limit, cfg.general.audio_ring_buffer)
+        .map_err(|e| e.to_string())?;
+    Ok(store.records().to_vec())
+}
+
+#[tauri::command]
+async fn clear_history() -> Result<(), String> {
+    let root = config_root();
+    let cfg = load_cfg(&root)?;
+    let mut store =
+        HistoryStore::open(&root, cfg.general.history_limit, cfg.general.audio_ring_buffer)
+            .map_err(|e| e.to_string())?;
+    store.clear().map_err(|e| e.to_string())?;
+    notify_reload().await;
+    Ok(())
+}
+
+#[tauri::command]
+fn get_dictionary() -> Result<DictionaryConfig, String> {
+    let root = config_root();
+    Ok(DictionaryConfig::load(&root.join("dictionary.toml")).unwrap_or_default())
+}
+
+#[tauri::command]
+async fn save_dictionary(dict: DictionaryConfig) -> Result<(), String> {
+    let root = config_root();
+    dict.save(&root.join("dictionary.toml"))
+        .map_err(|e| e.to_string())?;
+    notify_reload().await;
+    Ok(())
+}
+
+#[tauri::command]
+fn get_modes() -> Result<Vec<ModeProfile>, String> {
+    let root = config_root();
+    load_modes(&root.join("modes")).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn save_modes(modes: Vec<ModeProfile>, default_mode: String) -> Result<(), String> {
+    let root = config_root();
+    let modes_dir = root.join("modes");
+    for m in &modes {
+        // Enforce safety invariant: shell-translate never auto-executes.
+        let mut m = m.clone();
+        if m.id == "shell-translate" {
+            m.never_auto_execute = true;
+        }
+        save_mode(&modes_dir, &m).map_err(|e| e.to_string())?;
+    }
+    let mut cfg = load_cfg(&root)?;
+    cfg.general.default_mode = default_mode;
+    cfg.save(&root.join("config.toml"))
+        .map_err(|e| e.to_string())?;
+    notify_reload().await;
+    Ok(())
+}
+
+#[derive(Serialize)]
+struct GroqKeyInfo {
+    key_saved: bool,
+    key_end: Option<String>,
+}
+
+#[tauri::command]
+fn get_groq_key_info() -> GroqKeyInfo {
+    match get_groq_api_key() {
+        Ok(Some(k)) => {
+            let tail: String = k
+                .chars()
+                .rev()
+                .take(4)
+                .collect::<String>()
+                .chars()
+                .rev()
+                .collect();
+            GroqKeyInfo {
+                key_saved: true,
+                key_end: Some(tail),
+            }
+        }
+        _ => GroqKeyInfo {
+            key_saved: false,
+            key_end: None,
+        },
+    }
+}
+
+#[tauri::command]
+async fn save_groq_key(key: String) -> Result<String, String> {
+    let root = config_root();
+    let cfg = load_cfg(&root)?;
+    if !verify_groq_key(&key, &cfg.byok.groq.base_url).await {
+        return Ok("rejected".to_string());
+    }
+    set_groq_api_key(&key).map_err(|e| e.to_string())?;
+    let mut cfg = cfg;
+    cfg.byok.groq.enabled = true;
+    cfg.save(&root.join("config.toml"))
+        .map_err(|e| e.to_string())?;
+    notify_reload().await;
+    Ok("ok".to_string())
+}
+
+#[tauri::command]
+async fn forget_groq_key() -> Result<(), String> {
+    delete_groq_api_key().map_err(|e| e.to_string())?;
+    let root = config_root();
+    if let Ok(mut cfg) = load_cfg(&root) {
+        cfg.byok.groq.enabled = false;
+        if cfg.stt.provider == "groq" {
+            cfg.stt.provider = "local".to_string();
+        }
+        if cfg.llm.provider == "groq" {
+            cfg.llm.provider = "none".to_string();
+        }
+        let _ = cfg.save(&root.join("config.toml"));
+        notify_reload().await;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn start_vaak() -> Result<(), String> {
+    let exe = env::current_exe().map_err(|e| e.to_string())?;
+    let daemon = exe
+        .parent()
+        .map(|d| d.join("vaak.exe"))
+        .unwrap_or_else(|| PathBuf::from("vaak.exe"));
+    Command::new(daemon)
+        .arg("run")
+        .spawn()
+        .map_err(|e| format!("failed to launch vaak.exe: {e}"))?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn replay_dictation(id: String) -> Result<(), String> {
+    match ipc_call(IpcRequest::Replay { id }).await? {
+        IpcMessage::Ok => Ok(()),
+        IpcMessage::Error { message } => Err(message),
+        _ => Ok(()),
+    }
+}
+
+#[tauri::command]
+async fn paste_again(id: String) -> Result<(), String> {
+    match ipc_call(IpcRequest::PasteAgain { id }).await? {
+        IpcMessage::Ok => Ok(()),
+        IpcMessage::Error { message } => Err(message),
+        _ => Ok(()),
+    }
+}
+
+#[tauri::command]
+async fn restart_speech() -> Result<(), String> {
+    match ipc_call(IpcRequest::RestartSpeech).await? {
+        IpcMessage::Ok => Ok(()),
+        IpcMessage::Error { message } => Err(message),
+        _ => Ok(()),
+    }
+}
+
+#[derive(Serialize)]
+struct AboutInfo {
+    version: String,
+    build: String,
+    config_dir: String,
+    log_dir: String,
+}
+
+#[tauri::command]
+fn get_about() -> AboutInfo {
+    let root = config_root();
+    AboutInfo {
+        version: env!("CARGO_PKG_VERSION").to_string(),
+        build: "alpha-alpha".to_string(),
+        config_dir: root.display().to_string(),
+        log_dir: root.join("logs").display().to_string(),
+    }
+}
+
+#[derive(Serialize)]
+struct CheckRow {
+    id: String,
+    label: String,
+    state: String,
+    detail: String,
+}
+
+#[tauri::command]
+async fn get_checks() -> Vec<CheckRow> {
+    let root = config_root();
+    let mut rows = Vec::new();
+
+    match load_cfg(&root) {
+        Ok(cfg) => {
+            rows.push(CheckRow {
+                id: "config".into(),
+                label: "Configuration".into(),
+                state: "pass".into(),
+                detail: format!("Loaded {}", root.join("config.toml").display()),
+            });
+            let w_bin = root.join(&cfg.stt.local_bin).exists();
+            rows.push(CheckRow {
+                id: "sidecars".into(),
+                label: "Speech engine binary".into(),
+                state: if w_bin { "pass" } else { "fail" }.into(),
+                detail: if w_bin {
+                    "whisper-server.exe present".into()
+                } else {
+                    "Missing whisper-server.exe (run scripts/fetch-sidecars.ps1)".into()
+                },
+            });
+            let stt_ok = root.join(&cfg.stt.local_model).exists();
+            rows.push(CheckRow {
+                id: "models".into(),
+                label: "Speech model".into(),
+                state: if stt_ok { "pass" } else { "fail" }.into(),
+                detail: if stt_ok {
+                    format!("{} ready", cfg.stt.local_model.display())
+                } else {
+                    "Missing speech model (run scripts/fetch-models.ps1)".into()
+                },
+            });
+        }
+        Err(e) => {
+            rows.push(CheckRow {
+                id: "config".into(),
+                label: "Configuration".into(),
+                state: "fail".into(),
+                detail: e,
+            });
+        }
+    }
+
+    let status = get_status().await.ok();
+    rows.push(CheckRow {
+        id: "speech".into(),
+        label: "vaak daemon".into(),
+        state: if status.as_ref().is_some_and(|s| s.running) {
+            "pass"
+        } else {
+            "warn"
+        }
+        .into(),
+        detail: if status.as_ref().is_some_and(|s| s.running) {
+            "Connected over named pipe".into()
+        } else {
+            "Not running — start vaak to dictate".into()
+        },
+    });
+
+    rows.push(CheckRow {
+        id: "wsl".into(),
+        label: "WSL2 bridge".into(),
+        state: if status.as_ref().is_some_and(|s| s.wsl == "connected") {
+            "pass"
+        } else {
+            "warn"
+        }
+        .into(),
+        detail: if status.as_ref().is_some_and(|s| s.wsl == "connected") {
+            "Connected to tmux / Neovim in WSL2".into()
+        } else {
+            "Not connected (install /usr/local/bin/vaak-bridge in WSL2)".into()
+        },
+    });
+
+    rows
+}
+
+#[tauri::command]
+async fn start_level_stream(app: AppHandle, state: State<'_, Arc<StreamState>>) -> Result<(), String> {
+    stop_level_stream(state.clone()).await;
+    #[cfg(windows)]
+    {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        use tokio::net::windows::named_pipe::ClientOptions;
+        use vaak_core::ipc::PIPE_NAME;
+
+        let handle = tokio::spawn(async move {
+            let Ok(pipe) = ClientOptions::new().open(PIPE_NAME) else {
+                return;
+            };
+            let (read_half, mut write_half) = tokio::io::split(pipe);
+            let Ok(mut req) = serde_json::to_string(&IpcRequest::SubscribeLevels) else {
+                return;
+            };
+            req.push('\n');
+            if write_half.write_all(req.as_bytes()).await.is_err() {
+                return;
+            }
+            let _ = write_half.flush().await;
+            let mut reader = BufReader::new(read_half);
+            let mut line = String::new();
+            while reader.read_line(&mut line).await.unwrap_or(0) > 0 {
+                if let Ok(IpcMessage::Level { rms }) = serde_json::from_str(line.trim()) {
+                    let _ = app.emit("vaak:level", (rms * 5.5).clamp(0.0, 1.0));
+                }
+                line.clear();
+            }
+        });
+        *state.level_abort.lock().await = Some(handle.abort_handle());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn stop_level_stream(state: State<'_, Arc<StreamState>>) {
+    if let Some(h) = state.level_abort.lock().await.take() {
+        h.abort();
+    }
+}
+
+#[tauri::command]
+async fn start_key_stream(app: AppHandle, state: State<'_, Arc<StreamState>>) -> Result<(), String> {
+    stop_key_stream(state.clone()).await;
+    #[cfg(windows)]
+    {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        use tokio::net::windows::named_pipe::ClientOptions;
+        use vaak_core::ipc::PIPE_NAME;
+
+        let handle = tokio::spawn(async move {
+            let Ok(pipe) = ClientOptions::new().open(PIPE_NAME) else {
+                return;
+            };
+            let (read_half, mut write_half) = tokio::io::split(pipe);
+            let Ok(mut req) = serde_json::to_string(&IpcRequest::SubscribeKeys) else {
+                return;
+            };
+            req.push('\n');
+            if write_half.write_all(req.as_bytes()).await.is_err() {
+                return;
+            }
+            let _ = write_half.flush().await;
+            let mut reader = BufReader::new(read_half);
+            let mut line = String::new();
+            while reader.read_line(&mut line).await.unwrap_or(0) > 0 {
+                if let Ok(IpcMessage::Key(k)) = serde_json::from_str(line.trim()) {
+                    let _ = app.emit("vaak:key", k);
+                }
+                line.clear();
+            }
+        });
+        *state.key_abort.lock().await = Some(handle.abort_handle());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn stop_key_stream(state: State<'_, Arc<StreamState>>) {
+    if let Some(h) = state.key_abort.lock().await.take() {
+        h.abort();
+    }
+}
+
+#[derive(Deserialize)]
+struct ModeTierUnused(#[allow(dead_code)] ModelTier);
+
+fn main() {
+    tauri::Builder::default()
+        .manage(Arc::new(StreamState::default()))
+        .invoke_handler(tauri::generate_handler![
+            show_window,
+            get_status,
+            get_config,
+            save_config,
+            get_devices,
+            get_history,
+            clear_history,
+            get_dictionary,
+            save_dictionary,
+            get_modes,
+            save_modes,
+            get_groq_key_info,
+            save_groq_key,
+            forget_groq_key,
+            start_vaak,
+            replay_dictation,
+            paste_again,
+            restart_speech,
+            get_about,
+            get_checks,
+            start_level_stream,
+            stop_level_stream,
+            start_key_stream,
+            stop_key_stream,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running vaak settings");
+}

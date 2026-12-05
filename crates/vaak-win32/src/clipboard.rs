@@ -28,7 +28,7 @@ use windows::Win32::System::Memory::{
 };
 #[cfg(windows)]
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VIRTUAL_KEY,
+    SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VIRTUAL_KEY, VK_C,
     VK_CONTROL, VK_SHIFT, VK_V,
 };
 
@@ -168,6 +168,55 @@ pub fn read_clipboard_text() -> Option<String> {
         let _ = CloseClipboard();
         text
     }
+}
+
+/// Safely captures the currently highlighted text in the foreground window by snapshotting
+/// the clipboard, sending `Ctrl+C` (waiting up to 250ms for the clipboard sequence number to advance),
+/// reading the copied text, and immediately restoring the user's original clipboard with `Win+V` exclusions.
+#[cfg(windows)]
+pub fn capture_selection_text() -> Option<String> {
+    let (prev_text, seq_before) = unsafe {
+        if open_clipboard_retry().is_err() {
+            return None;
+        }
+        let prev = snapshot_clipboard_text();
+        let _ = CloseClipboard();
+        let seq = GetClipboardSequenceNumber();
+        (prev, seq)
+    };
+
+    // Send Ctrl+C
+    let _ = send_single(VK_CONTROL, false);
+    thread::sleep(Duration::from_millis(12));
+    let _ = send_single(VK_C, false);
+    thread::sleep(Duration::from_millis(12));
+    let _ = send_single(VK_C, true);
+    thread::sleep(Duration::from_millis(12));
+    let _ = send_single(VK_CONTROL, true);
+
+    // Poll until the target app updates the clipboard (fast apps finish in ~25ms; Chrome/Electron in ~80-150ms).
+    let mut changed = false;
+    for _ in 0..10 {
+        thread::sleep(Duration::from_millis(25));
+        let seq_now = unsafe { GetClipboardSequenceNumber() };
+        if seq_now != seq_before {
+            changed = true;
+            break;
+        }
+    }
+
+    if !changed {
+        return None;
+    }
+
+    let selected = read_clipboard_text();
+
+    // Restore user's original clipboard with Win+V / Cloud Clipboard exclusions.
+    if let Some(prev) = prev_text {
+        let _ = write_clipboard_only(&prev);
+    }
+
+    selected.filter(|s| !s.trim().is_empty())
 }
 
 /// Writes UTF-16 text to the clipboard with `Win+V` & Cloud Clipboard exclusions (no paste keystroke).

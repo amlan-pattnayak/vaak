@@ -1,0 +1,85 @@
+id = "zz-edit"
+label = "Selection Voice Editing"
+enabled = true
+
+[match]
+processes = []
+window_title_contains = []
+
+[[actions]]
+id = "rewrite"
+label = "Rewrite Selection"
+triggers = ["rewrite this", "rewrite"]
+safety = "mutating"
+allow_in_editable = true
+require_payload = false
+auto_submit = false
+steps = [
+  { kind = "read_selection" },
+  { kind = "llm_transform", output = "replace", system_prompt = "You are a precise text editor. Rewrite the selected text according to the user's instruction (if no instruction is provided, make it clearer and smoother). Return ONLY the rewritten text with no preamble, explanation, or surrounding quotes." },
+]
+
+[[actions]]
+id = "fix_grammar"
+label = "Fix Grammar"
+triggers = ["fix grammar", "fix spelling", "proofread this", "proofread"]
+safety = "mutating"
+allow_in_editable = true
+require_payload = false
+auto_submit = false
+steps = [
+  { kind = "read_selection" },
+  { kind = "llm_transform", output = "replace", system_prompt = "You are a precise copy editor. Fix grammar, spelling, and punctuation in the selected text while preserving its original meaning, voice, and formatting. Return ONLY the corrected text." },
+]
+
+[[actions]]
+id = "make_formal"
+label = "Make Formal"
+triggers = ["make this formal", "make this more formal", "make this professional"]
+safety = "mutating"
+allow_in_editable = true
+require_payload = false
+auto_submit = false
+steps = [
+  { kind = "read_selection" },
+  { kind = "llm_transform", output = "replace", system_prompt = "Rewrite the selected text in a clear, polite, professional tone without adding fluff. Return ONLY the rewritten text." },
+]
+
+[[actions]]
+id = "make_concise"
+label = "Make Concise"
+triggers = ["make this concise", "shorten this", "make this shorter"]
+safety = "mutating"
+allow_in_editable = true
+require_payload = false
+auto_submit = false
+steps = [
+  { kind = "read_selection" },
+  { kind = "llm_transform", output = "replace", system_prompt = "Tighten the selected text so it is crisp and concise while keeping every key fact. Return ONLY the shortened text." },
+]
+
+[[actions]]
+id = "convert"
+label = "Transform Selection"
+triggers = ["turn this into", "convert this to", "translate this to"]
+safety = "mutating"
+allow_in_editable = true
+require_payload = true
+auto_submit = false
+steps = [
+  { kind = "read_selection" },
+  { kind = "llm_transform", output = "replace", system_prompt = "Transform the selected text exactly as instructed by the user. Return ONLY the transformed result with no extra commentary." },
+]
+
+[[actions]]
+id = "explain"
+label = "Explain (to Clipboard)"
+triggers = ["explain this", "what does this mean", "summarize this"]
+safety = "read_only"
+allow_in_editable = true
+require_payload = false
+auto_submit = false
+steps = [
+  { kind = "read_selection" },
+  { kind = "llm_transform", output = "clipboard", system_prompt = "Explain or summarize the selected text clearly and concisely in 2 to 4 plain sentences. No markdown bloat." },
+]

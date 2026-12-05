@@ -175,6 +175,9 @@ impl Win32ActionExecutor {
                             .spawn();
                     }
                 }
+                ActionStep::ReadSelection | ActionStep::LlmTransform { .. } => {
+                    // Handled asynchronously by the daemon's LLM transform pipeline.
+                }
                 ActionStep::PressEnter => {
                     if plan.effective_auto_submit {
                         let enter = KeyChord {

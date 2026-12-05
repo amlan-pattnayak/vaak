@@ -914,6 +914,170 @@ async fn run_daemon(
 
                         // Contextual plugin fast-path (runs at 0 ms right after Tier 0, before LLM).
                         if let Some(plan) = plugins.match_intent(&tier0_text, &active_ctx) {
+                            if let Some((sys_prompt, output_mode)) = plan.llm_transform_step() {
+                                let use_groq = cfg.byok.groq.enabled && cfg.llm.provider == "groq";
+                                let use_local = cfg.llm.provider == "local";
+                                if !use_groq && !use_local {
+                                    println!("[EDIT] skipped — Clean-up LLM is off in Models.");
+                                    hud.set_state(HudState::Warning {
+                                        message: "Turn on Clean-up in Models to edit selection".to_string(),
+                                    });
+                                    let hud_done = Arc::clone(&hud);
+                                    tokio::spawn(async move {
+                                        tokio::time::sleep(Duration::from_millis(2400)).await;
+                                        hud_done.set_state(HudState::Hidden);
+                                    });
+                                    continue;
+                                }
+
+                                let selection = if plan.needs_selection() {
+                                    match tokio::task::spawn_blocking(
+                                        vaak_win32::clipboard::capture_selection_text,
+                                    )
+                                    .await
+                                    .ok()
+                                    .flatten()
+                                    {
+                                        Some(s) => s,
+                                        None => {
+                                            println!("[EDIT] skipped — no text selected.");
+                                            hud.set_state(HudState::Warning {
+                                                message: "No text selected".to_string(),
+                                            });
+                                            let hud_done = Arc::clone(&hud);
+                                            tokio::spawn(async move {
+                                                tokio::time::sleep(Duration::from_millis(1800)).await;
+                                                hud_done.set_state(HudState::Hidden);
+                                            });
+                                            continue;
+                                        }
+                                    }
+                                } else {
+                                    String::new()
+                                };
+
+                                hud.set_state(HudState::Processing {
+                                    target_badge: plan.action_label.clone(),
+                                    mode_badge: "EDIT".to_string(),
+                                    cloud_active: use_groq,
+                                });
+
+                                let user_input = vaak_core::plugins::build_transform_user_prompt(
+                                    &selection,
+                                    &plan.payload,
+                                );
+                                let t_llm = Instant::now();
+                                let llm_res = if use_groq {
+                                    sidecars
+                                        .cleanup_groq(
+                                            &cfg,
+                                            sys_prompt,
+                                            &dict.whisper_prime.terms,
+                                            &user_input,
+                                        )
+                                        .await
+                                } else {
+                                    sidecars
+                                        .cleanup_text(
+                                            sys_prompt,
+                                            &dict.whisper_prime.terms,
+                                            &user_input,
+                                        )
+                                        .await
+                                };
+                                let llm_ms = t_llm.elapsed().as_millis();
+
+                                let transformed = match llm_res {
+                                    Ok(t) if !t.trim().is_empty() => t.trim().to_string(),
+                                    Ok(_) => {
+                                        hud.set_state(HudState::Warning {
+                                            message: "LLM returned empty result".to_string(),
+                                        });
+                                        continue;
+                                    }
+                                    Err(e) => {
+                                        eprintln!("[ERR]  selection LLM transform failed: {e}");
+                                        hud.set_state(HudState::Warning {
+                                            message: "Edit failed — check Clean-up model".to_string(),
+                                        });
+                                        continue;
+                                    }
+                                };
+
+                                let total_ms = t_all.elapsed().as_millis() as u64;
+                                let (app, kind) = friendly_app_name(&active_ctx);
+                                let words = transformed.split_whitespace().count();
+                                let (outcome_str, method_str, note) = match output_mode {
+                                    vaak_core::plugins::TransformOutput::Clipboard => {
+                                        let _ = vaak_win32::clipboard::write_clipboard_only(&transformed);
+                                        let short: String = transformed.chars().take(54).collect();
+                                        println!(
+                                            "[EDIT] {} | {total_ms}ms (stt {stt_ms}ms, llm {llm_ms}ms) -> clipboard\n       -> {transformed}",
+                                            plan.detail_label()
+                                        );
+                                        hud.set_state(HudState::Done {
+                                            preview: format!("Copied — {short}"),
+                                        });
+                                        (
+                                            "clipboard".to_string(),
+                                            plan.method_name(),
+                                            Some("Copied explanation to clipboard".to_string()),
+                                        )
+                                    }
+                                    vaak_core::plugins::TransformOutput::Replace => {
+                                        match injector.inject(&transformed, &active_ctx, false)? {
+                                            InjectOutcome::Injected { method } => {
+                                                println!(
+                                                    "[EDIT] {} | {total_ms}ms (stt {stt_ms}ms, llm {llm_ms}ms) via {method}\n       -> {transformed}",
+                                                    plan.detail_label()
+                                                );
+                                                let short: String = transformed.chars().take(54).collect();
+                                                hud.set_state(HudState::Done {
+                                                    preview: format!("{} — {short}", plan.action_label),
+                                                });
+                                                ("pasted".to_string(), plan.method_name(), None)
+                                            }
+                                            InjectOutcome::BlockedByUipiFallbackClipboard => {
+                                                hud.set_state(HudState::Warning {
+                                                    message: "Admin window — press Ctrl+V".to_string(),
+                                                });
+                                                (
+                                                    "clipboard".to_string(),
+                                                    plan.method_name(),
+                                                    Some("Admin window — copied to clipboard instead".to_string()),
+                                                )
+                                            }
+                                        }
+                                    }
+                                };
+
+                                let _ = history.push(
+                                    DictationRecord {
+                                        id: new_record_id(),
+                                        at: now_iso_utc(),
+                                        app,
+                                        detail: Some(plan.detail_label()),
+                                        kind,
+                                        mode: mode.id.clone(),
+                                        text: transformed,
+                                        words,
+                                        outcome: outcome_str,
+                                        method: method_str,
+                                        note,
+                                        audio_ms: Some(audio_ms),
+                                        total_ms,
+                                    },
+                                    Some(&wav),
+                                );
+
+                                let hud_done = Arc::clone(&hud);
+                                tokio::spawn(async move {
+                                    tokio::time::sleep(Duration::from_millis(1800)).await;
+                                    hud_done.set_state(HudState::Hidden);
+                                });
+                                continue;
+                            }
+
                             let exec = Win32ActionExecutor::execute(&plan, &active_ctx)?;
                             let total_ms = t_all.elapsed().as_millis() as u64;
                             let (app, kind) = friendly_app_name(&active_ctx);

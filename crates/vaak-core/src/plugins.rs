@@ -14,6 +14,14 @@ pub enum ActionSafety {
     Mutating,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum TransformOutput {
+    #[default]
+    Replace,
+    Clipboard,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ActionStep {
@@ -22,6 +30,12 @@ pub enum ActionStep {
     PastePayload,
     PasteTemplate { template: String },
     OpenUrl { template: String },
+    ReadSelection,
+    LlmTransform {
+        system_prompt: String,
+        #[serde(default)]
+        output: TransformOutput,
+    },
     PressEnter,
 }
 
@@ -107,6 +121,33 @@ impl ExecutionPlan {
                 .iter()
                 .all(|s| matches!(s, ActionStep::OpenUrl { .. } | ActionStep::WaitMs { .. }))
     }
+
+    /// Returns the first `LlmTransform` step if this plan performs selection-aware voice editing.
+    pub fn llm_transform_step(&self) -> Option<(&str, TransformOutput)> {
+        self.steps.iter().find_map(|s| match s {
+            ActionStep::LlmTransform {
+                system_prompt,
+                output,
+            } => Some((system_prompt.as_str(), *output)),
+            _ => None,
+        })
+    }
+
+    pub fn needs_selection(&self) -> bool {
+        self.steps
+            .iter()
+            .any(|s| matches!(s, ActionStep::ReadSelection))
+    }
+}
+
+/// Builds the structured user message passed to the LLM for selection-aware voice editing.
+pub fn build_transform_user_prompt(selection: &str, instruction: &str) -> String {
+    let inst = instruction.trim();
+    if inst.is_empty() {
+        format!("Selected text:\n{selection}")
+    } else {
+        format!("Instruction: {inst}\n\nSelected text:\n{selection}")
+    }
 }
 
 /// Percent-encodes a spoken query for safe insertion into `https://` / `http://` URL templates.
@@ -160,6 +201,7 @@ pub const DEFAULT_PLUGINS: &[(&str, &str)] = &[
     ("slack-discord.toml", include_str!("../../../defaults/plugins/slack-discord.toml")),
     ("vscode.toml", include_str!("../../../defaults/plugins/vscode.toml")),
     ("spotify.toml", include_str!("../../../defaults/plugins/spotify.toml")),
+    ("zz-edit.toml", include_str!("../../../defaults/plugins/zz-edit.toml")),
     ("zz-global.toml", include_str!("../../../defaults/plugins/zz-global.toml")),
 ];
 
@@ -478,5 +520,20 @@ mod tests {
         assert!(g.is_foreground_independent());
         // Global pack does not hijack the pill badge
         assert!(reg.matched_plugin(&notepad).is_none());
+
+        // Selection editing matches even when focus_editable = true
+        let mut editable = yt_ctx(true);
+        editable.process_name = "notepad.exe".into();
+        editable.window_title = "Notes - Notepad".into();
+        let edit = reg
+            .match_intent("rewrite this concisely", &editable)
+            .expect("should match zz-edit rewrite");
+        assert_eq!(edit.plugin_id, "zz-edit");
+        assert_eq!(edit.action_id, "rewrite");
+        assert!(edit.needs_selection());
+        assert_eq!(
+            edit.llm_transform_step().map(|(_, o)| o),
+            Some(TransformOutput::Replace)
+        );
     }
 }

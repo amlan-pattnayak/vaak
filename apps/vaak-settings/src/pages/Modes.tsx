@@ -321,6 +321,7 @@ export function Modes() {
 
 function pluginIcon(p: PluginInfo): LucideIcon {
   const id = p.id.toLowerCase();
+  if (id.includes("edit")) return Sparkles;
   if (id.includes("global")) return Zap;
   if (id.includes("spotify")) return Music;
   if (id.includes("gmail") || id.includes("mail")) return Mail;

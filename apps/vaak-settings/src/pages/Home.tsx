@@ -80,32 +80,32 @@ export function Home({ go }: { go: (p: PageId) => void }) {
       {status.running && (
         <Group label="Active setup">
           <div className="pipeline-strip" role="list" aria-label="Active dictation pipeline">
-            <button type="button" className="pipeline-step" onClick={() => go("input")}>
+            <button type="button" className="pipeline-step" onClick={() => go("input")} title={status.mic.chosen}>
               {status.mic.connected
                 ? <span className="status-dot-ok" aria-hidden />
-                : <TriangleAlert className="size-3.5 text-foreground" strokeWidth={2} aria-hidden />}
-              <Mic className="size-3.5 text-muted-foreground" strokeWidth={1.8} />
-              <span className="pipeline-val truncate max-w-[120px]">{status.mic.chosen}</span>
+                : <TriangleAlert className="size-3.5 shrink-0 text-foreground" strokeWidth={2} aria-hidden />}
+              <Mic className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.8} />
+              <span className="pipeline-val truncate max-w-[115px]">{status.mic.chosen}</span>
             </button>
-            <ArrowRight className="size-3.5 text-subtle-foreground" strokeWidth={1.8} aria-hidden />
-            <button type="button" className="pipeline-step" onClick={() => go("models")}>
+            <ArrowRight className="size-3 shrink-0 text-subtle-foreground" strokeWidth={1.8} aria-hidden />
+            <button type="button" className="pipeline-step" onClick={() => go("models")} title={status.speech.model}>
               {status.speech.state === "ready" && <span className="status-dot-ok" aria-hidden />}
-              <Gauge className="size-3.5 text-muted-foreground" strokeWidth={1.8} />
-              <span className="pipeline-val">{status.speech.model.replace(/^ggml-|\.bin$/g, "")}</span>
-              <span className="hw-chip">{status.speech.device}</span>
+              <Gauge className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.8} />
+              <span className="pipeline-val truncate max-w-[140px]">{status.speech.model.replace(/^ggml-|\.bin$/g, "")}</span>
+              <span className="hw-chip shrink-0">{status.speech.device}</span>
             </button>
-            <ArrowRight className="size-3.5 text-subtle-foreground" strokeWidth={1.8} aria-hidden />
+            <ArrowRight className="size-3 shrink-0 text-subtle-foreground" strokeWidth={1.8} aria-hidden />
             <button type="button" className="pipeline-step" onClick={() => go("models")}>
               {status.cleanup.provider === "groq" && <span className="status-dot-cloud" aria-hidden />}
-              <Sparkles className="size-3.5 text-muted-foreground" strokeWidth={1.8} />
+              <Sparkles className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.8} />
               <span className="pipeline-val">
                 {status.cleanup.provider === "none" ? "Clean-up off" : status.cleanup.provider === "groq" ? <span className="text-cloud">Groq</span> : "Local LLM"}
               </span>
             </button>
-            <ArrowRight className="size-3.5 text-subtle-foreground" strokeWidth={1.8} aria-hidden />
+            <ArrowRight className="size-3 shrink-0 text-subtle-foreground" strokeWidth={1.8} aria-hidden />
             <button type="button" className="pipeline-step" onClick={() => go("privacy")}>
               <span className={status.cloud ? "status-dot-cloud" : "status-dot-ok"} aria-hidden />
-              <ShieldCheck className="size-3.5 text-muted-foreground" strokeWidth={1.8} />
+              <ShieldCheck className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.8} />
               <span className="pipeline-val">{status.cloud ? <span className="text-cloud">Cloud</span> : "Local"}</span>
             </button>
           </div>

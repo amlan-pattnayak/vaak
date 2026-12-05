@@ -131,7 +131,7 @@ export function Shell({ page, onPage, children }: { page: PageId; onPage: (p: Pa
         <Tip label={collapsed ? "Quick jump · Ctrl+K" : undefined} side="right">
           <button type="button" className="nav-jump" onClick={() => setJumpOpen(true)} aria-label="Quick jump (Ctrl+K)">
             <Search className="size-[15px] shrink-0 text-subtle-foreground" strokeWidth={1.8} />
-            <span className="nav-label flex-1 truncate text-left">Jump to…</span>
+            {!collapsed && <span className="nav-label flex-1 truncate text-left">Jump to…</span>}
             {!collapsed && <span className="nav-jump-kbd">Ctrl K</span>}
           </button>
         </Tip>

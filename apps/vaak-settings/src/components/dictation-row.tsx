@@ -2,7 +2,7 @@
 // is still kept. Opens in place (the row's colour changes across its full width; no card) to show the whole text,
 // why it fell back if it did, and what can be done with it.
 import { AppWindow, ChevronDown, Copy, Globe, MessageSquare, Play, RotateCw, SquarePen, SquareTerminal } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { MODE_LABEL, useBridge, type Dictation } from "@/data";
 import { cn } from "@/lib/utils";
 import { Collapse } from "./collapse";
@@ -17,14 +17,32 @@ export function OutcomeMark({ outcome }: { outcome: Dictation["outcome"] }) {
   return <span className="outcome" data-outcome={outcome} role="img" aria-label={OUTCOME[outcome]} title={OUTCOME[outcome]} />;
 }
 
-/** Long dictations open clamped to a few lines, so one row never pushes the rest off the page; "Show all" opens it fully. */
+/** Long dictations open clamped to 6 lines (~9.3em at 1.55 line-height), so one row never pushes the rest off the page;
+ *  "Show all" expands to the measured scrollHeight on the same --spring curve as row collapse. */
 const LONG_WORDS = 70;
+const CLAMP_PX = Math.round(14 * 1.55 * 6); // 6 lines of 14px / 1.55
 
 export function DictationRow({ d, open, onToggle }: { d: Dictation; open: boolean; onToggle: () => void }) {
   const bridge = useBridge();
   const [all, setAll] = useState(false);
+  const textRef = useRef<HTMLParagraphElement>(null);
+  const [fullHeight, setFullHeight] = useState<number>(CLAMP_PX);
   const long = d.words > LONG_WORDS;
   const Icon = KIND[d.kind] ?? AppWindow;
+
+  const measure = () => {
+    if (textRef.current) setFullHeight(Math.max(CLAMP_PX, textRef.current.scrollHeight));
+  };
+  useLayoutEffect(() => {
+    if (open && long) measure();
+  }, [open, all, long, d.text]);
+  useEffect(() => {
+    if (!open || !long || !textRef.current) return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(textRef.current);
+    return () => ro.disconnect();
+  }, [open, long]);
+
   return (
     <div className={cn("drow", open && "drow-open")}>
       <button type="button" className="drow-head" onClick={onToggle} aria-expanded={open}>
@@ -40,8 +58,18 @@ export function DictationRow({ d, open, onToggle }: { d: Dictation; open: boolea
       </button>
       <Collapse open={open}>
         <div className="drow-body">
-          <p className={cn("drow-full", d.mode === "shell-translate" && "font-mono text-[13px]", long && !all && "drow-clamp")}>{d.text}</p>
-          {long && <button type="button" className="text-btn -ml-2 self-start text-muted-foreground" onClick={() => setAll(!all)}>{all ? "Show less" : `Show all ${d.words} words`}</button>}
+          {long ? (
+            <div className="drow-expand" data-expanded={all || undefined} style={{ height: all ? `${fullHeight}px` : `${CLAMP_PX}px` }}>
+              <p ref={textRef} className={cn("drow-full", d.mode === "shell-translate" && "font-mono text-[13px]")}>{d.text}</p>
+            </div>
+          ) : (
+            <p className={cn("drow-full", d.mode === "shell-translate" && "font-mono text-[13px]")}>{d.text}</p>
+          )}
+          {long && (
+            <button type="button" className="text-btn -ml-2 self-start text-muted-foreground" onClick={() => { measure(); setAll(!all); }}>
+              {all ? "Show less" : `Show all ${d.words} words`}
+            </button>
+          )}
           {d.note && <p className="drow-note" data-outcome={d.outcome}><OutcomeMark outcome={d.outcome} />{d.note}</p>}
           <div className="drow-actions">
             <span className="drow-meta">{d.words} words · {MODE_LABEL[d.mode]} · {d.totalMs ? `${(d.totalMs / 1000).toFixed(2)} s` : "—"}</span>

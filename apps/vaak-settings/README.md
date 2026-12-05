@@ -1,9 +1,9 @@
-# vaak-settings (mock-up, step 1)
+# vaak-settings
 
 **Design rules: [`DESIGN.md`](DESIGN.md).** Read it before changing anything visual.
 
-The settings window for vaak, built as a browser mock-up first (doc `docs/05-ui-stack-and-design-research.md`, option A).
-It becomes the frontend of `vaak-settings.exe` (Tauri v2) later; nothing here talks to vaak yet.
+The Tauri v2 + React + vendored Gesso settings window for `vaak` (`vaak-settings.exe`, doc `docs/05-ui-stack-and-design-research.md`).
+Inside Tauri it uses `TauriBridge` (`src/data/tauri.ts`) to read/write `%APPDATA%\vaak\` TOML files, store the Groq key in Windows Credential Manager, and talk to `vaak.exe` over `\\.\pipe\vaak-ipc`. In a plain browser (`pnpm dev`) it automatically falls back to `MockBridge` (`src/data/mock.ts`) for rapid visual iteration.
 
 ## Run it
 
@@ -39,17 +39,15 @@ pnpm build          # dist/ with relative asset paths, ready for Tauri's custom 
 
 - Motion checked frame by frame: the accordion rows only (open 261 ms, close 220 ms, no overshoot). Unverified: pill width spring, warming pulse, processing sweep, sidebar collapse, chevron turn, dropdown open, and the Home stage (caret blink, key chip filling, sample text landing and fading).
 - Checked as stills (2026-12-05): every unhappy state in dark at a 900×620 window (`?view=states&fw=900&fh=620`), and Home at 150% scaling. The owner's screens run at 100% (2560×1440 and 1920×1080), so 150% is the laptop-panel case: 1920×1080 at 150% leaves about 1280×672, which a 1000×680 default window does not fit. Size the Tauri window to fit there.
-- CSP: set in Tauri's config when the app is wrapped (the dev server needs inline scripts, so none in `index.html`).
+- CSP: set in `src-tauri/tauri.conf.json` (`default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:`), and window sized to `960×620` (fits 1080p @ 150%).
 
-## Designed here, not built in vaak yet
+## Still pending in vaak (post alpha-alpha polish)
 
-These pages show things the daemon doesn't do yet; each needs a decision before it's built:
-- The Groq key is kept in Windows Credential Manager (nothing stores it today).
-- Pill position (top or bottom) and "on which screen". The pill is fixed bottom-centre today.
-- Show the app / show the mode on the pill as switches.
-- Editable mode instructions, with "Back to vaak's wording".
-- Smaller speech models (Whisper small.en and base.en, sizes from Hugging Face). `fetch-models.ps1` fetches only large-v3 turbo.
-- Language choice (config has `language = "en"` only).
-- Log files and "Copy a report" (vaak has no log folder yet).
-- WSL "Set up" (installs the helper; the bridge isn't built).
-- The pill's app and mode badges carry 12 px glyphs (lucide AppWindow and WandSparkles). The Rune pill has to draw the same two glyphs; whether Rune can draw an icon path is unchecked.
+Already wired in alpha-alpha: Windows Credential Manager Groq key storage (`keyring`), pill top/bottom position & show-app/show-mode switches, editable mode instructions, persisted history + WAV clips, live mic level + `WH_KEYBOARD_LL` hotkey capture over named pipe, and `vaak-bridge` WSL2 integration.
+
+Remaining items to polish or build next:
+- Multi-monitor pill placement ("on which screen": `"typing"` vs `"main"`).
+- Smaller speech models (`small.en`, `base.en`) and in-app model downloader (`fetch-models.ps1` currently downloads `large-v3-turbo` only).
+- Log file folder (`%APPDATA%\vaak\logs`) and "Copy a report".
+- One-click WSL "Set up" installer from Settings (currently installed manually to `/usr/local/bin/vaak-bridge`).
+- Native vector/SVG glyphs (`AppWindow`, `WandSparkles`) on the Rune pill badges (currently Unicode glyphs) and minor icon/color polish across the settings app.

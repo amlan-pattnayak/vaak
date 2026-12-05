@@ -2,36 +2,32 @@
 
 Developer-first, local-first voice dictation built from day one for **Windows 11 + WSL2** (`WezTerm`, `tmux`, `Neovim`, `herdr`, CLI coding agents) alongside everyday Windows apps.
 
-- **Spec:** `../SPEC.md`
-- **Hardware baseline:** RTX 4050 6 GB VRAM (CUDA) · ~2.0 GB total disk · ~2.7 GB resident VRAM · $0/mo local default (+ opt-in Groq BYOK).
+- **Architecture & Status:** `../docs/ARCHITECTURE.md`
+- **Design Rules:** `apps/vaak-settings/DESIGN.md`
+- **Plugin Seam ADR:** `../docs/06-plugin-seam-adr.md`
+- **Hardware baseline:** RTX 4050 6 GB VRAM (CUDA) · ~2.0 GB total disk · $0/mo local default (+ opt-in Groq BYOK via Windows Credential Manager).
+
+## Two-Process Architecture
+
+1. **`vaak.exe` (always-on daemon):** Dictation pipeline (WASAPI → Whisper Turbo → Tier 0 / optional LLM → Windows clipboard or WSL2 bridge), **Rune** Tally floating pill overlay (CPU-only, zero VRAM), Windows system tray, persistent history, and named-pipe IPC (`\\.\pipe\vaak-ipc`).
+2. **`vaak-settings.exe` (on-demand Tauri v2 window):** React + vendored Gesso settings UI opened from the tray and exiting on close, talking to `vaak.exe` over `%APPDATA%\vaak\` TOML files + named-pipe IPC.
+3. **`vaak-bridge` (static Linux binary in WSL2):** Spawned over `wsl.exe --stdio` for live `tmux` pane / `/proc` leaf / `git` context and surgical Neovim RPC (`nvim_paste` / atomic `nvim_put`) + `tmux paste-buffer -p`.
 
 ## Workspace Layout
 
-- `crates/vaak-core/` — OS-agnostic traits, config/mode router, Tier 0 phonetic/filler fast-path, ring buffers, pipeline state machine.
-- `crates/vaak-bridge-proto/` — Shared JSON-RPC wire types for the Phase 2 WSL2 `vaak-bridge`.
-- `crates/vaak-win32/` — Windows platform adapters (WASAPI, `WH_KEYBOARD_LL`, Win32 foreground detector, `Win+V`-clean clipboard injector with `Ctrl+Shift+V` for terminals).
-- `crates/vaak-cli/` — `vaak` CLI (`vaak doctor`).
-- `apps/vaak-desktop/` — Minimal Tauri v2 non-focus-stealing floating pill overlay.
+- `crates/vaak-core/` — OS-agnostic traits, config/mode router, Tier 0 phonetic/filler fast-path, persistent history, IPC protocol, sidecar + Groq BYOK supervisor.
+- `crates/vaak-bridge-proto/` — Shared JSON-RPC wire types for `vaak-bridge`.
+- `crates/vaak-bridge/` — Static Linux (`x86_64-unknown-linux-musl`) WSL2/tmux/Neovim bridge.
+- `crates/vaak-hud-rune/` — Windows-only Rune Tally floating pill overlay + system tray.
+- `crates/vaak-win32/` — Windows adapters (warm WASAPI, `WH_KEYBOARD_LL`, foreground detector, `Win+V`-clean clipboard, named-pipe IPC server, WSL bridge client, GDI fallback pill).
+- `crates/vaak-cli/` — `vaak.exe` entrypoint (`vaak doctor`, `vaak test-record`, `vaak run`).
+- `apps/vaak-settings/` — Standalone Tauri v2 + React + Gesso settings app (`src-tauri/` excluded from root workspace so Rune and Tauri never mix).
 - `defaults/` — Starter `config.toml`, `dictionary.toml`, and `modes/*.toml`.
-- `scripts/fetch-models.ps1` — Seeds `%APPDATA%\vaak\` and downloads Whisper Turbo Q5_0, Qwen3-1.7B Q4_K_M, and Silero VAD v5.
+- `scripts/` — `fetch-models.ps1` and `fetch-sidecars.ps1` for `%APPDATA%\vaak\`.
 
-## Windows Quickstart (Recommended on Windows NTFS)
+## Building (GitHub Actions CI)
 
-For fast MSVC builds, copy or clone this repo onto your Windows filesystem (e.g., `C:\Users\<you>\projects\vaak`):
-
-1. **Install Rust (Windows MSVC toolchain):**
-   ```powershell
-   winget install Rustlang.Rustup
-   ```
-   *(Ensure Visual Studio C++ Build Tools are installed when prompted.)*
-
-2. **Seed config & download local models (~1.8 GB):**
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File .\scripts\fetch-models.ps1
-   ```
-
-3. **Run unit tests & diagnostics:**
-   ```powershell
-   cargo test --workspace
-   cargo run --bin vaak -- doctor
-   ```
+Pushing to `main` triggers `.github/workflows/build.yml`, which tests and builds all three binaries as downloadable artifacts:
+- `vaak-windows-x64/vaak.exe`
+- `vaak-settings-windows-x64/vaak-settings.exe`
+- `vaak-bridge-linux-x64/vaak-bridge`

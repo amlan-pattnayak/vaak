@@ -49,13 +49,28 @@ fn load_cfg(root: &Path) -> Result<VaakConfig, String> {
 
 #[cfg(windows)]
 async fn ipc_call(req: IpcRequest) -> Result<IpcMessage, String> {
+    use std::time::Duration;
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     use tokio::net::windows::named_pipe::ClientOptions;
     use vaak_core::ipc::PIPE_NAME;
 
-    let pipe = ClientOptions::new()
-        .open(PIPE_NAME)
-        .map_err(|e| format!("daemon not reachable: {e}"))?;
+    // Windows named pipes return ERROR_PIPE_BUSY (231) whenever another client connects
+    // during the brief window while the server allocates the next pipe instance.
+    const ERROR_PIPE_BUSY: i32 = 231;
+    let pipe = {
+        let mut attempt = 0u32;
+        loop {
+            match ClientOptions::new().open(PIPE_NAME) {
+                Ok(p) => break p,
+                Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY) && attempt < 15 => {
+                    attempt += 1;
+                    tokio::time::sleep(Duration::from_millis(35)).await;
+                }
+                Err(e) => return Err(format!("daemon not reachable: {e}")),
+            }
+        }
+    };
+
     let (read_half, mut write_half) = tokio::io::split(pipe);
     let mut line = serde_json::to_string(&req).map_err(|e| e.to_string())?;
     line.push('\n');
@@ -67,9 +82,9 @@ async fn ipc_call(req: IpcRequest) -> Result<IpcMessage, String> {
 
     let mut reader = BufReader::new(read_half);
     let mut resp_line = String::new();
-    let n = reader
-        .read_line(&mut resp_line)
+    let n = tokio::time::timeout(Duration::from_secs(3), reader.read_line(&mut resp_line))
         .await
+        .map_err(|_| "daemon IPC read timed out".to_string())?
         .map_err(|e| e.to_string())?;
     if n == 0 {
         return Err("daemon closed IPC pipe".into());
@@ -324,14 +339,42 @@ async fn forget_groq_key() -> Result<(), String> {
 
 #[tauri::command]
 async fn start_vaak() -> Result<(), String> {
+    // Guard against duplicate launches: if vaak.exe already holds its kernel mutex (even while
+    // sidecars are still warming up) or responds on the IPC pipe, do NOT spawn a second instance.
+    if vaak_win32::is_daemon_mutex_held() || ipc_call(IpcRequest::GetStatus).await.is_ok() {
+        return Ok(());
+    }
+
     let exe = env::current_exe().map_err(|e| e.to_string())?;
     let daemon = exe
         .parent()
         .map(|d| d.join("vaak.exe"))
         .unwrap_or_else(|| PathBuf::from("vaak.exe"));
-    Command::new(daemon)
-        .arg("run")
-        .spawn()
+
+    let log_dir = config_root().join("logs");
+    let _ = std::fs::create_dir_all(&log_dir);
+    let log_path = log_dir.join("daemon.log");
+
+    let mut cmd = Command::new(daemon);
+    cmd.arg("run");
+    if let Ok(file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&log_path)
+    {
+        if let Ok(err_file) = file.try_clone() {
+            cmd.stdout(std::process::Stdio::from(file));
+            cmd.stderr(std::process::Stdio::from(err_file));
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // CREATE_NO_WINDOW (0x08000000): run daemon silently in the background with no console popup.
+        cmd.creation_flags(0x0800_0000);
+    }
+
+    cmd.spawn()
         .map_err(|e| format!("failed to launch vaak.exe: {e}"))?;
     Ok(())
 }

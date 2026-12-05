@@ -401,6 +401,22 @@ async fn run_daemon(
         hud_boot.set_state(HudState::Hidden);
     });
 
+    // Cache GPU telemetry in a background task so IpcRequest::GetStatus never blocks the main loop on nvidia-smi.
+    let gpu_cache: Arc<std::sync::Mutex<Option<vaak_core::ipc::GpuStatus>>> =
+        Arc::new(std::sync::Mutex::new(None));
+    {
+        let gpu_cache_bg = Arc::clone(&gpu_cache);
+        tokio::spawn(async move {
+            loop {
+                let sampled = tokio::task::spawn_blocking(query_gpu_status).await.ok().flatten();
+                if let Ok(mut g) = gpu_cache_bg.lock() {
+                    *g = sampled;
+                }
+                tokio::time::sleep(Duration::from_secs(12)).await;
+            }
+        });
+    }
+
     println!("\nvaak is LIVE (IPC pipe \\\\.\\pipe\\vaak-ipc ready)!");
     println!("  • Hold Right-Alt to dictate (double-tap for hands-free)");
     println!("  • Hold Right-Alt + Shift for structured Agent Prompt mode");
@@ -452,7 +468,7 @@ async fn run_daemon(
             Some(cmd) = ipc_rx.recv() => {
                 let resp = match cmd.req {
                     IpcRequest::GetStatus => {
-                        let gpu = query_gpu_status();
+                        let gpu = gpu_cache.lock().ok().and_then(|g| g.clone());
                         let model_path = root.join(&cfg.stt.local_model);
                         let size_mb = std::fs::metadata(&model_path)
                             .map(|m| m.len() / (1024 * 1024))
@@ -1104,6 +1120,10 @@ fn main() -> Result<()> {
         }
         #[cfg(windows)]
         Some("run") => {
+            let Some(_single_instance) = vaak_win32::SingleInstanceGuard::acquire() else {
+                eprintln!("vaak is already running; exiting duplicate instance.");
+                return Ok(());
+            };
             let cfg = VaakConfig::load(&root.join("config.toml"))?;
             if cfg.hud.backend.eq_ignore_ascii_case("gdi") {
                 let hud = std::sync::Arc::new(vaak_win32::hud::Win32PillHud::spawn());

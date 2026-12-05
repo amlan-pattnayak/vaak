@@ -105,40 +105,14 @@ export function createTauriBridge(): Bridge {
   const listeners = new Set<() => void>();
   const notify = () => listeners.forEach((fn) => fn());
 
-  // Live background heartbeat: detects when vaak.exe starts, stops, or changes speech/mic/WSL state
-  // (e.g. started from Home, stopped from tray, or launched externally) so every mounted view updates immediately.
+  // Deduplicated status fetcher + live background heartbeat so Home, StatusLine, OffBand, and Shell
+  // share one IPC call instead of firing 4 concurrent pipe opens, and always stay in sync.
+  let inFlightStatus: Promise<Status> | null = null;
   let lastSig = "";
-  const pollStatus = async () => {
-    try {
-      const s = await invoke<{
-        running: boolean;
-        speech: { state: string; model: string };
-        mic: { connected: boolean; chosen: string };
-        wsl: string;
-      }>("get_status");
-      const sig = `${s.running}|${s.speech.state}|${s.speech.model}|${s.mic.connected}|${s.mic.chosen}|${s.wsl}`;
-      if (lastSig && sig !== lastSig) notify();
-      lastSig = sig;
-    } catch {
-      // Ignore transient IPC read errors while daemon is restarting.
-    }
-  };
-  let pollTimer: number | null = null;
-  const startPolling = () => {
-    if (pollTimer !== null) return;
-    pollStatus();
-    pollTimer = window.setInterval(pollStatus, 2500);
-  };
-  startPolling();
 
-  const loadConfig = () => invoke<RustConfig>("get_config");
-  const saveConfig = async (cfg: RustConfig) => {
-    await invoke("save_config", { cfg });
-    notify();
-  };
-
-  return {
-    async status(): Promise<Status> {
+  const fetchStatus = async (): Promise<Status> => {
+    if (inFlightStatus) return inFlightStatus;
+    inFlightStatus = (async () => {
       const s = await invoke<{
         running: boolean;
         speech: {
@@ -154,8 +128,7 @@ export function createTauriBridge(): Bridge {
         gpu: { name: string; total_mb: number; parts: { label: string; mb: number }[] } | null;
         mic: { chosen: string; connected: boolean; using_instead?: string };
       }>("get_status");
-
-      return {
+      const next: Status = {
         running: s.running,
         speech: {
           model: s.speech.model,
@@ -174,6 +147,29 @@ export function createTauriBridge(): Bridge {
           usingInstead: s.mic.using_instead,
         },
       };
+      const sig = `${next.running}|${next.speech.state}|${next.speech.model}|${next.mic.connected}|${next.mic.chosen}|${next.wsl}`;
+      if (lastSig && sig !== lastSig) notify();
+      lastSig = sig;
+      return next;
+    })().finally(() => {
+      inFlightStatus = null;
+    });
+    return inFlightStatus;
+  };
+
+  window.setInterval(() => {
+    fetchStatus().catch(() => {});
+  }, 3000);
+
+  const loadConfig = () => invoke<RustConfig>("get_config");
+  const saveConfig = async (cfg: RustConfig) => {
+    await invoke("save_config", { cfg });
+    notify();
+  };
+
+  return {
+    async status(): Promise<Status> {
+      return fetchStatus();
     },
 
     async input(): Promise<InputSettings> {
@@ -301,10 +297,6 @@ export function createTauriBridge(): Bridge {
 
     async startVaak() {
       await invoke("start_vaak");
-      // Poll rapidly for the next ~12s so Home, OffBand, and the sidebar StatusLine update the moment the pipe opens.
-      for (const delay of [500, 1200, 2200, 3500, 5000, 7000, 9500, 12000]) {
-        window.setTimeout(() => { pollStatus(); notify(); }, delay);
-      }
     },
 
     async downloadModel() {

@@ -133,6 +133,7 @@ mod win {
                 .fill(pill_ink().alpha(0.14))
                 .child(
                     el().key("meter-fill")
+                        .absolute(0.0, 0.0)
                         .size(METER_W, 6.0)
                         .radius(3.0)
                         .fill(pill_level())
@@ -141,6 +142,7 @@ mod win {
                 )
                 .child(
                     el().key("meter-peak")
+                        .absolute(0.0, 0.0)
                         .size(PEAK_W, 6.0)
                         .radius(1.5)
                         .live_fill(&s.peak_color)

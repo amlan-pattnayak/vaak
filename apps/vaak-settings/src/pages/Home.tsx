@@ -2,7 +2,7 @@
 // headline says so, the pill shows what you'd see, and the fix sits directly below. Then the status rows (each opens
 // its page), then decisions, then the last dictation. Problems are never tucked away on another page.
 import { useEffect, useRef, useState } from "react";
-import { Cpu, Download, Gauge, Info, Mic, RotateCw, ShieldCheck, Sparkles, SquareTerminal, TriangleAlert } from "lucide-react";
+import { ArrowRight, Cpu, Download, Gauge, Info, Mic, RotateCw, ShieldCheck, Sparkles, SquareTerminal, TriangleAlert } from "lucide-react";
 import { MODE_LABEL, useBridge, type Status } from "@/data";
 import { useLoad } from "@/lib/use";
 import { direction } from "@/lib/direction";
@@ -78,12 +78,44 @@ export function Home({ go }: { go: (p: PageId) => void }) {
       )}
 
       {status.running && (
-        <Group label="Status">
-          <Row icon={Gauge} title="Speech to text" sub={speechSub(status)} value={speechValue(status)} onOpen={() => go("models")} />
+        <Group label="Active setup">
+          <div className="pipeline-strip" role="list" aria-label="Active dictation pipeline">
+            <button type="button" className="pipeline-step" onClick={() => go("input")}>
+              {status.mic.connected
+                ? <span className="status-dot-ok" aria-hidden />
+                : <TriangleAlert className="size-3.5 text-foreground" strokeWidth={2} aria-hidden />}
+              <Mic className="size-3.5 text-muted-foreground" strokeWidth={1.8} />
+              <span className="pipeline-val truncate max-w-[120px]">{status.mic.chosen}</span>
+            </button>
+            <ArrowRight className="size-3.5 text-subtle-foreground" strokeWidth={1.8} aria-hidden />
+            <button type="button" className="pipeline-step" onClick={() => go("models")}>
+              {status.speech.state === "ready" && <span className="status-dot-ok" aria-hidden />}
+              <Gauge className="size-3.5 text-muted-foreground" strokeWidth={1.8} />
+              <span className="pipeline-val">{status.speech.model.replace(/^ggml-|\.bin$/g, "")}</span>
+              <span className="hw-chip">{status.speech.device}</span>
+            </button>
+            <ArrowRight className="size-3.5 text-subtle-foreground" strokeWidth={1.8} aria-hidden />
+            <button type="button" className="pipeline-step" onClick={() => go("models")}>
+              {status.cleanup.provider === "groq" && <span className="status-dot-cloud" aria-hidden />}
+              <Sparkles className="size-3.5 text-muted-foreground" strokeWidth={1.8} />
+              <span className="pipeline-val">
+                {status.cleanup.provider === "none" ? "Clean-up off" : status.cleanup.provider === "groq" ? <span className="text-cloud">Groq</span> : "Local LLM"}
+              </span>
+            </button>
+            <ArrowRight className="size-3.5 text-subtle-foreground" strokeWidth={1.8} aria-hidden />
+            <button type="button" className="pipeline-step" onClick={() => go("privacy")}>
+              <span className={status.cloud ? "status-dot-cloud" : "status-dot-ok"} aria-hidden />
+              <ShieldCheck className="size-3.5 text-muted-foreground" strokeWidth={1.8} />
+              <span className="pipeline-val">{status.cloud ? <span className="text-cloud">Cloud</span> : "Local"}</span>
+            </button>
+          </div>
+          <Row icon={Gauge} title="Speech to text" sub={speechSub(status)}
+            value={<span className="ready-tag">{status.speech.state === "ready" && <span className="status-dot-ok" aria-hidden />}{speechValue(status)}</span>}
+            onOpen={() => go("models")} />
           <Row icon={Sparkles} title="Clean-up" sub={CLEANUP_SUB[status.cleanup.provider]}
             value={status.cleanup.provider === "none" ? "Off" : status.cleanup.provider === "local" ? status.cleanup.model : <span className="text-cloud">Groq</span>} onOpen={() => go("models")} />
           <Row icon={ShieldCheck} title="Privacy" sub={status.cloud ? "Some dictations go to Groq, with your key. Audio and text are not kept there." : "Audio and text never leave this PC."}
-            value={status.cloud ? <span className="text-cloud">Uses the cloud</span> : "Local only"} onOpen={() => go("privacy")} />
+            value={status.cloud ? <span className="text-cloud">Uses the cloud</span> : <span className="ready-tag"><span className="status-dot-ok" aria-hidden />Local only</span>} onOpen={() => go("privacy")} />
           {status.gpu
             ? <Row icon={Cpu} title="Graphics memory" sub={<GpuBar gpu={status.gpu} />} value={`${gb(status.gpu.parts.reduce((a, p) => a + p.mb, 0))} of ${gb(status.gpu.totalMb)} GB`} onOpen={() => go("models")} />
             : <Row icon={Cpu} title="Graphics memory" sub="No NVIDIA graphics card found, so vaak doesn't use one." value="Not used" disabled />}

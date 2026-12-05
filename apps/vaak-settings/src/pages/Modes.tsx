@@ -1,7 +1,27 @@
 // Modes: first explain and manage the modes themselves (with concrete before → after examples and custom mode creation),
 // then configure where each mode runs (default, apps/terminals, and multiplexer/shell commands).
-import { useState } from "react";
-import { AppWindow, ArrowRight, ChevronDown, Lock, Plus, SquareTerminal, Trash2, X } from "lucide-react";
+import { useMemo, useState } from "react";
+import {
+  AppWindow,
+  ArrowRight,
+  Bot,
+  ChevronDown,
+  Code2,
+  FileText,
+  Globe,
+  Lock,
+  MessageSquare,
+  Plus,
+  Quote,
+  Search,
+  Sliders,
+  Sparkles,
+  SquareTerminal,
+  Terminal,
+  Trash2,
+  X,
+  type LucideIcon,
+} from "lucide-react";
 import {
   modeLabel,
   useBridge,
@@ -44,12 +64,48 @@ const EXAMPLES: Record<string, { said: string; out: string }> = {
   },
 };
 
+const MODE_ICON: Record<string, LucideIcon> = {
+  prose: FileText,
+  raw: Quote,
+  "agent-light": Bot,
+  "agent-structured": Sparkles,
+  "shell-translate": Terminal,
+};
+
+function ruleIcon(r: ModeRule): LucideIcon {
+  if (r.kind === "pane") return SquareTerminal;
+  const key = `${r.match} ${r.name}`.toLowerCase();
+  if (/rex|wezterm|windowsterminal|wt\.exe|ghostty|alacritty|kitty|iterm|powershell|pwsh|cmd|bash|zsh|terminal|herdr|zellij|tmux/.test(key)) return SquareTerminal;
+  if (/chrome|edge|firefox|brave|arc|opera|safari|browser/.test(key)) return Globe;
+  if (/code|cursor|windsurf|zed|idea|pycharm|nvim|vim|sublime|emacs/.test(key)) return Code2;
+  if (/slack|discord|teams|telegram|whatsapp|signal|messages|mail|outlook/.test(key)) return MessageSquare;
+  return AppWindow;
+}
+
+type ModeFilter = "all" | "active" | "custom";
+
 export function Modes() {
   const b = useBridge();
   const [s, setS] = useLoad((x) => x.modes());
   const [status] = useLoad((x) => x.status());
   const [input] = useLoad((x) => x.input());
   const [open, setOpen] = useState<ModeId | null>(null);
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState<ModeFilter>("all");
+
+  const filteredModes = useMemo(() => {
+    if (!s) return [];
+    const q = query.trim().toLowerCase();
+    return s.modes.filter((m) => {
+      const usedCount = s.rules.filter((r) => r.mode === m.id).length;
+      const isActive = s.defaultMode === m.id || usedCount > 0 || m.id === "agent-structured";
+      if (filter === "active" && !isActive) return false;
+      if (filter === "custom" && !m.custom) return false;
+      if (!q) return true;
+      const lbl = modeLabel(m.id, s.modes).toLowerCase();
+      return lbl.includes(q) || m.id.toLowerCase().includes(q) || m.summary.toLowerCase().includes(q);
+    });
+  }, [s, query, filter]);
 
   if (!s || !status || !input) return <PageSkeleton title="Modes" groups={[5, 1, 3]} />;
 
@@ -86,6 +142,41 @@ export function Modes() {
         sub="A mode controls how vaak shapes your words after speech-to-text. Pick a mode per app or terminal, or create your own."
       />
 
+      <Group label="How vaak picks a mode">
+        <div className="pipeline-strip" role="list" aria-label="Context to mode resolution order">
+          <span className="pipeline-step">
+            <SquareTerminal className="size-3.5 text-muted-foreground" strokeWidth={1.8} />
+            <span>1. Command</span>
+            <span className="pipeline-val">{panes.length} {panes.length === 1 ? "rule" : "rules"}</span>
+          </span>
+          <ArrowRight className="size-3.5 text-subtle-foreground" strokeWidth={1.8} aria-hidden />
+          <span className="pipeline-step">
+            <AppWindow className="size-3.5 text-muted-foreground" strokeWidth={1.8} />
+            <span>2. App</span>
+            <span className="pipeline-val">{apps.length} {apps.length === 1 ? "rule" : "rules"}</span>
+          </span>
+          <ArrowRight className="size-3.5 text-subtle-foreground" strokeWidth={1.8} aria-hidden />
+          <span className="pipeline-step">
+            <FileText className="size-3.5 text-muted-foreground" strokeWidth={1.8} />
+            <span>3. Fallback</span>
+            <span className="pipeline-val">{modeLabel(s.defaultMode, s.modes)}</span>
+          </span>
+          <ArrowRight className="size-3.5 text-subtle-foreground" strokeWidth={1.8} aria-hidden />
+          <span className="pipeline-step">
+            {status.cleanup.provider === "groq" && <span className="status-dot-cloud" aria-hidden />}
+            {status.cleanup.provider === "local" && <span className="status-dot-ok" aria-hidden />}
+            <Sparkles className="size-3.5 text-muted-foreground" strokeWidth={1.8} />
+            <span className="pipeline-val">
+              {status.cleanup.provider === "none"
+                ? "Clean-up off"
+                : status.cleanup.provider === "groq"
+                  ? <span className="text-cloud">Groq</span>
+                  : "Local LLM"}
+            </span>
+          </span>
+        </div>
+      </Group>
+
       <Group
         label="Your modes"
         note={
@@ -94,7 +185,40 @@ export function Modes() {
             : "Click any mode to see an example and edit the instructions sent with your words."
         }
       >
-        {s.modes.map((m) => (
+        <div className="filter-bar">
+          <div className="relative flex-1 min-w-[180px]">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-subtle-foreground" strokeWidth={1.9} />
+            <Input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Filter modes…"
+              aria-label="Filter modes"
+              className="h-8 pl-8 text-[13px]"
+            />
+          </div>
+          {([
+            ["all", "All"],
+            ["active", "In use"],
+            ["custom", "Custom"],
+          ] as [ModeFilter, string][]).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              className="filter-pill"
+              data-active={filter === id || undefined}
+              onClick={() => setFilter(id)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        {filteredModes.length === 0 && (
+          <div className="row">
+            <span className="row-sub">No modes match that filter.</span>
+            <button type="button" className="text-btn" onClick={() => { setQuery(""); setFilter("all"); }}>Reset</button>
+          </div>
+        )}
+        {filteredModes.map((m) => (
           <ModeRow
             key={m.id}
             m={m}
@@ -181,7 +305,7 @@ function RuleRow({
   onMode: (m: ModeId) => void;
   onRemove: () => void;
 }) {
-  const Icon = r.kind === "pane" ? SquareTerminal : AppWindow;
+  const Icon = ruleIcon(r);
   return (
     <Row
       icon={Icon}
@@ -420,11 +544,13 @@ function ModeRow({
 }) {
   const [draft, setDraft] = useState(m.instructions);
   const ex = EXAMPLES[m.id];
+  const Icon = MODE_ICON[m.id] ?? Sliders;
   const used = isDefault ? "Default" : uses ? `${uses} ${uses === 1 ? "rule" : "rules"}` : how ? "By hotkey" : "Unused";
 
   return (
     <div className={cn("drow mode-row", open && "drow-open")}>
       <button type="button" className="row mode-head" onClick={onToggle} aria-expanded={open}>
+        <Icon className="row-icon" strokeWidth={1.75} aria-hidden />
         <span className="mode-chip mode-chip-lg">{label}</span>
         <span className="flex min-w-0 flex-1 flex-col gap-0.5 text-left">
           <span className="row-sub">{m.summary}</span>

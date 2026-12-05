@@ -1,6 +1,6 @@
 // Input: the hotkeys, the microphone, and what happens after pasting. Every change saves at once.
 import { useEffect, useState } from "react";
-import { Mic } from "lucide-react";
+import { CircleX, CornerDownLeft, Keyboard, Lock, Mic, Power, Repeat, Sparkles, Volume2 } from "lucide-react";
 import { useBridge, type Binding, type InputSettings, type Key } from "@/data";
 import { useLoad } from "@/lib/use";
 import { Group, PageHeader, Row } from "@/components/rows";
@@ -53,8 +53,8 @@ export function Input() {
       <Group label="Hotkeys" note={off
         ? "Start vaak to change hotkeys: vaak is what listens to the keyboard, so it has to be running to hear the new keys."
         : "Hotkeys don't reach windows running as administrator unless vaak runs as administrator too."}>
-        <Row title="Dictate" sub="Hold to talk. Let go to paste." control={hotkey("dictate")} below={<ProblemLine text={problems.dictate} />} />
-        <Row title="Hands-free" sub={<>Double-tap <KeyChips keys={s.dictate.keys} /> to keep listening; tap again to stop.</>}
+        <Row icon={Keyboard} title="Dictate" sub="Primary hotkey. Hold to talk, let go to paste." control={hotkey("dictate")} below={<ProblemLine text={problems.dictate} />} />
+        <Row icon={Repeat} title="Hands-free" sub={<>Double-tap <KeyChips keys={s.dictate.keys} /> to keep listening; tap again to stop.</>}
           control={
             <Select items={[200, 300, 400, 500].map((ms) => ({ value: String(ms), label: `${ms} ms` }))} value={String(s.doubleTapMs)} onValueChange={(v) => save("doubleTapMs", Number(v))}>
               <SelectTrigger className="w-[112px]" aria-label="Double-tap speed"><SelectValue /></SelectTrigger>
@@ -63,8 +63,8 @@ export function Input() {
               </SelectContent>
             </Select>
           } />
-        <Row title="Structured dictation" sub="Turns rambling into a goal and a list, for coding agents." control={hotkey("structured")} below={<ProblemLine text={problems.structured} />} />
-        <Row title="Cancel" sub="Stops listening and throws the recording away." control={hotkey("cancel")} below={<ProblemLine text={problems.cancel} />} />
+        <Row icon={Sparkles} title="Structured dictation" sub="Turns rambling into a goal and a list, for coding agents." control={hotkey("structured")} below={<ProblemLine text={problems.structured} />} />
+        <Row icon={CircleX} title="Cancel" sub="Stops listening and throws the recording away." control={hotkey("cancel")} below={<ProblemLine text={problems.cancel} />} />
       </Group>
 
       <Group label="Microphone">
@@ -83,15 +83,27 @@ export function Input() {
               </SelectContent>
             </Select>
           )} />
-        <Row title="Open the microphone only while dictating" sub="The Windows microphone light stays off in between. Starting takes a moment longer."
+        <Row icon={Power} title="Open the microphone only while dictating" sub="The Windows microphone light stays off in between. Starting takes a moment longer."
           control={<Switch checked={s.lazyOpen} onCheckedChange={(v) => save("lazyOpen", v)} aria-label="Open the microphone only while dictating" />} />
-        <Row title="Sounds" sub="A soft click when listening starts and stops."
+        <Row icon={Volume2} title="Sounds" sub="A soft click when listening starts and stops."
           control={<Switch checked={s.sounds} onCheckedChange={(v) => save("sounds", v)} aria-label="Sounds" />} />
       </Group>
 
       <Group label="After pasting">
-        <Row title="Press Enter after pasting" sub="Sends a chat message in one go. Never in Shell mode: commands are always left for you to run."
-          control={<Switch checked={s.dictateAndSend} onCheckedChange={(v) => save("dictateAndSend", v)} aria-label="Press Enter after pasting" />} />
+        <Row
+          icon={CornerDownLeft}
+          title="Press Enter after pasting"
+          sub={
+            <span className="flex flex-col gap-1">
+              <span>Sends a chat message or submits a prompt in one go.</span>
+              <span className="lock-line">
+                <Lock className="size-3" strokeWidth={2.2} />
+                Shell mode is always locked off — commands are never auto-run.
+              </span>
+            </span>
+          }
+          control={<Switch checked={s.dictateAndSend} onCheckedChange={(v) => save("dictateAndSend", v)} aria-label="Press Enter after pasting" />}
+        />
       </Group>
     </>
   );

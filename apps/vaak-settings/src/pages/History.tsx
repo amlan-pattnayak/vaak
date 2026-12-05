@@ -1,8 +1,8 @@
 // History: the dictations vaak keeps (10), newest first, grouped by day. Audio is kept for the newest 5, so only
 // those rows have a play chip. A row opens in place. Empty has two meanings and two states: nothing yet, or history
 // turned off.
-import { useState } from "react";
-import { History as HistoryIcon } from "lucide-react";
+import { useMemo, useState } from "react";
+import { History as HistoryIcon, Search } from "lucide-react";
 import { type Dictation } from "@/data";
 import { useLoad } from "@/lib/use";
 import { direction } from "@/lib/direction";
@@ -12,7 +12,10 @@ import { DictationRow } from "@/components/dictation-row";
 import { Pill } from "@/components/pill";
 import { KeyChips } from "@/components/hotkey";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import type { PageId } from "@/components/shell";
+
+type HistoryFilter = "all" | "audio" | "pasted" | "clipboard";
 
 function dayLabel(iso: string) {
   const d = new Date(iso), now = new Date();
@@ -26,9 +29,29 @@ export function History({ go, initialOpen = "d8" }: { go: (p: PageId) => void; i
   const [limits] = useLoad((b) => b.keepLimits());
   const [input] = useLoad((b) => b.input());
   const [open, setOpen] = useState<string | null>(initialOpen);
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState<HistoryFilter>("all");
+
+  const filtered = useMemo(() => {
+    if (!items) return [];
+    const q = query.trim().toLowerCase();
+    return items.filter((d) => {
+      if (filter === "audio" && !d.audioMs) return false;
+      if (filter === "pasted" && d.outcome !== "pasted") return false;
+      if (filter === "clipboard" && d.outcome !== "clipboard") return false;
+      if (!q) return true;
+      return (
+        d.text.toLowerCase().includes(q) ||
+        d.app.toLowerCase().includes(q) ||
+        (d.detail?.toLowerCase().includes(q) ?? false) ||
+        d.mode.toLowerCase().includes(q)
+      );
+    });
+  }, [items, query, filter]);
+
   if (!items || !limits) return <PageSkeleton title="History" groups={[5]} />;
   const days = new Map<string, Dictation[]>();
-  items.forEach((d) => { const k = dayLabel(d.at); days.set(k, [...(days.get(k) ?? []), d]); });
+  filtered.forEach((d) => { const k = dayLabel(d.at); days.set(k, [...(days.get(k) ?? []), d]); });
 
   if (limits.text === 0)
     return (
@@ -46,6 +69,42 @@ export function History({ go, initialOpen = "d8" }: { go: (p: PageId) => void; i
   return (
     <>
       <PageHeader title="History" sub={`vaak keeps your last ${limits.text} dictations, and the audio for the last ${limits.audio}.`} />
+      {items.length > 0 && (
+        <div className="filter-bar">
+          <div className="filter-search">
+            <Search className="filter-search-icon size-3.5" strokeWidth={1.9} />
+            <Input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Filter by text, app, or mode…"
+              aria-label="Filter history"
+            />
+          </div>
+          <div className="filter-pills" role="group" aria-label="Filter dictations">
+            {(
+              [
+                ["all", "All"],
+                ["audio", "With audio"],
+                ["pasted", "Pasted"],
+                ["clipboard", "Clipboard"],
+              ] as const
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                className="filter-pill"
+                data-active={filter === id ? "" : undefined}
+                onClick={() => setFilter(id)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+      {items.length > 0 && filtered.length === 0 && (
+        <p className="py-8 text-center text-sm text-muted-foreground">No dictations match your filter.</p>
+      )}
       {items.length === 0 && (
         <div className="empty">
           <Pill variant={direction} phase="done" target="notepad" words={12} />

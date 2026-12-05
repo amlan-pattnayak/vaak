@@ -1,7 +1,7 @@
 // The window: a sidebar of plain pages and one page beside it. The window itself never scrolls; the page does,
 // with a floating bar. The sidebar's foot carries vaak's state (the lamp) and the theme choice.
-import { useEffect } from "react";
-import { BookA, Cpu, History, House, Keyboard, Monitor, Moon, Palette, PanelLeftClose, PanelLeftOpen, Power, ShieldCheck, Stethoscope, Sun, TriangleAlert, WandSparkles } from "lucide-react";
+import { useEffect, useState } from "react";
+import { BookA, Cpu, History, House, Keyboard, Monitor, Moon, Palette, PanelLeftClose, PanelLeftOpen, Power, Search, ShieldCheck, Stethoscope, Sun, TriangleAlert, WandSparkles } from "lucide-react";
 import { useCollapsed } from "@/lib/sidebar";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { useBridge } from "@/data";
@@ -11,6 +11,7 @@ import { Button } from "./ui/button";
 import { FloatingScroll } from "./floating-scroll";
 import { Segmented } from "./segmented";
 import { Lamp } from "./pill";
+import { QuickJump } from "./quick-jump";
 import { useAppearance, type Appearance } from "@/lib/appearance";
 import { direction } from "@/lib/direction";
 import { setBlock, useSim } from "@/lib/sim";
@@ -18,17 +19,19 @@ import { cn } from "@/lib/utils";
 
 export type PageId = "home" | "history" | "modes" | "dictionary" | "input" | "models" | "privacy" | "appearance" | "diagnostics";
 
-export const PAGES: { id: PageId; label: string; icon: typeof House }[] = [
-  { id: "home", label: "Home", icon: House },
-  { id: "history", label: "History", icon: History },
-  { id: "modes", label: "Modes", icon: WandSparkles },
-  { id: "dictionary", label: "Dictionary", icon: BookA },
-  { id: "input", label: "Input", icon: Keyboard },
-  { id: "models", label: "Models", icon: Cpu },
-  { id: "privacy", label: "Privacy & cloud", icon: ShieldCheck },
-  { id: "appearance", label: "Appearance", icon: Palette },
-  { id: "diagnostics", label: "Diagnostics", icon: Stethoscope },
+export const PAGES: { id: PageId; label: string; icon: typeof House; group: string }[] = [
+  { id: "home", label: "Home", icon: House, group: "Daily" },
+  { id: "history", label: "History", icon: History, group: "Daily" },
+  { id: "modes", label: "Modes", icon: WandSparkles, group: "Dictation" },
+  { id: "dictionary", label: "Dictionary", icon: BookA, group: "Dictation" },
+  { id: "input", label: "Input", icon: Keyboard, group: "Dictation" },
+  { id: "models", label: "Models", icon: Cpu, group: "Engine" },
+  { id: "privacy", label: "Privacy & cloud", icon: ShieldCheck, group: "Engine" },
+  { id: "appearance", label: "Appearance", icon: Palette, group: "App" },
+  { id: "diagnostics", label: "Diagnostics", icon: Stethoscope, group: "App" },
 ];
+
+const NAV_GROUPS = ["Daily", "Dictation", "Engine", "App"] as const;
 
 const THEME: Record<Appearance, { label: string; icon: typeof Sun }> = {
   auto: { label: "Auto", icon: Monitor }, light: { label: "Light", icon: Sun }, dark: { label: "Dark", icon: Moon },
@@ -96,10 +99,21 @@ function OffBand() {
 export function Shell({ page, onPage, children }: { page: PageId; onPage: (p: PageId) => void; children: React.ReactNode }) {
   const [a, setA] = useAppearance();
   const [collapsed, setCollapsed] = useCollapsed();
+  const [jumpOpen, setJumpOpen] = useState(false);
   // whichever page is open, a pretend dictation must hit the same wall the real one would
   const [status] = useLoad((x) => x.status());
   const blockPill = status ? blockingOf(issuesOf(status))?.pill ?? null : null;
   useEffect(() => { if (status) setBlock(!status.running ? "off" : blockPill); }, [status, blockPill]);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setJumpOpen((v) => !v);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
   return (
     <div className="shell" data-collapsed={collapsed || undefined}>
       {/* Headline: one rule across the whole window; the wordmark and each page title hang from it */}
@@ -114,19 +128,33 @@ export function Shell({ page, onPage, children }: { page: PageId; onPage: (p: Pa
             </button>
           </Tip>
         </div>
-        <div className="flex flex-col gap-0.5">
-          {PAGES.map((p) => {
-            const Icon = p.icon, here = p.id === page;
-            return (
-              <Tip key={p.id} label={collapsed ? p.label : undefined} side="right">
-                <button type="button" onClick={() => onPage(p.id)} aria-current={here ? "page" : undefined} aria-label={collapsed ? p.label : undefined}
-                  className={cn("nav-item", here && "nav-here", p.id === "diagnostics" && "mt-3")}>
-                  <Icon className="size-[17px] shrink-0" strokeWidth={1.7} />
-                  <span className="nav-label truncate">{p.label}</span>
-                </button>
-              </Tip>
-            );
-          })}
+        <Tip label={collapsed ? "Quick jump · Ctrl+K" : undefined} side="right">
+          <button type="button" className="nav-jump" onClick={() => setJumpOpen(true)} aria-label="Quick jump (Ctrl+K)">
+            <Search className="size-[15px] shrink-0 text-subtle-foreground" strokeWidth={1.8} />
+            <span className="nav-label flex-1 truncate text-left">Jump to…</span>
+            {!collapsed && <span className="nav-jump-kbd">Ctrl K</span>}
+          </button>
+        </Tip>
+        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto py-1">
+          {NAV_GROUPS.map((group, gi) => (
+            <div key={group} className={cn("flex flex-col gap-0.5", gi > 0 && "mt-2.5")}>
+              {!collapsed
+                ? <span className="nav-group-label">{group}</span>
+                : gi > 0 && <span className="nav-group-sep" aria-hidden />}
+              {PAGES.filter((p) => p.group === group).map((p) => {
+                const Icon = p.icon, here = p.id === page;
+                return (
+                  <Tip key={p.id} label={collapsed ? p.label : undefined} side="right">
+                    <button type="button" onClick={() => onPage(p.id)} aria-current={here ? "page" : undefined} aria-label={collapsed ? p.label : undefined}
+                      className={cn("nav-item", here && "nav-here")}>
+                      <Icon className="size-[17px] shrink-0" strokeWidth={1.7} />
+                      <span className="nav-label truncate">{p.label}</span>
+                    </button>
+                  </Tip>
+                );
+              })}
+            </div>
+          ))}
         </div>
         <div className="sidebar-foot">
           <StatusLine />
@@ -145,6 +173,7 @@ export function Shell({ page, onPage, children }: { page: PageId; onPage: (p: Pa
           <div className="page-col">{page !== "home" && <OffBand />}{children}</div>
         </FloatingScroll>
       </main>
+      <QuickJump open={jumpOpen} onClose={() => setJumpOpen(false)} onSelect={onPage} />
     </div>
   );
 }

@@ -15,6 +15,7 @@ use vaak_core::history::{DictationRecord, HistoryStore};
 use vaak_core::ipc::{
     CleanupStatus, DaemonStatus, GpuStatus, IpcMessage, IpcRequest, MicStatus, SpeechStatus,
 };
+use vaak_core::plugins::{ensure_default_plugins, save_plugin, PluginRegistry, PluginSpec};
 use vaak_core::sidecar::{
     delete_groq_api_key, get_groq_api_key, set_groq_api_key, verify_groq_key,
 };
@@ -612,6 +613,32 @@ async fn stop_key_stream(state: State<'_, Arc<StreamState>>) -> Result<(), Strin
     Ok(())
 }
 
+#[tauri::command]
+fn get_plugins() -> Result<Vec<PluginSpec>, String> {
+    let root = config_root();
+    ensure_default_plugins(&root);
+    let reg = PluginRegistry::load_dir(&root.join("plugins")).map_err(|e| e.to_string())?;
+    Ok(reg.plugins().to_vec())
+}
+
+#[tauri::command]
+async fn set_plugin_enabled(id: String, enabled: bool) -> Result<(), String> {
+    let root = config_root();
+    ensure_default_plugins(&root);
+    let plugins_dir = root.join("plugins");
+    let reg = PluginRegistry::load_dir(&plugins_dir).map_err(|e| e.to_string())?;
+    let mut spec = reg
+        .plugins()
+        .iter()
+        .find(|p| p.id == id)
+        .cloned()
+        .ok_or_else(|| format!("plugin '{id}' not found"))?;
+    spec.enabled = enabled;
+    save_plugin(&plugins_dir, &spec).map_err(|e| e.to_string())?;
+    notify_reload().await;
+    Ok(())
+}
+
 #[derive(Deserialize)]
 struct ModeTierUnused(#[allow(dead_code)] ModelTier);
 
@@ -630,6 +657,8 @@ fn main() {
             save_dictionary,
             get_modes,
             save_modes,
+            get_plugins,
+            set_plugin_enabled,
             get_groq_key_info,
             save_groq_key,
             forget_groq_key,

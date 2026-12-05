@@ -16,7 +16,6 @@ require_payload = true
 strip_trailing_punctuation = true
 auto_submit = true
 allow_mutating_auto_submit = false
-
 steps = [
   { kind = "send_keys", keys = "/" },
   { kind = "wait_ms", ms = 80 },
@@ -24,3 +23,53 @@ steps = [
   { kind = "paste_payload" },
   { kind = "press_enter" },
 ]
+
+[[actions]]
+id = "play_pause"
+label = "Play / Pause"
+triggers = ["pause", "play", "resume", "pause video", "play video"]
+safety = "read_only"
+allow_in_editable = false
+require_payload = false
+auto_submit = false
+steps = [{ kind = "send_keys", keys = "k" }]
+
+[[actions]]
+id = "mute"
+label = "Mute"
+triggers = ["mute", "unmute", "mute video"]
+safety = "read_only"
+allow_in_editable = false
+require_payload = false
+auto_submit = false
+steps = [{ kind = "send_keys", keys = "m" }]
+
+[[actions]]
+id = "fullscreen"
+label = "Fullscreen"
+triggers = ["fullscreen", "full screen", "exit fullscreen"]
+safety = "read_only"
+allow_in_editable = false
+require_payload = false
+auto_submit = false
+steps = [{ kind = "send_keys", keys = "f" }]
+
+[[actions]]
+id = "captions"
+label = "Captions"
+triggers = ["captions", "subtitles", "toggle captions"]
+safety = "read_only"
+allow_in_editable = false
+require_payload = false
+auto_submit = false
+steps = [{ kind = "send_keys", keys = "c" }]
+
+[[actions]]
+id = "theater"
+label = "Theater Mode"
+triggers = ["theater", "theater mode"]
+safety = "read_only"
+allow_in_editable = false
+require_payload = false
+auto_submit = false
+steps = [{ kind = "send_keys", keys = "t" }]

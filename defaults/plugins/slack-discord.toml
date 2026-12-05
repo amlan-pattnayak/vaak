@@ -1,0 +1,37 @@
+id = "slack-discord"
+label = "Slack & Discord"
+enabled = true
+
+[match]
+processes = ["slack.exe", "discord.exe", "chrome.exe", "msedge.exe", "brave.exe"]
+window_title_contains = ["Slack", "Discord"]
+
+[[actions]]
+id = "jump"
+label = "Quick Switcher"
+triggers = ["jump to", "switch to", "dm", "open channel"]
+safety = "read_only"
+allow_in_editable = false
+require_payload = true
+auto_submit = true
+steps = [
+  { kind = "send_keys", keys = "Ctrl+K" },
+  { kind = "wait_ms", ms = 100 },
+  { kind = "paste_payload" },
+  { kind = "press_enter" },
+]
+
+[[actions]]
+id = "search"
+label = "Search"
+triggers = ["search", "find messages"]
+safety = "read_only"
+allow_in_editable = false
+require_payload = true
+auto_submit = true
+steps = [
+  { kind = "send_keys", keys = "Ctrl+G" },
+  { kind = "wait_ms", ms = 100 },
+  { kind = "paste_payload" },
+  { kind = "press_enter" },
+]

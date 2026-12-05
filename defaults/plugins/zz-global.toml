@@ -1,0 +1,97 @@
+id = "zz-global"
+label = "Global Launcher & Media"
+enabled = true
+
+[match]
+processes = []
+window_title_contains = []
+
+[[actions]]
+id = "open_youtube"
+label = "YouTube Search"
+triggers = ["youtube", "search youtube"]
+safety = "read_only"
+allow_in_editable = false
+require_payload = true
+auto_submit = true
+steps = [{ kind = "open_url", template = "https://www.youtube.com/results?search_query={{query}}" }]
+
+[[actions]]
+id = "open_google"
+label = "Google Search"
+triggers = ["google", "search google"]
+safety = "read_only"
+allow_in_editable = false
+require_payload = true
+auto_submit = true
+steps = [{ kind = "open_url", template = "https://www.google.com/search?q={{query}}" }]
+
+[[actions]]
+id = "open_perplexity"
+label = "Perplexity"
+triggers = ["perplexity", "ask perplexity"]
+safety = "read_only"
+allow_in_editable = false
+require_payload = true
+auto_submit = true
+steps = [{ kind = "open_url", template = "https://www.perplexity.ai/search?q={{query}}" }]
+
+[[actions]]
+id = "open_github"
+label = "GitHub Search"
+triggers = ["github search"]
+safety = "read_only"
+allow_in_editable = false
+require_payload = true
+auto_submit = true
+steps = [{ kind = "open_url", template = "https://github.com/search?q={{query}}" }]
+
+[[actions]]
+id = "open_docs_rs"
+label = "docs.rs"
+triggers = ["docs rs", "rust docs"]
+safety = "read_only"
+allow_in_editable = false
+require_payload = true
+auto_submit = true
+steps = [{ kind = "open_url", template = "https://docs.rs/releases/search?query={{query}}" }]
+
+[[actions]]
+id = "media_play_pause"
+label = "Play / Pause Media"
+triggers = ["pause music", "resume music", "play music"]
+safety = "read_only"
+allow_in_editable = false
+require_payload = false
+auto_submit = false
+steps = [{ kind = "send_keys", keys = "MediaPlayPause" }]
+
+[[actions]]
+id = "media_next"
+label = "Next Track"
+triggers = ["next track", "skip track"]
+safety = "read_only"
+allow_in_editable = false
+require_payload = false
+auto_submit = false
+steps = [{ kind = "send_keys", keys = "MediaNext" }]
+
+[[actions]]
+id = "volume_mute"
+label = "Mute Audio"
+triggers = ["mute audio", "unmute audio"]
+safety = "read_only"
+allow_in_editable = false
+require_payload = false
+auto_submit = false
+steps = [{ kind = "send_keys", keys = "VolumeMute" }]
+
+[[actions]]
+id = "snippet_todo"
+label = "Insert TODO"
+triggers = ["insert todo", "add todo"]
+safety = "mutating"
+allow_in_editable = true
+require_payload = true
+auto_submit = false
+steps = [{ kind = "paste_template", template = "TODO({{date}}): {{payload}}" }]

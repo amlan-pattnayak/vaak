@@ -1,0 +1,31 @@
+id = "spotify"
+label = "Spotify"
+enabled = true
+
+[match]
+processes = ["Spotify.exe"]
+window_title_contains = []
+
+[[actions]]
+id = "search"
+label = "Search"
+triggers = ["search", "find song", "play track"]
+safety = "read_only"
+allow_in_editable = false
+require_payload = true
+auto_submit = false
+steps = [
+  { kind = "send_keys", keys = "Ctrl+K" },
+  { kind = "wait_ms", ms = 100 },
+  { kind = "paste_payload" },
+]
+
+[[actions]]
+id = "play_pause"
+label = "Play / Pause"
+triggers = ["pause", "play", "resume"]
+safety = "read_only"
+allow_in_editable = false
+require_payload = false
+auto_submit = false
+steps = [{ kind = "send_keys", keys = "Space" }]

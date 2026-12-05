@@ -157,6 +157,19 @@ fn send_paste_chord(terminal_wsl: bool) -> u32 {
     total
 }
 
+/// Reads the current Unicode text from the Windows clipboard, if any.
+#[cfg(windows)]
+pub fn read_clipboard_text() -> Option<String> {
+    unsafe {
+        if open_clipboard_retry().is_err() {
+            return None;
+        }
+        let text = snapshot_clipboard_text();
+        let _ = CloseClipboard();
+        text
+    }
+}
+
 /// Writes UTF-16 text to the clipboard with `Win+V` & Cloud Clipboard exclusions (no paste keystroke).
 #[cfg(windows)]
 pub fn write_clipboard_only(text: &str) -> Result<()> {

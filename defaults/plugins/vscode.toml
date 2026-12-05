@@ -1,0 +1,50 @@
+id = "vscode"
+label = "VS Code & Cursor"
+enabled = true
+
+[match]
+processes = ["Code.exe", "Cursor.exe"]
+window_title_contains = []
+
+[[actions]]
+id = "open_file"
+label = "Open File"
+triggers = ["open file", "go to file"]
+safety = "read_only"
+allow_in_editable = true
+require_payload = true
+auto_submit = false
+steps = [
+  { kind = "send_keys", keys = "Ctrl+P" },
+  { kind = "wait_ms", ms = 90 },
+  { kind = "paste_payload" },
+]
+
+[[actions]]
+id = "command"
+label = "Command Palette"
+triggers = ["run command", "command palette"]
+safety = "read_only"
+allow_in_editable = true
+require_payload = true
+auto_submit = false
+steps = [
+  { kind = "send_keys", keys = "Ctrl+Shift+P" },
+  { kind = "wait_ms", ms = 90 },
+  { kind = "paste_payload" },
+]
+
+[[actions]]
+id = "search_workspace"
+label = "Search Workspace"
+triggers = ["search workspace", "grep workspace"]
+safety = "read_only"
+allow_in_editable = true
+require_payload = true
+auto_submit = true
+steps = [
+  { kind = "send_keys", keys = "Ctrl+Shift+F" },
+  { kind = "wait_ms", ms = 100 },
+  { kind = "paste_payload" },
+  { kind = "press_enter" },
+]

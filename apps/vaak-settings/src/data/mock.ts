@@ -323,6 +323,32 @@ export function createMockBridge(s: Scenario): Bridge {
     setPill: async (v) => { d.pill = { ...v }; changed(); },
     checks: () => wait(checksOf(d.status, d.models, d.dictionary, d.modes, d.input, devices)),
     about: () => wait(ABOUT),
+    plugins: () => wait([
+      {
+        id: "youtube",
+        label: "YouTube",
+        enabled: true,
+        processes: ["chrome.exe", "msedge.exe"],
+        windowTitles: ["YouTube"],
+        actions: [
+          { id: "search", label: "Search", triggers: ["search", "search for"], safety: "read_only", requirePayload: true, autoSubmit: true },
+          { id: "play_pause", label: "Play / Pause", triggers: ["pause", "play"], safety: "read_only", requirePayload: false, autoSubmit: false },
+        ],
+      },
+      {
+        id: "zz-global",
+        label: "Global Launcher & Media",
+        enabled: true,
+        processes: [],
+        windowTitles: [],
+        actions: [
+          { id: "open_youtube", label: "YouTube Search", triggers: ["youtube"], safety: "read_only", requirePayload: true, autoSubmit: true },
+          { id: "open_google", label: "Google Search", triggers: ["google"], safety: "read_only", requirePayload: true, autoSubmit: true },
+          { id: "snippet_todo", label: "Insert TODO", triggers: ["insert todo"], safety: "mutating", requirePayload: true, autoSubmit: false },
+        ],
+      },
+    ]),
+    setPluginEnabled: async () => { changed(); },
     clearHistory: async () => { d.history = []; changed(); },
     resetSettings: async () => { const f = scenarioData("ok"); d.input = f.input; d.modes = f.modes; d.dictionary = f.dictionary; d.pill = f.pill; changed(); },
     onChange: (cb) => { subs.add(cb); return () => { subs.delete(cb); }; },

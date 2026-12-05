@@ -25,6 +25,16 @@ pub enum KeyToken {
     Space,
     Backspace,
     Delete,
+    Up,
+    Down,
+    Left,
+    Right,
+    Home,
+    End,
+    MediaPlayPause,
+    MediaNext,
+    MediaPrev,
+    VolumeMute,
     Char(char),
 }
 
@@ -52,6 +62,16 @@ pub fn parse_chord(spec: &str) -> Option<KeyChord> {
             "space" => key = Some(KeyToken::Space),
             "backspace" => key = Some(KeyToken::Backspace),
             "delete" | "del" => key = Some(KeyToken::Delete),
+            "up" | "arrowup" => key = Some(KeyToken::Up),
+            "down" | "arrowdown" => key = Some(KeyToken::Down),
+            "left" | "arrowleft" => key = Some(KeyToken::Left),
+            "right" | "arrowright" => key = Some(KeyToken::Right),
+            "home" => key = Some(KeyToken::Home),
+            "end" => key = Some(KeyToken::End),
+            "mediaplaypause" | "playpause" => key = Some(KeyToken::MediaPlayPause),
+            "medianext" | "nexttrack" => key = Some(KeyToken::MediaNext),
+            "mediaprev" | "prevtrack" => key = Some(KeyToken::MediaPrev),
+            "volumemute" | "mute" => key = Some(KeyToken::VolumeMute),
             _ => {
                 let mut chars = tok.chars();
                 if let (Some(c), None) = (chars.next(), chars.next()) {
@@ -87,8 +107,9 @@ impl Win32ActionExecutor {
 
         use crate::clipboard::{write_clipboard_only, Win32ClipboardInjector};
 
-        // Guard: abort if user switched windows while Whisper was transcribing.
-        if ctx.hwnd != 0 {
+        // Guard: abort if user switched windows while Whisper was transcribing
+        // (skipped for pure foreground-independent plans like global `open_url`).
+        if ctx.hwnd != 0 && !plan.is_foreground_independent() {
             let current = unsafe { GetForegroundWindow().0 as isize };
             if current != ctx.hwnd {
                 let _ = write_clipboard_only(&plan.payload);
@@ -122,6 +143,38 @@ impl Win32ActionExecutor {
                         thread::sleep(Duration::from_millis(35));
                     }
                 }
+                ActionStep::PasteTemplate { template } => {
+                    let clip = if template.contains("{{clipboard}}") {
+                        crate::clipboard::read_clipboard_text().unwrap_or_default()
+                    } else {
+                        String::new()
+                    };
+                    let text = vaak_core::plugins::expand_paste_template(
+                        template,
+                        &plan.payload,
+                        &clip,
+                    );
+                    if !text.is_empty() {
+                        match injector.inject(&text, ctx, false)? {
+                            InjectOutcome::Injected { .. } => {}
+                            InjectOutcome::BlockedByUipiFallbackClipboard => {
+                                return Ok(ActionOutcome::BlockedByUipiFallbackClipboard);
+                            }
+                        }
+                        thread::sleep(Duration::from_millis(35));
+                    }
+                }
+                ActionStep::OpenUrl { template } => {
+                    if let Some(url) =
+                        vaak_core::plugins::expand_url_template(template, &plan.payload)
+                    {
+                        use std::os::windows::process::CommandExt;
+                        let _ = std::process::Command::new("rundll32")
+                            .creation_flags(0x0800_0000)
+                            .args(["url.dll,FileProtocolHandler", &url])
+                            .spawn();
+                    }
+                }
                 ActionStep::PressEnter => {
                     if plan.effective_auto_submit {
                         let enter = KeyChord {
@@ -153,8 +206,9 @@ fn send_chord(chord: &KeyChord) -> bool {
 
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         SendInput, VkKeyScanW, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS,
-        KEYEVENTF_KEYUP, VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_DELETE, VK_ESCAPE, VK_LWIN, VK_MENU,
-        VK_RETURN, VK_SHIFT, VK_SPACE, VK_TAB,
+        KEYEVENTF_KEYUP, VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE,
+        VK_HOME, VK_LEFT, VK_LWIN, VK_MEDIA_NEXT_TRACK, VK_MEDIA_PLAY_PAUSE, VK_MEDIA_PREV_TRACK,
+        VK_MENU, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP, VK_VOLUME_MUTE,
     };
 
     let (vk, needs_shift) = match chord.key {
@@ -164,6 +218,16 @@ fn send_chord(chord: &KeyChord) -> bool {
         KeyToken::Space => (VK_SPACE, false),
         KeyToken::Backspace => (VK_BACK, false),
         KeyToken::Delete => (VK_DELETE, false),
+        KeyToken::Up => (VK_UP, false),
+        KeyToken::Down => (VK_DOWN, false),
+        KeyToken::Left => (VK_LEFT, false),
+        KeyToken::Right => (VK_RIGHT, false),
+        KeyToken::Home => (VK_HOME, false),
+        KeyToken::End => (VK_END, false),
+        KeyToken::MediaPlayPause => (VK_MEDIA_PLAY_PAUSE, false),
+        KeyToken::MediaNext => (VK_MEDIA_NEXT_TRACK, false),
+        KeyToken::MediaPrev => (VK_MEDIA_PREV_TRACK, false),
+        KeyToken::VolumeMute => (VK_VOLUME_MUTE, false),
         KeyToken::Char(c) => {
             // Lowercase ASCII letters so "Ctrl+A" sends Ctrl+A rather than Ctrl+Shift+A
             // (VkKeyScanW sets the shift bit for uppercase 'A', which triggers Chrome Tab Search).

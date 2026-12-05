@@ -6,19 +6,8 @@ use std::time::{Duration, Instant};
 use anyhow::Result;
 use vaak_core::config::{load_modes, resolve_mode, DictionaryConfig, VaakConfig};
 use vaak_core::pipeline::{effective_auto_send, format_target_badge, prepare_cleanup_stage};
-use vaak_core::plugins::PluginRegistry;
+use vaak_core::plugins::{ensure_default_plugins, PluginRegistry};
 use vaak_core::sidecar::SidecarManager;
-
-const DEFAULT_YOUTUBE_PLUGIN: &str = include_str!("../../../defaults/plugins/youtube.toml");
-
-fn ensure_default_plugins(root: &Path) {
-    let dir = root.join("plugins");
-    if !dir.exists() {
-        if std::fs::create_dir_all(&dir).is_ok() {
-            let _ = std::fs::write(dir.join("youtube.toml"), DEFAULT_YOUTUBE_PLUGIN);
-        }
-    }
-}
 use vaak_core::wav::{encode_wav_16khz, trim_silence, TARGET_SAMPLE_RATE};
 
 fn config_root() -> PathBuf {

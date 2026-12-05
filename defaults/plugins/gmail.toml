@@ -1,0 +1,51 @@
+id = "gmail"
+label = "Gmail"
+enabled = true
+
+[match]
+processes = ["chrome.exe", "msedge.exe", "brave.exe", "firefox.exe"]
+window_title_contains = ["Gmail", "Mail"]
+
+[[actions]]
+id = "search_mail"
+label = "Search Mail"
+triggers = ["search mail", "search", "find mail"]
+safety = "read_only"
+allow_in_editable = false
+require_payload = true
+auto_submit = true
+steps = [
+  { kind = "send_keys", keys = "/" },
+  { kind = "wait_ms", ms = 80 },
+  { kind = "send_keys", keys = "Ctrl+A" },
+  { kind = "paste_payload" },
+  { kind = "press_enter" },
+]
+
+[[actions]]
+id = "compose"
+label = "Compose"
+triggers = ["compose", "new email"]
+safety = "mutating"
+allow_in_editable = false
+require_payload = false
+auto_submit = false
+steps = [
+  { kind = "send_keys", keys = "c" },
+  { kind = "wait_ms", ms = 180 },
+  { kind = "paste_payload" },
+]
+
+[[actions]]
+id = "reply"
+label = "Reply"
+triggers = ["reply"]
+safety = "mutating"
+allow_in_editable = false
+require_payload = false
+auto_submit = false
+steps = [
+  { kind = "send_keys", keys = "r" },
+  { kind = "wait_ms", ms = 160 },
+  { kind = "paste_payload" },
+]

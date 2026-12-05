@@ -15,6 +15,7 @@ import type {
   ModelSettings,
   ModesSettings,
   PillSettings,
+  PluginInfo,
   PrivacySettings,
   Status,
 } from "./bridge";
@@ -350,6 +351,45 @@ export function createTauriBridge(): Bridge {
         };
       });
       await invoke("save_modes", { modes: updated, defaultMode: v.defaultMode });
+      notify();
+    },
+
+    async plugins(): Promise<PluginInfo[]> {
+      const raw = await invoke<
+        {
+          id: string;
+          label: string;
+          enabled: boolean;
+          match: { processes: string[]; window_title_contains: string[] };
+          actions: {
+            id: string;
+            label: string;
+            triggers: string[];
+            safety: "read_only" | "mutating";
+            require_payload: boolean;
+            auto_submit: boolean;
+          }[];
+        }[]
+      >("get_plugins");
+      return raw.map((p) => ({
+        id: p.id,
+        label: p.label,
+        enabled: p.enabled,
+        processes: p.match.processes,
+        windowTitles: p.match.window_title_contains,
+        actions: p.actions.map((a) => ({
+          id: a.id,
+          label: a.label,
+          triggers: a.triggers,
+          safety: a.safety,
+          requirePayload: a.require_payload,
+          autoSubmit: a.auto_submit,
+        })),
+      }));
+    },
+
+    async setPluginEnabled(id: string, enabled: boolean) {
+      await invoke("set_plugin_enabled", { id, enabled });
       notify();
     },
 

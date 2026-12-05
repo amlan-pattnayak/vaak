@@ -10,7 +10,9 @@ import {
   FileText,
   Globe,
   Lock,
+  Mail,
   MessageSquare,
+  Music,
   Plus,
   Quote,
   Search,
@@ -20,6 +22,7 @@ import {
   Terminal,
   Trash2,
   X,
+  Zap,
   type LucideIcon,
 } from "lucide-react";
 import {
@@ -29,6 +32,7 @@ import {
   type ModeId,
   type ModeRule,
   type ModesSettings,
+  type PluginInfo,
 } from "@/data";
 import { useLoad } from "@/lib/use";
 import { Group, PageHeader, Row } from "@/components/rows";
@@ -37,6 +41,7 @@ import { Choice } from "@/components/choice";
 import { KeyChips } from "@/components/hotkey";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/field";
 import { cn } from "@/lib/utils";
 import { Collapse } from "@/components/collapse";
@@ -87,9 +92,11 @@ type ModeFilter = "all" | "active" | "custom";
 export function Modes() {
   const b = useBridge();
   const [s, setS] = useLoad((x) => x.modes());
+  const [plugins, setPlugins] = useLoad((x) => x.plugins());
   const [status] = useLoad((x) => x.status());
   const [input] = useLoad((x) => x.input());
   const [open, setOpen] = useState<ModeId | null>(null);
+  const [openPlugin, setOpenPlugin] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<ModeFilter>("all");
 
@@ -288,7 +295,91 @@ export function Modes() {
         ))}
         <AddPane modeItems={modeItems} disabled={!bridgeReady} onAdd={addRule} />
       </Group>
+
+      {plugins && plugins.length > 0 && (
+        <Group
+          label="Voice actions (Plugins)"
+          note="Declarative packs loaded from %APPDATA%\vaak\plugins\. App-specific packs match first; Global works from any app. Editing focus stays safe."
+        >
+          {plugins.map((p) => (
+            <PluginRow
+              key={p.id}
+              p={p}
+              open={openPlugin === p.id}
+              onToggleOpen={() => setOpenPlugin(openPlugin === p.id ? null : p.id)}
+              onToggleEnabled={(enabled) => {
+                setPlugins(plugins.map((x) => (x.id === p.id ? { ...x, enabled } : x)));
+                b.setPluginEnabled(p.id, enabled);
+              }}
+            />
+          ))}
+        </Group>
+      )}
     </>
+  );
+}
+
+function pluginIcon(p: PluginInfo): LucideIcon {
+  const id = p.id.toLowerCase();
+  if (id.includes("global")) return Zap;
+  if (id.includes("spotify")) return Music;
+  if (id.includes("gmail") || id.includes("mail")) return Mail;
+  if (id.includes("slack") || id.includes("discord")) return MessageSquare;
+  if (id.includes("vscode") || id.includes("cursor")) return Code2;
+  return Globe;
+}
+
+function PluginRow({
+  p,
+  open,
+  onToggleOpen,
+  onToggleEnabled,
+}: {
+  p: PluginInfo;
+  open: boolean;
+  onToggleOpen: () => void;
+  onToggleEnabled: (enabled: boolean) => void;
+}) {
+  const Icon = pluginIcon(p);
+  const scope =
+    p.windowTitles.length > 0
+      ? p.windowTitles.join(" · ")
+      : p.processes.length > 0
+        ? p.processes.map((x) => x.replace(/\.exe$/i, "")).join(" · ")
+        : "Works in any app";
+
+  return (
+    <div className={cn("drow", open && "drow-open", !p.enabled && "row-disabled")}>
+      <div className="row">
+        <button type="button" className="flex min-w-0 flex-1 items-center gap-3.5 text-left" onClick={onToggleOpen} aria-expanded={open}>
+          <Icon className="row-icon" strokeWidth={1.75} aria-hidden />
+          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <span className="row-title">{p.label}</span>
+            <span className="row-sub">
+              {scope} · {p.actions.length} {p.actions.length === 1 ? "action" : "actions"}
+            </span>
+          </span>
+          <ChevronDown className="row-chevron" strokeWidth={1.8} aria-hidden />
+        </button>
+        <Switch checked={p.enabled} onCheckedChange={onToggleEnabled} aria-label={`Enable ${p.label}`} />
+      </div>
+      <Collapse open={open}>
+        <div className="drow-body pl-8">
+          <div className="flex flex-col gap-1.5">
+            {p.actions.map((a) => (
+              <div key={a.id} className="flex flex-wrap items-center gap-2 text-[12.5px]">
+                <span className="font-mono text-[12px] text-foreground">
+                  “{a.triggers[0]}{a.requirePayload ? " <text>" : ""}”
+                </span>
+                <ArrowRight className="size-3 text-subtle-foreground" strokeWidth={1.8} aria-hidden />
+                <span className="text-muted-foreground">{a.label}</span>
+                {a.safety === "mutating" && <span className="row-tag ml-0">Review first</span>}
+              </div>
+            ))}
+          </div>
+        </div>
+      </Collapse>
+    </div>
   );
 }
 

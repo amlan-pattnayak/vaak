@@ -154,6 +154,24 @@ export type Check = {
   /** Lines from a log, shown on request. */
   log?: string[];
 };
+export type PluginActionInfo = {
+  id: string;
+  label: string;
+  triggers: string[];
+  safety: "read_only" | "mutating";
+  requirePayload: boolean;
+  autoSubmit: boolean;
+};
+
+export type PluginInfo = {
+  id: string;
+  label: string;
+  enabled: boolean;
+  processes: string[];
+  windowTitles: string[];
+  actions: PluginActionInfo[];
+};
+
 export type About = { version: string; build: string; configDir: string; logDir: string };
 
 /** What the keyboard hook reports while a hotkey row is listening. */
@@ -180,6 +198,8 @@ export interface Bridge {
 
   modes(): Promise<ModesSettings>;
   setModes(v: ModesSettings): Promise<void>;
+  plugins(): Promise<PluginInfo[]>;
+  setPluginEnabled(id: string, enabled: boolean): Promise<void>;
   /** Windows apps open right now, to pick from when adding a rule. */
   runningApps(): Promise<{ exe: string; name: string }[]>;
   dictionary(): Promise<DictionarySettings>;

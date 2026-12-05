@@ -1,0 +1,65 @@
+id = "github"
+label = "GitHub"
+enabled = true
+
+[match]
+processes = ["chrome.exe", "msedge.exe", "brave.exe", "firefox.exe"]
+window_title_contains = ["GitHub"]
+
+[[actions]]
+id = "search"
+label = "Search"
+triggers = ["search", "search github", "find"]
+safety = "read_only"
+allow_in_editable = false
+require_payload = true
+auto_submit = true
+steps = [
+  { kind = "send_keys", keys = "/" },
+  { kind = "wait_ms", ms = 80 },
+  { kind = "send_keys", keys = "Ctrl+A" },
+  { kind = "paste_payload" },
+  { kind = "press_enter" },
+]
+
+[[actions]]
+id = "command"
+label = "Command Palette"
+triggers = ["jump to", "go to", "command"]
+safety = "read_only"
+allow_in_editable = false
+require_payload = true
+auto_submit = false
+steps = [
+  { kind = "send_keys", keys = "Ctrl+K" },
+  { kind = "wait_ms", ms = 100 },
+  { kind = "paste_payload" },
+]
+
+[[actions]]
+id = "find_file"
+label = "Find File"
+triggers = ["find file", "open file"]
+safety = "read_only"
+allow_in_editable = false
+require_payload = true
+auto_submit = false
+steps = [
+  { kind = "send_keys", keys = "t" },
+  { kind = "wait_ms", ms = 100 },
+  { kind = "paste_payload" },
+]
+
+[[actions]]
+id = "new_issue"
+label = "New Issue"
+triggers = ["new issue", "create issue"]
+safety = "mutating"
+allow_in_editable = false
+require_payload = false
+auto_submit = false
+steps = [
+  { kind = "send_keys", keys = "c" },
+  { kind = "wait_ms", ms = 180 },
+  { kind = "paste_payload" },
+]

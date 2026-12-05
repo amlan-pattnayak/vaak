@@ -20,6 +20,8 @@ pub enum ActionStep {
     SendKeys { keys: String },
     WaitMs { ms: u64 },
     PastePayload,
+    PasteTemplate { template: String },
+    OpenUrl { template: String },
     PressEnter,
 }
 
@@ -96,6 +98,92 @@ impl ExecutionPlan {
             format!("{} — {}", self.detail_label(), self.payload)
         }
     }
+
+    /// True if every step in this plan is foreground-independent (e.g. `open_url` or `wait_ms`).
+    pub fn is_foreground_independent(&self) -> bool {
+        !self.steps.is_empty()
+            && self
+                .steps
+                .iter()
+                .all(|s| matches!(s, ActionStep::OpenUrl { .. } | ActionStep::WaitMs { .. }))
+    }
+}
+
+/// Percent-encodes a spoken query for safe insertion into `https://` / `http://` URL templates.
+pub fn percent_encode_query(input: &str) -> String {
+    let mut out = String::with_capacity(input.len() * 2);
+    for b in input.as_bytes() {
+        match *b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(*b as char);
+            }
+            b' ' => out.push_str("%20"),
+            other => {
+                use std::fmt::Write;
+                let _ = write!(out, "%{other:02X}");
+            }
+        }
+    }
+    out
+}
+
+/// Expands `{{query}}` / `{{payload}}` in a URL template and enforces an `http(s)://` scheme.
+pub fn expand_url_template(template: &str, payload: &str) -> Option<String> {
+    let encoded = percent_encode_query(payload.trim());
+    let url = template
+        .replace("{{query}}", &encoded)
+        .replace("{{payload}}", &encoded);
+    if url.starts_with("https://") || url.starts_with("http://") {
+        Some(url)
+    } else {
+        None
+    }
+}
+
+/// Expands `{{payload}}`, `{{clipboard}}`, `{{date}}`, and `{{time}}` in a deterministic snippet template.
+pub fn expand_paste_template(template: &str, payload: &str, clipboard: &str) -> String {
+    let iso = crate::history::now_iso_utc(); // e.g. "2026-12-05T15:30:00Z"
+    let date = iso.get(0..10).unwrap_or("2026-01-01");
+    let time = iso.get(11..16).unwrap_or("00:00");
+    template
+        .replace("{{payload}}", payload)
+        .replace("{{clipboard}}", clipboard)
+        .replace("{{date}}", date)
+        .replace("{{time}}", time)
+}
+
+/// Built-in declarative plugin packs shipped with `vaak`.
+pub const DEFAULT_PLUGINS: &[(&str, &str)] = &[
+    ("youtube.toml", include_str!("../../../defaults/plugins/youtube.toml")),
+    ("github.toml", include_str!("../../../defaults/plugins/github.toml")),
+    ("gmail.toml", include_str!("../../../defaults/plugins/gmail.toml")),
+    ("slack-discord.toml", include_str!("../../../defaults/plugins/slack-discord.toml")),
+    ("vscode.toml", include_str!("../../../defaults/plugins/vscode.toml")),
+    ("spotify.toml", include_str!("../../../defaults/plugins/spotify.toml")),
+    ("zz-global.toml", include_str!("../../../defaults/plugins/zz-global.toml")),
+];
+
+/// Seeds any missing built-in plugin packs into `<root>/plugins/` without overwriting user edits.
+pub fn ensure_default_plugins(root: &Path) {
+    let dir = root.join("plugins");
+    if fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    for (filename, content) in DEFAULT_PLUGINS {
+        let path = dir.join(filename);
+        if !path.exists() {
+            let _ = fs::write(path, content);
+        }
+    }
+}
+
+/// Persists a single `PluginSpec` back to `<dir>/<id>.toml`.
+pub fn save_plugin(dir: &Path, spec: &PluginSpec) -> Result<()> {
+    fs::create_dir_all(dir)?;
+    let path = dir.join(format!("{}.toml", spec.id));
+    let raw = toml::to_string_pretty(spec)?;
+    fs::write(&path, raw).with_context(|| format!("failed to write plugin {}", path.display()))?;
+    Ok(())
 }
 
 /// Ordered registry of declarative contextual action plugins loaded from `%APPDATA%\vaak\plugins\*.toml`.
@@ -135,11 +223,14 @@ impl PluginRegistry {
         &self.plugins
     }
 
-    /// Returns the first enabled plugin whose process/title matcher fits `ctx` (for HUD badge display).
+    /// Returns the first enabled app-specific plugin whose process/title matcher fits `ctx` (for HUD badge display).
+    /// Global catch-all packs (empty processes & window_title_contains) still match intents, but don't override the app badge.
     pub fn matched_plugin(&self, ctx: &TargetContext) -> Option<&PluginSpec> {
-        self.plugins
-            .iter()
-            .find(|p| p.enabled && context_matches(&p.matcher, ctx))
+        self.plugins.iter().find(|p| {
+            p.enabled
+                && (!p.matcher.processes.is_empty() || !p.matcher.window_title_contains.is_empty())
+                && context_matches(&p.matcher, ctx)
+        })
     }
 
     /// Matches a Tier-0-cleaned utterance against enabled plugins for `ctx`.
@@ -340,5 +431,52 @@ mod tests {
         let reg2 = PluginRegistry::from_specs(vec![spec]);
         let plan2 = reg2.match_intent("search test", &yt_ctx(false)).unwrap();
         assert!(plan2.effective_auto_submit);
+    }
+
+    #[test]
+    fn expands_url_and_paste_templates_safely() {
+        let url = expand_url_template(
+            "https://www.youtube.com/results?search_query={{query}}",
+            "rust & tokio async",
+        )
+        .expect("https url");
+        assert_eq!(
+            url,
+            "https://www.youtube.com/results?search_query=rust%20%26%20tokio%20async"
+        );
+        assert!(expand_url_template("javascript:alert(1)", "x").is_none());
+
+        let expanded = expand_paste_template(
+            "TODO({{date}}): {{payload}} [ref: {{clipboard}}]",
+            "fix pipe retry",
+            "https://example.com",
+        );
+        assert!(expanded.starts_with("TODO(20"));
+        assert!(expanded.ends_with(": fix pipe retry [ref: https://example.com]"));
+    }
+
+    #[test]
+    fn all_bundled_default_plugins_parse_and_global_runs_after_app_packs() {
+        let specs: Vec<PluginSpec> = DEFAULT_PLUGINS
+            .iter()
+            .map(|(name, raw)| toml::from_str(raw).unwrap_or_else(|e| panic!("invalid {name}: {e}")))
+            .collect();
+        let reg = PluginRegistry::from_specs(specs);
+        assert_eq!(reg.plugins().len(), DEFAULT_PLUGINS.len());
+
+        // App-specific YouTube wins when on YouTube
+        let yt = reg.match_intent("search rust", &yt_ctx(false)).unwrap();
+        assert_eq!(yt.plugin_id, "youtube");
+
+        // Global launcher works from any app (e.g. Notepad)
+        let mut notepad = yt_ctx(false);
+        notepad.process_name = "notepad.exe".into();
+        notepad.window_title = "Untitled - Notepad".into();
+        let g = reg.match_intent("youtube rust async", &notepad).unwrap();
+        assert_eq!(g.plugin_id, "zz-global");
+        assert_eq!(g.action_id, "open_youtube");
+        assert!(g.is_foreground_independent());
+        // Global pack does not hijack the pill badge
+        assert!(reg.matched_plugin(&notepad).is_none());
     }
 }

@@ -165,7 +165,14 @@ fn send_chord(chord: &KeyChord) -> bool {
         KeyToken::Backspace => (VK_BACK, false),
         KeyToken::Delete => (VK_DELETE, false),
         KeyToken::Char(c) => {
-            let scan = unsafe { VkKeyScanW(c as u16) };
+            // Lowercase ASCII letters so "Ctrl+A" sends Ctrl+A rather than Ctrl+Shift+A
+            // (VkKeyScanW sets the shift bit for uppercase 'A', which triggers Chrome Tab Search).
+            let ch = if c.is_ascii_alphabetic() {
+                c.to_ascii_lowercase()
+            } else {
+                c
+            };
+            let scan = unsafe { VkKeyScanW(ch as u16) };
             if scan == -1 {
                 return false;
             }

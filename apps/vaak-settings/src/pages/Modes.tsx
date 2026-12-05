@@ -1,11 +1,18 @@
-// Modes: vaak picks a mode from where you're dictating. Rules first (tmux panes, then Windows apps: a pane's rule wins
-// over its terminal's), then the modes themselves, each opening in place to show the instructions it sends with your
-// words. Shell's "never presses Enter" is shown, locked: it is a safety rule, not a setting. Rules are added in place.
+// Modes: first explain and manage the modes themselves (with concrete before → after examples and custom mode creation),
+// then configure where each mode runs (default, apps/terminals, and multiplexer/shell commands).
 import { useState } from "react";
-import { AppWindow, ChevronDown, Lock, Plus, SquareTerminal, X } from "lucide-react";
-import { MODE_LABEL, useBridge, type Mode, type ModeId, type ModeRule, type ModesSettings } from "@/data";
+import { AppWindow, ArrowRight, ChevronDown, Lock, Plus, SquareTerminal, Trash2, X } from "lucide-react";
+import {
+  modeLabel,
+  useBridge,
+  type Mode,
+  type ModeId,
+  type ModeRule,
+  type ModesSettings,
+} from "@/data";
 import { useLoad } from "@/lib/use";
 import { Group, PageHeader, Row } from "@/components/rows";
+import { PageSkeleton } from "@/components/skeleton";
 import { Choice } from "@/components/choice";
 import { KeyChips } from "@/components/hotkey";
 import { Button } from "@/components/ui/button";
@@ -14,7 +21,28 @@ import { Textarea } from "@/components/ui/field";
 import { cn } from "@/lib/utils";
 import { Collapse } from "@/components/collapse";
 
-const MODE_ITEMS = (Object.keys(MODE_LABEL) as ModeId[]).map((id) => ({ value: id, label: MODE_LABEL[id] }));
+const EXAMPLES: Record<string, { said: string; out: string }> = {
+  prose: {
+    said: "um hey can we move the standup to uh three thirty actually four pm",
+    out: "Hey, can we move the standup to 4:00 PM?",
+  },
+  raw: {
+    said: "uh check koramangala delivery status on vaak",
+    out: "Check Koramangala delivery status on vaak.",
+  },
+  "agent-light": {
+    said: "um refactor audio dot rs to uh reopen the stream on error",
+    out: "Refactor audio.rs to reopen the stream on error.",
+  },
+  "agent-structured": {
+    said: "we need to add a plugin for youtube search, don't touch comments, only run when browsing",
+    out: "Goal: Add YouTube search plugin.\nConstraints: Skip editable focus (comments); trigger only while browsing.",
+  },
+  "shell-translate": {
+    said: "find all rust files modified in the last two days",
+    out: "find . -name '*.rs' -mtime -2",
+  },
+};
 
 export function Modes() {
   const b = useBridge();
@@ -22,94 +50,256 @@ export function Modes() {
   const [status] = useLoad((x) => x.status());
   const [input] = useLoad((x) => x.input());
   const [open, setOpen] = useState<ModeId | null>(null);
-  if (!s || !status || !input) return null;
+
+  if (!s || !status || !input) return <PageSkeleton title="Modes" groups={[5, 1, 3]} />;
+
+  const modeItems = s.modes.map((m) => ({ value: m.id, label: modeLabel(m.id, s.modes) }));
   const save = (next: ModesSettings) => { setS(next); b.setModes(next); };
   const setRule = (r: ModeRule, mode: ModeId) => save({ ...s, rules: s.rules.map((x) => (x === r ? { ...x, mode } : x)) });
-  const remove = (r: ModeRule) => save({ ...s, rules: s.rules.filter((x) => x !== r) });
-  const add = (r: ModeRule) => save({ ...s, rules: [...s.rules.filter((x) => !(x.kind === r.kind && x.match.toLowerCase() === r.match.toLowerCase())), r] });
-  const panes = s.rules.filter((r) => r.kind === "pane"), apps = s.rules.filter((r) => r.kind === "app");
-  const wsl = status.wsl === "connected";
+  const removeRule = (r: ModeRule) => save({ ...s, rules: s.rules.filter((x) => x !== r) });
+  const addRule = (r: ModeRule) => save({
+    ...s,
+    rules: [...s.rules.filter((x) => !(x.kind === r.kind && x.match.toLowerCase() === r.match.toLowerCase())), r],
+  });
+  const addCustomMode = (m: Mode) => {
+    save({ ...s, modes: [...s.modes, m] });
+    setOpen(m.id);
+  };
+  const deleteCustomMode = (id: ModeId) => {
+    const nextDefault = s.defaultMode === id ? "prose" : s.defaultMode;
+    save({
+      defaultMode: nextDefault,
+      rules: s.rules.map((r) => (r.mode === id ? { ...r, mode: nextDefault } : r)),
+      modes: s.modes.filter((m) => m.id !== id),
+    });
+    if (open === id) setOpen(null);
+  };
+
+  const panes = s.rules.filter((r) => r.kind === "pane");
+  const apps = s.rules.filter((r) => r.kind === "app");
+  const bridgeReady = status.wsl === "connected";
 
   return (
     <>
-      <PageHeader title="Modes" sub="vaak picks a mode from where you're dictating, and each mode tidies your words its own way." />
+      <PageHeader
+        title="Modes"
+        sub="A mode controls how vaak shapes your words after speech-to-text. Pick a mode per app or terminal, or create your own."
+      />
 
-      <Group>
-        <Row title="When no rule matches" sub="Used everywhere not listed below."
-          control={<Choice label="Default mode" width={150} value={s.defaultMode} items={MODE_ITEMS} onChange={(v) => save({ ...s, defaultMode: v as ModeId })} />} />
-      </Group>
-
-      <Group label="In tmux panes" note={wsl ? "Read from the command running in the pane. A pane's rule wins over its terminal's." : undefined}>
-        {!wsl && (
-          <Row icon={SquareTerminal} className="row-issue" title="Set up WSL to use these"
-            sub="Without it vaak only sees the terminal window, so the terminal's rule below decides. Setting up installs a small helper in your WSL distribution."
-            control={<Button size="sm">Set up</Button>} />
-        )}
-        {panes.map((r) => <RuleRow key={r.match} r={r} disabled={!wsl} onMode={(m) => setRule(r, m)} onRemove={() => remove(r)} />)}
-        <AddPane disabled={!wsl} onAdd={add} />
-      </Group>
-
-      <Group label="In Windows apps">
-        {apps.map((r) => <RuleRow key={r.match} r={r} onMode={(m) => setRule(r, m)} onRemove={() => remove(r)} />)}
-        <AddApp onAdd={add} taken={apps.map((a) => a.match.toLowerCase())} />
-      </Group>
-
-      <Group label="The modes" note={status.cleanup.provider === "none"
-        ? "Each mode's instructions go to the clean-up model with your words. Clean-up is off in Models, so for now every mode just removes filler words."
-        : "Each mode's instructions go to the clean-up model with your words."}>
+      <Group
+        label="Your modes"
+        note={
+          status.cleanup.provider === "none"
+            ? "Clean-up model is currently off in Models — modes still remove fillers and apply your Dictionary, and their instructions take effect as soon as you turn clean-up on."
+            : "Click any mode to see an example and edit the instructions sent with your words."
+        }
+      >
         {s.modes.map((m) => (
-          <ModeRow key={m.id} m={m} open={open === m.id} onToggle={() => setOpen(open === m.id ? null : m.id)}
-            uses={s.rules.filter((r) => r.mode === m.id).length} isDefault={s.defaultMode === m.id}
-            how={m.id === "agent-structured" ? <>Hold <KeyChips keys={input.structured.keys} /> to use it anywhere.</> : undefined}
-            onChange={(instructions) => save({ ...s, modes: s.modes.map((x) => (x.id === m.id ? { ...x, instructions, edited: instructions !== x.original } : x)) })} />
+          <ModeRow
+            key={m.id}
+            m={m}
+            label={modeLabel(m.id, s.modes)}
+            open={open === m.id}
+            onToggle={() => setOpen(open === m.id ? null : m.id)}
+            uses={s.rules.filter((r) => r.mode === m.id).length}
+            isDefault={s.defaultMode === m.id}
+            how={
+              m.id === "agent-structured" ? (
+                <>Hold <KeyChips keys={input.structured.keys} /> to use Structured mode in any app.</>
+              ) : undefined
+            }
+            onChange={(instructions) =>
+              save({
+                ...s,
+                modes: s.modes.map((x) => (x.id === m.id ? { ...x, instructions, edited: instructions !== x.original } : x)),
+              })
+            }
+            onDelete={m.custom ? () => deleteCustomMode(m.id) : undefined}
+          />
         ))}
+        <AddCustomMode existingIds={s.modes.map((m) => m.id)} onAdd={addCustomMode} />
+      </Group>
+
+      <Group label="Fallback mode">
+        <Row
+          title="When no app or command rule matches"
+          sub="Used in every app not listed below."
+          control={
+            <Choice
+              label="Default mode"
+              width={150}
+              value={s.defaultMode}
+              items={modeItems}
+              onChange={(v) => save({ ...s, defaultMode: v as ModeId })}
+            />
+          }
+        />
+      </Group>
+
+      <Group label="Apps and terminals" note="Matches any desktop app or terminal (Rex, WezTerm, Windows Terminal, Ghostty, Chrome, VS Code, etc.).">
+        {apps.map((r) => (
+          <RuleRow key={r.match} r={r} modeItems={modeItems} onMode={(m) => setRule(r, m)} onRemove={() => removeRule(r)} />
+        ))}
+        <AddApp modeItems={modeItems} onAdd={addRule} taken={apps.map((a) => a.match.toLowerCase())} />
+      </Group>
+
+      <Group
+        label="Inside terminal panes & multiplexers"
+        note={
+          bridgeReady
+            ? "Matches the foreground command running inside your terminal session (e.g. claude, codex, nvim, herdr). Overrides the terminal's rule."
+            : undefined
+        }
+      >
+        {!bridgeReady && (
+          <Row
+            icon={SquareTerminal}
+            className="row-issue"
+            title="Connect the WSL / Linux bridge to match inner commands"
+            sub="Without the bridge, vaak matches the terminal window above instead of the specific tool running inside it."
+          />
+        )}
+        {panes.map((r) => (
+          <RuleRow key={r.match} r={r} modeItems={modeItems} disabled={!bridgeReady} onMode={(m) => setRule(r, m)} onRemove={() => removeRule(r)} />
+        ))}
+        <AddPane modeItems={modeItems} disabled={!bridgeReady} onAdd={addRule} />
       </Group>
     </>
   );
 }
 
-function RuleRow({ r, disabled, onMode, onRemove }: { r: ModeRule; disabled?: boolean; onMode: (m: ModeId) => void; onRemove: () => void }) {
+function RuleRow({
+  r,
+  modeItems,
+  disabled,
+  onMode,
+  onRemove,
+}: {
+  r: ModeRule;
+  modeItems: { value: string; label: string }[];
+  disabled?: boolean;
+  onMode: (m: ModeId) => void;
+  onRemove: () => void;
+}) {
   const Icon = r.kind === "pane" ? SquareTerminal : AppWindow;
   return (
-    <Row icon={Icon} disabled={disabled} title={r.name} sub={r.kind === "app" || r.name.toLowerCase() !== r.match ? r.match : undefined}
+    <Row
+      icon={Icon}
+      disabled={disabled}
+      title={r.name}
+      sub={r.kind === "app" || r.name.toLowerCase() !== r.match ? r.match : undefined}
       control={
         <span className="flex items-center gap-1">
-          <Choice label={`Mode for ${r.name}`} width={140} value={r.mode} items={MODE_ITEMS} onChange={(v) => onMode(v as ModeId)} disabled={disabled} />
-          <button type="button" className="icon-btn" aria-label={`Remove ${r.name}`} onClick={onRemove} disabled={disabled}><X className="size-4" strokeWidth={1.8} /></button>
+          <Choice label={`Mode for ${r.name}`} width={140} value={r.mode} items={modeItems} onChange={(v) => onMode(v as ModeId)} disabled={disabled} />
+          <button type="button" className="icon-btn" aria-label={`Remove ${r.name}`} onClick={onRemove} disabled={disabled}>
+            <X className="size-4" strokeWidth={1.8} />
+          </button>
         </span>
-      } />
+      }
+    />
   );
 }
 
-/** Adding happens in the list: the last row turns into the form. */
-function AddApp({ onAdd, taken }: { onAdd: (r: ModeRule) => void; taken: string[] }) {
+function AddApp({
+  modeItems,
+  onAdd,
+  taken,
+}: {
+  modeItems: { value: string; label: string }[];
+  onAdd: (r: ModeRule) => void;
+  taken: string[];
+}) {
   const [apps] = useLoad((x) => x.runningApps());
   const [adding, setAdding] = useState(false);
-  const [exe, setExe] = useState(""), [mode, setMode] = useState<ModeId>("prose");
+  const [exe, setExe] = useState("");
+  const [customExe, setCustomExe] = useState("");
+  const [mode, setMode] = useState<ModeId>("prose");
   const free = (apps ?? []).filter((a) => !taken.includes(a.exe.toLowerCase()));
-  if (!adding) return <AddButton label="Add an app" onClick={() => { setExe(free[0]?.exe ?? ""); setAdding(true); }} />;
+
+  if (!adding) {
+    return (
+      <AddButton
+        label="Add an app or terminal"
+        onClick={() => {
+          setExe(free[0]?.exe ?? "__custom");
+          setCustomExe("");
+          setAdding(true);
+        }}
+      />
+    );
+  }
+
+  const isCustom = exe === "__custom" || free.length === 0;
+  const targetExe = isCustom ? customExe.trim() : exe;
+  const targetName = isCustom
+    ? targetExe.replace(/\.exe$/i, "")
+    : free.find((x) => x.exe === exe)?.name ?? targetExe;
+
   return (
-    <div className="row add-row">
-      <Choice label="App" width={240} value={exe} onChange={setExe}
-        items={free.map((a) => ({ value: a.exe, label: a.name, detail: a.exe }))} />
-      <Choice label="Mode" width={140} value={mode} items={MODE_ITEMS} onChange={(v) => setMode(v as ModeId)} />
+    <div className="row add-row flex-wrap">
+      {free.length > 0 && (
+        <Choice
+          label="App"
+          width={210}
+          value={exe}
+          onChange={setExe}
+          items={[
+            ...free.map((a) => ({ value: a.exe, label: a.name, detail: a.exe })),
+            { value: "__custom", label: "Other process…", detail: "Type .exe name" },
+          ]}
+        />
+      )}
+      {isCustom && (
+        <Input
+          autoFocus
+          value={customExe}
+          onChange={(e) => setCustomExe(e.target.value)}
+          placeholder="e.g. rex.exe"
+          aria-label="Process name"
+          className="w-[180px] font-mono"
+        />
+      )}
+      <Choice label="Mode" width={140} value={mode} items={modeItems} onChange={(v) => setMode(v as ModeId)} />
       <span className="flex-1" />
       <Button variant="ghost" size="sm" onClick={() => setAdding(false)}>Cancel</Button>
-      <Button size="sm" disabled={!exe} onClick={() => { const a = free.find((x) => x.exe === exe)!; onAdd({ kind: "app", match: a.exe, name: a.name, mode }); setAdding(false); }}>Add</Button>
+      <Button
+        size="sm"
+        disabled={!targetExe}
+        onClick={() => {
+          onAdd({ kind: "app", match: targetExe, name: targetName || targetExe, mode });
+          setAdding(false);
+        }}
+      >
+        Add
+      </Button>
     </div>
   );
 }
 
-function AddPane({ onAdd, disabled }: { onAdd: (r: ModeRule) => void; disabled?: boolean }) {
+function AddPane({
+  modeItems,
+  onAdd,
+  disabled,
+}: {
+  modeItems: { value: string; label: string }[];
+  onAdd: (r: ModeRule) => void;
+  disabled?: boolean;
+}) {
   const [adding, setAdding] = useState(false);
-  const [cmd, setCmd] = useState(""), [mode, setMode] = useState<ModeId>("agent-light");
-  if (!adding) return <AddButton label="Add a pane command" onClick={() => setAdding(true)} disabled={disabled} />;
+  const [cmd, setCmd] = useState("");
+  const [mode, setMode] = useState<ModeId>("agent-light");
+  if (!adding) return <AddButton label="Add a command rule" onClick={() => setAdding(true)} disabled={disabled} />;
   const ok = /^[\w.-]+$/.test(cmd.trim());
-  const submit = () => { if (!ok) return; onAdd({ kind: "pane", match: cmd.trim(), name: cmd.trim(), mode }); setCmd(""); setAdding(false); };
+  const submit = () => {
+    if (!ok) return;
+    onAdd({ kind: "pane", match: cmd.trim(), name: cmd.trim(), mode });
+    setCmd("");
+    setAdding(false);
+  };
   return (
     <form className="row add-row" onSubmit={(e) => { e.preventDefault(); submit(); }}>
-      <Input autoFocus value={cmd} onChange={(e) => setCmd(e.target.value)} placeholder="Command, e.g. gemini" aria-label="Command in the pane" className="w-[240px] font-mono" />
-      <Choice label="Mode" width={140} value={mode} items={MODE_ITEMS} onChange={(v) => setMode(v as ModeId)} />
+      <Input autoFocus value={cmd} onChange={(e) => setCmd(e.target.value)} placeholder="Command, e.g. claude, nvim, herdr" aria-label="Command in the pane" className="w-[240px] font-mono" />
+      <Choice label="Mode" width={140} value={mode} items={modeItems} onChange={(v) => setMode(v as ModeId)} />
       <span className="flex-1" />
       <Button type="button" variant="ghost" size="sm" onClick={() => setAdding(false)}>Cancel</Button>
       <Button type="submit" size="sm" disabled={!ok}>Add</Button>
@@ -117,44 +307,186 @@ function AddPane({ onAdd, disabled }: { onAdd: (r: ModeRule) => void; disabled?:
   );
 }
 
-function AddButton({ label, onClick, disabled }: { label: string; onClick: () => void; disabled?: boolean }) {
+function AddCustomMode({ existingIds, onAdd }: { existingIds: string[]; onAdd: (m: Mode) => void }) {
+  const [adding, setAdding] = useState(false);
+  const [name, setName] = useState("");
+  const [instructions, setInstructions] = useState("");
+  const [tier, setTier] = useState<Mode["tier"]>("default");
+
+  if (!adding) return <AddButton label="Create a custom mode" onClick={() => setAdding(true)} />;
+
+  const slug = name
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
+  const conflict = !!slug && existingIds.includes(slug);
+  const valid = slug.length >= 2 && !conflict && (tier === "none" || instructions.trim().length > 0);
+
+  const create = () => {
+    if (!valid) return;
+    const cleanName = name.trim();
+    const sys = instructions.trim();
+    onAdd({
+      id: slug,
+      label: cleanName,
+      custom: true,
+      summary: tier === "none" ? "Verbatim transcript with dictionary fixes only." : `Custom clean-up mode (${cleanName}).`,
+      tier,
+      neverEnter: false,
+      instructions: sys,
+      edited: false,
+      original: sys,
+    });
+    setName("");
+    setInstructions("");
+    setTier("default");
+    setAdding(false);
+  };
+
   return (
-    <div className="row-wrap">
-      <button type="button" className="add-btn" onClick={onClick} disabled={disabled}><Plus className="size-4" strokeWidth={2} />{label}</button>
+    <div className="drow drow-open py-3">
+      <div className="flex flex-col gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <Input
+            autoFocus
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="Mode name, e.g. Concise Email"
+            aria-label="Custom mode name"
+            className="w-[220px]"
+          />
+          <Choice
+            label="Clean-up tier"
+            width={170}
+            value={tier}
+            onChange={(v) => setTier(v as Mode["tier"])}
+            items={[
+              { value: "default", label: "Standard clean-up" },
+              { value: "none", label: "No LLM (raw)" },
+              { value: "byok", label: "Cloud (Groq)" },
+            ]}
+          />
+          {conflict && <span className="text-xs text-muted-foreground">A mode named “{slug}” already exists.</span>}
+        </div>
+        {tier !== "none" && (
+          <Textarea
+            value={instructions}
+            onChange={(e) => setInstructions(e.target.value)}
+            placeholder="Instructions for how vaak should rewrite your dictated text (e.g. Rewrite as a crisp 2-sentence Slack message without fluff)."
+            rows={3}
+            className="text-[13px] leading-relaxed"
+          />
+        )}
+        <div className="flex items-center justify-end gap-2">
+          <Button type="button" variant="ghost" size="sm" onClick={() => setAdding(false)}>Cancel</Button>
+          <Button type="button" size="sm" disabled={!valid} onClick={create}>Create mode</Button>
+        </div>
+      </div>
     </div>
   );
 }
 
-function ModeRow({ m, open, onToggle, uses, isDefault, how, onChange }: {
-  m: Mode; open: boolean; onToggle: () => void; uses: number; isDefault: boolean; how?: React.ReactNode; onChange: (instructions: string) => void;
+function AddButton({ label, onClick, disabled }: { label: string; onClick: () => void; disabled?: boolean }) {
+  return (
+    <div className="row-wrap">
+      <button type="button" className="add-btn" onClick={onClick} disabled={disabled}>
+        <Plus className="size-4" strokeWidth={2} />{label}
+      </button>
+    </div>
+  );
+}
+
+function ModeRow({
+  m,
+  label,
+  open,
+  onToggle,
+  uses,
+  isDefault,
+  how,
+  onChange,
+  onDelete,
+}: {
+  m: Mode;
+  label: string;
+  open: boolean;
+  onToggle: () => void;
+  uses: number;
+  isDefault: boolean;
+  how?: React.ReactNode;
+  onChange: (instructions: string) => void;
+  onDelete?: () => void;
 }) {
   const [draft, setDraft] = useState(m.instructions);
-  const used = isDefault ? "Default" : uses ? `${uses} ${uses === 1 ? "rule" : "rules"}` : how ? "By hotkey" : "Not used";
+  const ex = EXAMPLES[m.id];
+  const used = isDefault ? "Default" : uses ? `${uses} ${uses === 1 ? "rule" : "rules"}` : how ? "By hotkey" : "Unused";
+
   return (
     <div className={cn("drow mode-row", open && "drow-open")}>
       <button type="button" className="row mode-head" onClick={onToggle} aria-expanded={open}>
-        <span className="mode-chip mode-chip-lg">{MODE_LABEL[m.id]}</span>
+        <span className="mode-chip mode-chip-lg">{label}</span>
         <span className="flex min-w-0 flex-1 flex-col gap-0.5 text-left">
           <span className="row-sub">{m.summary}</span>
-          {m.neverEnter && <span className="lock-line"><Lock className="size-3" strokeWidth={2.2} />Never presses Enter. You read the command and run it yourself.</span>}
+          {m.neverEnter && (
+            <span className="lock-line">
+              <Lock className="size-3" strokeWidth={2.2} />Never presses Enter — you review the command first.
+            </span>
+          )}
         </span>
-        {m.edited && <span className="row-tag">Your wording</span>}
+        {m.custom && <span className="row-tag">Custom</span>}
+        {!m.custom && m.edited && <span className="row-tag">Edited</span>}
         <span className="row-value">{used}</span>
         <ChevronDown className="row-chevron" strokeWidth={1.8} aria-hidden />
       </button>
       <Collapse open={open}>
         <div className="drow-body">
           {how && <p className="text-sm text-muted-foreground">{how}</p>}
-          {m.tier === "none"
-            ? <p className="text-sm text-muted-foreground">Raw sends nothing to clean-up: you get exactly what Whisper wrote, after your dictionary's corrections.</p>
-            : <>
-                <label className="text-xs font-medium text-muted-foreground" htmlFor={`ins-${m.id}`}>Instructions sent with your words</label>
-                <Textarea id={`ins-${m.id}`} value={draft} onChange={(e) => setDraft(e.target.value)} onBlur={() => draft !== m.instructions && onChange(draft)} rows={4} className="text-[13px] leading-relaxed" />
-                <div className="drow-actions">
-                  <span className="drow-meta">Saved when you click away.</span>
-                  {m.edited && <button type="button" className="text-btn" onClick={() => { setDraft(m.original); onChange(m.original); }}>Back to vaak's wording</button>}
-                </div>
-              </>}
+          {ex && (
+            <div className="mode-example">
+              <div>
+                <span className="mode-example-label">You say</span>
+                <span className="mode-example-said">“{ex.said}”</span>
+              </div>
+              <ArrowRight className="mt-4 size-4 text-subtle-foreground" strokeWidth={1.8} />
+              <div>
+                <span className="mode-example-label">vaak writes</span>
+                <span className={cn("mode-example-out whitespace-pre-line", m.id === "shell-translate" && "font-mono text-[12px]")}>{ex.out}</span>
+              </div>
+            </div>
+          )}
+          {m.tier === "none" ? (
+            <p className="text-sm text-muted-foreground">
+              Skips the clean-up model completely — outputs what Whisper heard with your Dictionary corrections applied.
+            </p>
+          ) : (
+            <>
+              <label className="text-xs font-medium text-muted-foreground" htmlFor={`ins-${m.id}`}>
+                Instructions sent to clean-up model
+              </label>
+              <Textarea
+                id={`ins-${m.id}`}
+                value={draft}
+                onChange={(e) => setDraft(e.target.value)}
+                onBlur={() => draft !== m.instructions && onChange(draft)}
+                rows={4}
+                className="text-[13px] leading-relaxed"
+              />
+              <div className="drow-actions">
+                <span className="drow-meta">Saved automatically when you click away.</span>
+                {m.edited && !m.custom && (
+                  <button type="button" className="text-btn" onClick={() => { setDraft(m.original); onChange(m.original); }}>
+                    Back to vaak's wording
+                  </button>
+                )}
+                {onDelete && (
+                  <button type="button" className="text-btn" onClick={onDelete}>
+                    <Trash2 className="size-3.5" strokeWidth={1.9} />Delete mode
+                  </button>
+                )}
+              </div>
+            </>
+          )}
         </div>
       </Collapse>
     </div>

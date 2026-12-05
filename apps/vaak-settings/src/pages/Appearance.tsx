@@ -7,6 +7,7 @@ import { useAppearance, type Appearance as Theme } from "@/lib/appearance";
 import { useSim } from "@/lib/sim";
 import { direction } from "@/lib/direction";
 import { Group, PageHeader, Row } from "@/components/rows";
+import { PageSkeleton } from "@/components/skeleton";
 import { Choice } from "@/components/choice";
 import { Segmented } from "@/components/segmented";
 import { Pill } from "@/components/pill";
@@ -21,7 +22,7 @@ export function Appearance() {
   const [theme, setTheme] = useAppearance();
   const [p, setP] = useLoad((x) => x.pill());
   const sim = useSim();
-  if (!p) return null;
+  if (!p) return <PageSkeleton title="Appearance" groups={[1, 4]} />;
   const save = (next: PillSettings) => { setP(next); b.setPill(next); };
   const live = sim.phase === "listening" || sim.phase === "warming";
 

@@ -658,6 +658,52 @@ async fn run_daemon(
                             },
                         }
                     }
+                    IpcRequest::RecordSample { duration_ms } => {
+                        let ms = duration_ms.clamp(1200, 4500);
+                        if let Err(e) = audio.start_recording(Box::new(|_| {})) {
+                            IpcMessage::Error {
+                                message: format!("mic start failed: {e}"),
+                            }
+                        } else {
+                            tokio::time::sleep(Duration::from_millis(ms)).await;
+                            match audio.stop_recording() {
+                                Ok(raw_pcm) => {
+                                    let trimmed = trim_silence(&raw_pcm, TARGET_SAMPLE_RATE, 0.002);
+                                    if trimmed.len() < (TARGET_SAMPLE_RATE as usize / 8) {
+                                        IpcMessage::Error {
+                                            message: "No speech heard — try speaking a little louder".into(),
+                                        }
+                                    } else {
+                                        let wav = encode_wav_16khz(&trimmed);
+                                        // Transcribe with empty prompt so we capture Whisper's raw mishearing.
+                                        let stt_res = if cfg.byok.groq.enabled && cfg.stt.provider == "groq" {
+                                            sidecars.transcribe_groq(&cfg, wav, "").await
+                                        } else {
+                                            let _ = sidecars.ensure_started(&cfg, root);
+                                            let _ = sidecars.wait_ready(Duration::from_secs(30)).await;
+                                            sidecars.transcribe_wav(wav, "").await
+                                        };
+                                        match stt_res {
+                                            Ok(text) => {
+                                                let heard = text
+                                                    .trim()
+                                                    .trim_end_matches(|c: char| matches!(c, '.' | ',' | '?' | '!'))
+                                                    .trim()
+                                                    .to_string();
+                                                IpcMessage::SampleHeard { heard }
+                                            }
+                                            Err(e) => IpcMessage::Error {
+                                                message: format!("STT failed: {e}"),
+                                            },
+                                        }
+                                    }
+                                }
+                                Err(e) => IpcMessage::Error {
+                                    message: format!("mic stop failed: {e}"),
+                                },
+                            }
+                        }
+                    }
                     IpcRequest::SubscribeLevels | IpcRequest::SubscribeKeys => IpcMessage::Ok,
                 };
                 let _ = cmd.reply.send(resp);

@@ -297,6 +297,14 @@ export function createMockBridge(s: Scenario): Bridge {
     ]),
     dictionary: () => wait(d.dictionary),
     setDictionary: async (v) => { d.dictionary = structuredClone(v); changed(); },
+    recordPronunciationSample: async (word) => {
+      await new Promise((r) => setTimeout(r, 1200));
+      const lower = word.toLowerCase();
+      if (lower.includes("koramangala")) return { heard: "Kora Mangala" };
+      if (lower.includes("herdr")) return { heard: "herder" };
+      if (lower.includes("vaak")) return { heard: "varc" };
+      return { heard: word.length > 5 ? `${word.slice(0, 4)} ${word.slice(4)}` : word };
+    },
     whisperPrompt: (terms) => (terms.length ? `Developer dictating notes and coding instructions mentioning ${terms.join(", ")}.` : ""),
     models: () => wait(d.models),
     setModels: async (v) => { d.models = structuredClone(v); changed(); },

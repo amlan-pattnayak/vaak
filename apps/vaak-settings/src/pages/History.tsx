@@ -7,6 +7,7 @@ import { type Dictation } from "@/data";
 import { useLoad } from "@/lib/use";
 import { direction } from "@/lib/direction";
 import { PageHeader } from "@/components/rows";
+import { PageSkeleton } from "@/components/skeleton";
 import { DictationRow } from "@/components/dictation-row";
 import { Pill } from "@/components/pill";
 import { KeyChips } from "@/components/hotkey";
@@ -25,7 +26,7 @@ export function History({ go, initialOpen = "d8" }: { go: (p: PageId) => void; i
   const [limits] = useLoad((b) => b.keepLimits());
   const [input] = useLoad((b) => b.input());
   const [open, setOpen] = useState<string | null>(initialOpen);
-  if (!items || !limits) return null;
+  if (!items || !limits) return <PageSkeleton title="History" groups={[5]} />;
   const days = new Map<string, Dictation[]>();
   items.forEach((d) => { const k = dayLabel(d.at); days.set(k, [...(days.get(k) ?? []), d]); });
 

@@ -299,7 +299,9 @@ export function createTauriBridge(): Bridge {
         }
         return {
           id: m.id as ModeId,
-          summary: MODE_SUMMARIES[m.id] ?? m.label,
+          label: m.label,
+          custom: !["prose", "raw", "agent-light", "agent-structured", "shell-translate"].includes(m.id),
+          summary: MODE_SUMMARIES[m.id] ?? `Custom mode (${m.label})`,
           tier: m.model_tier,
           neverEnter: m.never_auto_execute,
           instructions: m.prompt.system,
@@ -319,7 +321,7 @@ export function createTauriBridge(): Bridge {
         const tmux_commands = v.rules.filter((r) => r.kind === "pane" && r.mode === m.id).map((r) => r.match);
         return {
           id: m.id,
-          label: prev?.label ?? m.id.toUpperCase(),
+          label: m.label ?? prev?.label ?? m.id.toUpperCase(),
           model_tier: m.tier,
           never_auto_execute: m.id === "shell-translate" ? true : m.neverEnter,
           match: { processes, tmux_commands },
@@ -332,8 +334,11 @@ export function createTauriBridge(): Bridge {
 
     async runningApps() {
       return [
+        { exe: "rex.exe", name: "Rex" },
         { exe: "wezterm-gui.exe", name: "WezTerm" },
         { exe: "WindowsTerminal.exe", name: "Windows Terminal" },
+        { exe: "ghostty.exe", name: "Ghostty" },
+        { exe: "alacritty.exe", name: "Alacritty" },
         { exe: "chrome.exe", name: "Chrome" },
         { exe: "Code.exe", name: "VS Code" },
         { exe: "Notepad.exe", name: "Notepad" },
@@ -355,6 +360,11 @@ export function createTauriBridge(): Bridge {
         dict: { whisper_prime: { terms: v.terms }, phonetic_map },
       });
       notify();
+    },
+
+    async recordPronunciationSample(): Promise<{ heard: string }> {
+      const heard = await invoke<string>("record_pronunciation_sample", { durationMs: 2400 });
+      return { heard };
     },
 
     whisperPrompt(terms: string[]): string {

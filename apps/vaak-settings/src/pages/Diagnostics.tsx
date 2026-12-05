@@ -7,6 +7,7 @@ import { Check as CheckIcon, Copy, FolderOpen, Minus, RotateCw, TriangleAlert } 
 import { useBridge, type Check } from "@/data";
 import { useLoad } from "@/lib/use";
 import { Group, PageHeader, Row } from "@/components/rows";
+import { PageSkeleton } from "@/components/skeleton";
 import { Button } from "@/components/ui/button";
 import { Collapse } from "@/components/collapse";
 import {
@@ -22,7 +23,7 @@ export function Diagnostics() {
   const [about] = useLoad((x) => x.about());
   const [running, setRunning] = useState(false);
   const [copied, setCopied] = useState(false);
-  if (!checks || !about) return null;
+  if (!checks || !about) return <PageSkeleton title="Diagnostics" groups={[6, 2]} />;
 
   const fails = checks.filter((c) => c.state === "fail").length, warns = checks.filter((c) => c.state === "warn").length;
   const passed = checks.filter((c) => c.state === "pass").length;

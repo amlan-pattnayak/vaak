@@ -15,6 +15,8 @@ pub enum IpcRequest {
     PasteAgain { id: String },
     RestartSpeech,
     SetPaused { paused: bool },
+    /// Records a short voice sample and transcribes it unprimed so Dictionary can auto-map mishearings.
+    RecordSample { duration_ms: u64 },
     /// Keeps the pipe open and streams `IpcMessage::Level` at ~30 Hz until closed.
     SubscribeLevels,
     /// Keeps the pipe open and streams raw `IpcMessage::Key` events from `WH_KEYBOARD_LL` until closed.
@@ -30,6 +32,7 @@ pub enum IpcMessage {
     Error { message: String },
     Level { rms: f32 },
     Key(CapturedKey),
+    SampleHeard { heard: String },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

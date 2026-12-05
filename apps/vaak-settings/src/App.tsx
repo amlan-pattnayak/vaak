@@ -64,7 +64,9 @@ export function App() {
   return (
     <TooltipProvider>
       <Shell page={page} onPage={go}>
-        <PageView page={page} go={go} historyOpen={scenario === "long" ? "d11" : "d8"} />
+        <div key={page} className="page-enter">
+          <PageView page={page} go={go} historyOpen={scenario === "long" ? "d11" : "d8"} />
+        </div>
       </Shell>
       <ScenarioDock />
     </TooltipProvider>

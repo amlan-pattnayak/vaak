@@ -11,6 +11,7 @@ import { startDictation, stopDictation, useSim } from "@/lib/sim";
 import { Pill } from "@/components/pill";
 import { DownloadProgress, GpuBar, gb } from "@/components/meters-status";
 import { Group, Row } from "@/components/rows";
+import { PageSkeleton } from "@/components/skeleton";
 import { KeyChips } from "@/components/hotkey";
 import { DictationRow } from "@/components/dictation-row";
 import { Button } from "@/components/ui/button";
@@ -38,7 +39,7 @@ export function Home({ go }: { go: (p: PageId) => void }) {
   const block = blockingOf(issues);
   const last = history?.[0];
   const held = sim.phase === "warming" || sim.phase === "listening";
-  if (!status) return null;
+  if (!status) return <PageSkeleton stage groups={[3, 2]} />;
 
   const headline = !status.running ? "vaak isn't running" : block?.id === "downloading" ? "Almost ready" : block ? "Not ready to dictate" : "Ready to dictate";
   const stagePhase = sim.phase !== "ready" ? sim.phase : block && status.running ? "warning" : "ready";

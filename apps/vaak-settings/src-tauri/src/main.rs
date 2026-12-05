@@ -228,6 +228,20 @@ fn get_modes() -> Result<Vec<ModeProfile>, String> {
 async fn save_modes(modes: Vec<ModeProfile>, default_mode: String) -> Result<(), String> {
     let root = config_root();
     let modes_dir = root.join("modes");
+    let keep_ids: std::collections::HashSet<String> =
+        modes.iter().map(|m| m.id.clone()).collect();
+    if let Ok(entries) = std::fs::read_dir(&modes_dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|e| e.to_str()) == Some("toml") {
+                if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
+                    if !keep_ids.contains(stem) {
+                        let _ = std::fs::remove_file(&path);
+                    }
+                }
+            }
+        }
+    }
     for m in &modes {
         // Enforce safety invariant: shell-translate never auto-executes.
         let mut m = m.clone();
@@ -346,6 +360,15 @@ async fn restart_speech() -> Result<(), String> {
         IpcMessage::Ok => Ok(()),
         IpcMessage::Error { message } => Err(message),
         _ => Ok(()),
+    }
+}
+
+#[tauri::command]
+async fn record_pronunciation_sample(duration_ms: u64) -> Result<String, String> {
+    match ipc_call(IpcRequest::RecordSample { duration_ms }).await? {
+        IpcMessage::SampleHeard { heard } => Ok(heard),
+        IpcMessage::Error { message } => Err(message),
+        _ => Err("unexpected daemon response".into()),
     }
 }
 
@@ -571,6 +594,7 @@ fn main() {
             replay_dictation,
             paste_again,
             restart_speech,
+            record_pronunciation_sample,
             get_about,
             get_checks,
             start_level_stream,

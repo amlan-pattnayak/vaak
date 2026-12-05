@@ -6,6 +6,7 @@ import { ArrowRight, AudioLines, ClipboardX, History as HistoryIcon, KeyRound, S
 import { useBridge, type PrivacySettings } from "@/data";
 import { useLoad } from "@/lib/use";
 import { Group, PageHeader, Row } from "@/components/rows";
+import { PageSkeleton } from "@/components/skeleton";
 import { Choice } from "@/components/choice";
 import { ProblemLine } from "@/components/hotkey";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
@@ -19,7 +20,7 @@ export function Privacy({ go }: { go: (p: PageId) => void }) {
   const [models] = useLoad((x) => x.models());
   const [key, setKey] = useState("");
   const [checking, setChecking] = useState(false);
-  if (!p || !models) return null;
+  if (!p || !models) return <PageSkeleton title="Privacy & cloud" groups={[2, 2, 2]} />;
   const save = (next: PrivacySettings) => { setP(next); b.setPrivacy(next); };
   const speechCloud = p.speech === "groq", cleanCloud = models.cleanup.provider === "groq";
   const cloud = speechCloud || cleanCloud;

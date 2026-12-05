@@ -4,6 +4,7 @@ import { Mic } from "lucide-react";
 import { useBridge, type Binding, type InputSettings, type Key } from "@/data";
 import { useLoad } from "@/lib/use";
 import { Group, PageHeader, Row } from "@/components/rows";
+import { PageSkeleton } from "@/components/skeleton";
 import { HotkeyControl, KeyChips, ProblemLine } from "@/components/hotkey";
 import { Switch } from "@/components/ui/switch";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -30,7 +31,7 @@ export function Input() {
   const [devices] = useLoad((b) => b.devices());
   const [status] = useLoad((b) => b.status());
   const [problems, setProblems] = useState<Partial<Record<HK, string>>>({});
-  if (!s || !status) return null;
+  if (!s || !status) return <PageSkeleton title="Input" groups={[4, 2, 2]} />;
   const off = !status.running;
   const chosen = devices?.find((d) => d.id === s.device);
 

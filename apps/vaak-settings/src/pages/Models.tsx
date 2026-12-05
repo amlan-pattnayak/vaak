@@ -6,6 +6,7 @@ import { Cpu, Download, Languages, Scissors, Timer } from "lucide-react";
 import { useBridge, type ModelFile, type ModelSettings } from "@/data";
 import { useLoad } from "@/lib/use";
 import { Group, PageHeader, Row } from "@/components/rows";
+import { PageSkeleton } from "@/components/skeleton";
 import { Choice } from "@/components/choice";
 import { GpuBar, gb } from "@/components/meters-status";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
@@ -20,7 +21,7 @@ export function Models({ go }: { go: (p: PageId) => void }) {
   const [status] = useLoad((x) => x.status());
   const [privacy] = useLoad((x) => x.privacy());
   const timers = useRef<number[]>([]);
-  if (!m || !status || !privacy) return null;
+  if (!m || !status || !privacy) return <PageSkeleton title="Models" groups={[3, 3, 2]} />;
 
   const save = (next: ModelSettings) => { setM(next); b.setModels(next); };
   const chosen = m.speech.options.find((o) => o.id === m.speech.chosen)!;

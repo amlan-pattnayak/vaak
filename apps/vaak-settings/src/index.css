@@ -268,6 +268,7 @@
 @media (prefers-reduced-motion: reduce) {
   .vaak-collapse, .vaak-collapse-inner, .row-chevron { transition: none; }
   .pill, .t-meter-fill, .h-bar, .mini-level > span { transition: none; }
+  .page-enter, .skel { animation: none; }
   .pill[data-phase=warming], .lamp[data-phase=warming], .t-meter[data-phase=processing]::after, .h-bars[data-phase=processing] .h-bar { animation: none; }
 }
 
@@ -394,3 +395,22 @@
 .vaak-collapse[data-open] { grid-template-rows: 1fr; transition-duration: 260ms; }
 .vaak-collapse-inner { min-height: 0; overflow: hidden; opacity: 0; transform: translateY(-4px); transition: opacity 120ms ease-out, transform 220ms var(--spring); }
 .vaak-collapse[data-open] > .vaak-collapse-inner { opacity: 1; transform: none; transition: opacity 200ms ease-out 40ms, transform 260ms var(--spring); }
+
+/* ── Loading skeletons & smooth page enter ────────────────────────────────────────────────────── */
+.page-enter { animation: page-in 150ms var(--spring); }
+@keyframes page-in { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
+.skel { display: inline-block; border-radius: 5px; background: var(--gesso-raised); animation: skel-pulse 1.4s ease-in-out infinite; }
+@keyframes skel-pulse { 0%, 100% { opacity: 0.9; } 50% { opacity: 0.45; } }
+
+/* ── Modes before/after example & Voice-calibrated Dictionary ─────────────────────────────────── */
+.mode-example { display: grid; grid-template-columns: minmax(0, 1fr) 16px minmax(0, 1fr); align-items: start; gap: 10px; padding: 10px 12px;
+  border-radius: var(--gesso-radius-control); background: var(--gesso-raised); font-size: 12.5px; line-height: 1.5; }
+.mode-example-label { display: block; margin-bottom: 2px; font-size: 11px; font-weight: 500; color: var(--gesso-text-3); }
+.mode-example-said { color: var(--gesso-text-2); font-style: italic; }
+.mode-example-out { color: var(--gesso-text-1); font-weight: 500; }
+.cal-box { display: flex; flex-direction: column; gap: 10px; padding: 12px 0 14px; border-top: 1px solid var(--gesso-line); }
+.cal-samples { display: flex; flex-wrap: wrap; gap: 8px; }
+.cal-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: var(--gesso-radius-control);
+  background: var(--gesso-raised); font-size: 12.5px; color: var(--gesso-text-1); }
+.cal-dot-live { width: 7px; height: 7px; border-radius: 50%; background: var(--vaak-live); }
+.cal-dot-ok { width: 7px; height: 7px; border-radius: 50%; background: var(--vaak-level); }

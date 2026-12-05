@@ -2,15 +2,24 @@
 // Today it is backed by `mock.ts` (browser mock-up, one mock per scenario). In the shipped app the same interface is
 // implemented over Tauri commands that talk to the vaak process (config files + a named pipe for live state).
 
-export type ModeId = "prose" | "raw" | "agent-light" | "agent-structured" | "shell-translate";
+export type BuiltinModeId = "prose" | "raw" | "agent-light" | "agent-structured" | "shell-translate";
+export type ModeId = BuiltinModeId | (string & {});
 
-export const MODE_LABEL: Record<ModeId, string> = {
+export const BUILTIN_MODE_IDS: BuiltinModeId[] = ["prose", "raw", "agent-light", "agent-structured", "shell-translate"];
+
+export const MODE_LABEL: Record<string, string> = {
   prose: "Prose",
   raw: "Raw",
   "agent-light": "Agent",
   "agent-structured": "Structured",
   "shell-translate": "Shell",
 };
+
+export function modeLabel(id: ModeId, modes?: Mode[]): string {
+  const custom = modes?.find((m) => m.id === id)?.label;
+  if (custom) return custom;
+  return MODE_LABEL[id] ?? id.replace(/[-_]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+}
 
 export type SpeechModel = {
   model: string;
@@ -73,6 +82,10 @@ export type Dictation = {
 /* ── Modes (modes/*.toml + [general] default_mode) ─────────────────────────────────────────────── */
 export type Mode = {
   id: ModeId;
+  /** Short display name (e.g. "Prose", or user-chosen name for custom modes). */
+  label?: string;
+  /** True for user-created modes (can be deleted). */
+  custom?: boolean;
   /** What it does, in one line. */
   summary: string;
   /** Which clean-up model it uses: none (Raw), the local model, the stronger one, or your Groq key. */
@@ -171,6 +184,8 @@ export interface Bridge {
   runningApps(): Promise<{ exe: string; name: string }[]>;
   dictionary(): Promise<DictionarySettings>;
   setDictionary(v: DictionarySettings): Promise<void>;
+  /** Records a short voice sample and transcribes it unprimed so Dictionary can auto-map mishearings. */
+  recordPronunciationSample(word: string): Promise<{ heard: string }>;
   /** The sentence Whisper is given before each dictation, built from the terms (vaak's build_whisper_prompt). */
   whisperPrompt(terms: string[]): string;
   models(): Promise<ModelSettings>;

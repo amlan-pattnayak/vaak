@@ -126,7 +126,17 @@ that were turned down are in `../../../docs/05-ui-stack-and-design-research.md` 
   - A dialog appears only to confirm something destructive.
   - Changing a setting never sends the user back through setup.
 - **Themes:** Auto, Light and Dark, remembered, with Auto following Windows live. Both themes must hold up; check
-  every new surface in dark.
+  every new surface in dark. **Keep the existing sidebar layout and theme-switcher controls unchanged** (owner decision,
+  2026-12-05).
+- **Loading states & page transitions:** Never flash a blank page (`return null`) while `useLoad` fetches from the
+  bridge. Show row-matched loading skeletons (`--gesso-raised`) and a subtle, short page-enter transition (respecting
+  `prefers-reduced-motion`).
+- **Modes page (redesign queued):** Must make each mode immediately understandable at a glance (plain-English purpose +
+  concrete *"What you say → What vaak writes"* example) and allow creating/editing custom modes alongside built-ins,
+  with app/terminal/multiplexer routing rules clearly separated.
+- **Dictionary page (voice-calibrated words):** Must let users add frequently misheard words (local place names,
+  personal names, software names) and record 1–3 spoken pronunciation samples directly in Settings so `vaak` discovers
+  what Whisper actually hears and auto-populates both `[whisper_prime]` and `[phonetic_map]`.
 
 ## 7. Motion
 

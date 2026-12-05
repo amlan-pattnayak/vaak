@@ -105,6 +105,32 @@ export function createTauriBridge(): Bridge {
   const listeners = new Set<() => void>();
   const notify = () => listeners.forEach((fn) => fn());
 
+  // Live background heartbeat: detects when vaak.exe starts, stops, or changes speech/mic/WSL state
+  // (e.g. started from Home, stopped from tray, or launched externally) so every mounted view updates immediately.
+  let lastSig = "";
+  const pollStatus = async () => {
+    try {
+      const s = await invoke<{
+        running: boolean;
+        speech: { state: string; model: string };
+        mic: { connected: boolean; chosen: string };
+        wsl: string;
+      }>("get_status");
+      const sig = `${s.running}|${s.speech.state}|${s.speech.model}|${s.mic.connected}|${s.mic.chosen}|${s.wsl}`;
+      if (lastSig && sig !== lastSig) notify();
+      lastSig = sig;
+    } catch {
+      // Ignore transient IPC read errors while daemon is restarting.
+    }
+  };
+  let pollTimer: number | null = null;
+  const startPolling = () => {
+    if (pollTimer !== null) return;
+    pollStatus();
+    pollTimer = window.setInterval(pollStatus, 2500);
+  };
+  startPolling();
+
   const loadConfig = () => invoke<RustConfig>("get_config");
   const saveConfig = async (cfg: RustConfig) => {
     await invoke("save_config", { cfg });
@@ -275,7 +301,10 @@ export function createTauriBridge(): Bridge {
 
     async startVaak() {
       await invoke("start_vaak");
-      setTimeout(notify, 800);
+      // Poll rapidly for the next ~12s so Home, OffBand, and the sidebar StatusLine update the moment the pipe opens.
+      for (const delay of [500, 1200, 2200, 3500, 5000, 7000, 9500, 12000]) {
+        window.setTimeout(() => { pollStatus(); notify(); }, delay);
+      }
     },
 
     async downloadModel() {

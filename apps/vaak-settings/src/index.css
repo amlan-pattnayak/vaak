@@ -319,12 +319,31 @@
 .route-step[data-off] b { color: var(--gesso-text-3); font-weight: 500; }
 .route-arrow { width: 14px; height: 14px; align-self: center; color: var(--gesso-text-3); }
 
-/* Diagnostics */
-.check-icon { color: var(--gesso-text-3); }
-.check-row[data-state=pass] .check-icon { color: var(--vaak-level); }
+/* ── Diagnostics ─────────────────────────────────────────────────────────────────────────────── */
+.check-icon { color: var(--gesso-text-3); transition: color 180ms, transform 220ms var(--spring); }
+.check-row { transition: background-color 160ms, opacity 160ms; }
+.check-row[data-state=pass] .check-icon { color: var(--vaak-level); animation: check-pop 220ms var(--spring); }
 .check-row[data-state=warn] .check-icon, .check-row[data-state=fail] .check-icon { color: var(--gesso-text-1); }
+.check-row[data-state=checking] { background: var(--gesso-fill); }
+.check-row[data-state=checking] .check-icon { color: var(--gesso-text-1); }
+.check-row[data-state=pending] { opacity: 0.55; }
 .check-row[data-state=fail] .row-title { font-weight: 600; }
 .check-row[data-state=skip] .row-title { color: var(--gesso-text-2); }
+@keyframes check-pop { from { transform: scale(0.72); opacity: 0.4; } to { transform: scale(1); opacity: 1; } }
+
+/* ── Startup stepper & live dictation test box (Home hero) ───────────────────────────────────── */
+.startup-stepper { display: flex; flex-direction: column; align-items: center; gap: 10px; margin-top: 14px; padding-bottom: 22px; }
+.startup-steps { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px 16px; }
+.startup-step { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--gesso-text-3); transition: color 160ms; }
+.startup-step[data-state=active] { color: var(--gesso-text-1); font-weight: 500; }
+.startup-step[data-state=done] { color: var(--gesso-text-1); }
+
+.live-test-wrap { display: flex; flex-direction: column; align-items: center; width: min(460px, calc(100% - 48px)); margin-top: 16px; gap: 6px; }
+.live-test-box { display: flex; width: 100%; align-items: center; gap: 6px; height: 38px; border-bottom: 1px solid var(--gesso-line); transition: border-color 160ms; }
+.live-test-box:focus-within { border-bottom-color: var(--gesso-text-1); }
+.live-test-input { flex: 1; min-width: 0; height: 100%; background: transparent; font-size: 14px; color: var(--gesso-text-1); outline: none; }
+.live-test-input::placeholder { color: var(--gesso-text-3); }
+.live-test-meta { display: flex; width: 100%; min-height: 24px; align-items: center; justify-content: center; gap: 6px; flex-wrap: wrap; }
 .log-lines { margin: -2px 0 14px 32px; padding: 10px 12px; overflow-x: auto; border-radius: var(--gesso-radius-control); background: var(--gesso-raised);
   font-family: var(--gesso-font-mono); font-size: 11.5px; line-height: 1.7; color: var(--gesso-text-1); white-space: pre; }
 

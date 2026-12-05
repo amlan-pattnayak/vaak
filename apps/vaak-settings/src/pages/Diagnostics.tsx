@@ -2,8 +2,8 @@
 // same status as Home (so the two never disagree). A failed check says why and offers the fix in its row; its log
 // opens in place. Then what to send when asking for help, then About. Clearing and resetting sit apart, last, and
 // each asks once before it acts.
-import { useState } from "react";
-import { Check as CheckIcon, Copy, FolderOpen, Minus, RotateCw, TriangleAlert } from "lucide-react";
+import { useRef, useState } from "react";
+import { Check as CheckIcon, Circle, Copy, FolderOpen, Loader2, Minus, RotateCw, TriangleAlert } from "lucide-react";
 import { useBridge, type Check } from "@/data";
 import { useLoad } from "@/lib/use";
 import { Group, PageHeader, Row } from "@/components/rows";
@@ -22,22 +22,59 @@ export function Diagnostics() {
   const [checks, setChecks] = useLoad((x) => x.checks());
   const [about] = useLoad((x) => x.about());
   const [running, setRunning] = useState(false);
+  const [liveIndex, setLiveIndex] = useState<number | null>(null);
   const [copied, setCopied] = useState(false);
+  const runSeq = useRef(0);
   if (!checks || !about) return <PageSkeleton title="Diagnostics" groups={[6, 2]} />;
 
   const fails = checks.filter((c) => c.state === "fail").length, warns = checks.filter((c) => c.state === "warn").length;
   const passed = checks.filter((c) => c.state === "pass").length;
   const summary = fails ? `${fails === 1 ? "1 check failed" : `${fails} checks failed`}${warns ? `, ${warns} to look at` : ""}`
     : warns ? `${passed} passed, ${warns} to look at` : `All ${passed} checks passed`;
-  const rerun = async () => { setRunning(true); const c = await b.checks(); await new Promise((r) => setTimeout(r, 600)); setChecks(c); setRunning(false); };
+
+  const rerun = async () => {
+    const seq = ++runSeq.current;
+    setRunning(true);
+    setLiveIndex(0);
+    const freshPromise = b.checks();
+    const fresh = await freshPromise;
+    if (runSeq.current !== seq) return;
+    setChecks(fresh);
+    for (let i = 0; i < fresh.length; i++) {
+      if (runSeq.current !== seq) return;
+      setLiveIndex(i);
+      await new Promise((r) => setTimeout(r, 240));
+    }
+    if (runSeq.current !== seq) return;
+    setLiveIndex(null);
+    setRunning(false);
+  };
 
   return (
     <>
-      <PageHeader title="Diagnostics" sub={running ? "Checking…" : summary}
-        action={<Button variant="outline" size="sm" onClick={rerun} disabled={running}><RotateCw className="size-3.5" strokeWidth={2} />Check again</Button>} />
+      <PageHeader
+        title="Diagnostics"
+        sub={running && liveIndex !== null ? `Checking ${Math.min(liveIndex + 1, checks.length)} of ${checks.length}…` : summary}
+        action={
+          <Button variant="outline" size="sm" onClick={rerun} disabled={running}>
+            <RotateCw className={running ? "size-3.5 animate-spin" : "size-3.5"} strokeWidth={2} />
+            {running ? "Checking…" : "Check again"}
+          </Button>
+        }
+      />
 
       <Group label="Checks">
-        {checks.map((c) => <CheckRow key={c.id} c={c} />)}
+        {checks.map((c, idx) => {
+          const live: LivePhase =
+            !running || liveIndex === null
+              ? "done"
+              : idx < liveIndex
+                ? "done"
+                : idx === liveIndex
+                  ? "checking"
+                  : "pending";
+          return <CheckRow key={c.id} c={c} live={live} />;
+        })}
       </Group>
 
       <Group label="Asking for help" note="The report has versions, these checks and the last 200 lines of the log. Never your dictations or audio.">
@@ -64,22 +101,30 @@ export function Diagnostics() {
   );
 }
 
-function CheckRow({ c }: { c: Check }) {
+type LivePhase = "pending" | "checking" | "done";
+
+function CheckRow({ c, live }: { c: Check; live: LivePhase }) {
   const b = useBridge();
   const [open, setOpen] = useState(false);
-  const Icon = ICON[c.state];
+  const Icon = live === "checking" ? Loader2 : live === "pending" ? Circle : ICON[c.state];
   return (
-    <div className="row-wrap check-row" data-state={c.state}>
+    <div className="row-wrap check-row" data-state={live === "done" ? c.state : live} data-live={live}>
       <div className="row">
-        <Icon className="check-icon size-[18px] shrink-0" strokeWidth={c.state === "pass" ? 2.2 : 2} aria-label={c.state} />
+        <Icon
+          className={`check-icon size-[18px] shrink-0${live === "checking" ? " animate-spin" : ""}`}
+          strokeWidth={live === "done" && c.state === "pass" ? 2.2 : 1.9}
+          aria-label={live === "done" ? c.state : live}
+        />
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span className="row-title">{c.label}</span>
-          <span className="row-sub">{c.detail}</span>
+          <span className="row-sub">
+            {live === "checking" ? "Running check…" : live === "pending" ? "Queued…" : c.detail}
+          </span>
         </span>
-        {c.log && <button type="button" className="text-btn" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "Hide log" : "Show log"}</button>}
-        {c.id === "speech" && c.state === "fail" && <Button size="sm" onClick={() => b.restartSpeech()}><RotateCw className="size-3.5" strokeWidth={2} />Restart</Button>}
+        {live === "done" && c.log && <button type="button" className="text-btn" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "Hide log" : "Show log"}</button>}
+        {live === "done" && c.id === "speech" && c.state === "fail" && <Button size="sm" onClick={() => b.restartSpeech()}><RotateCw className="size-3.5" strokeWidth={2} />Restart</Button>}
       </div>
-      {c.log && <Collapse open={open}><pre className="log-lines">{c.log.join("\n")}</pre></Collapse>}
+      {live === "done" && c.log && <Collapse open={open}><pre className="log-lines">{c.log.join("\n")}</pre></Collapse>}
     </div>
   );
 }

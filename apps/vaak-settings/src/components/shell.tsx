@@ -1,11 +1,12 @@
 // The window: a sidebar of plain pages and one page beside it. The window itself never scrolls; the page does,
 // with a floating bar. The sidebar's foot carries vaak's state (the lamp) and the theme choice.
 import { useEffect, useState } from "react";
-import { BookA, Cpu, History, House, Keyboard, Monitor, Moon, Palette, PanelLeftClose, PanelLeftOpen, Power, Search, ShieldCheck, Stethoscope, Sun, TriangleAlert, WandSparkles } from "lucide-react";
+import { BookA, Cpu, History, House, Keyboard, Loader2, Monitor, Moon, Palette, PanelLeftClose, PanelLeftOpen, Power, Search, ShieldCheck, Stethoscope, Sun, TriangleAlert, WandSparkles } from "lucide-react";
 import { useCollapsed } from "@/lib/sidebar";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { useBridge } from "@/data";
 import { useLoad } from "@/lib/use";
+import { launchVaakWithProgress, useStartup } from "@/lib/startup";
 import { blockingOf, issuesOf } from "@/lib/issues";
 import { Button } from "./ui/button";
 import { FloatingScroll } from "./floating-scroll";
@@ -60,9 +61,20 @@ function Tip({ label, side, children }: { label?: string; side?: "right" | "top"
 function StatusLine() {
   const { phase } = useSim();
   const [status] = useLoad((b) => b.status());
+  const startup = useStartup();
   const issues = status ? issuesOf(status) : [];
   const problem = issues.find((i) => i.kind === "problem");
   const busy = phase === "listening" || phase === "processing" || phase === "warming";
+  const starting = startup.stage === "launching" || startup.stage === "ipc" || startup.stage === "speech";
+
+  if (starting) {
+    return (
+      <div className="status-line">
+        <Loader2 className="size-3.5 shrink-0 animate-spin text-muted-foreground" strokeWidth={2} />
+        <span className="status-text font-medium text-foreground">Starting…</span>
+      </div>
+    );
+  }
   if (status && !status.running)
     return <div className="status-line"><Power className="size-3.5 text-subtle-foreground" strokeWidth={2} /><span className="status-text font-medium text-foreground">Not running</span></div>;
   if (problem && !busy)
@@ -75,7 +87,9 @@ function StatusLine() {
   const text = phase === "listening" ? "Listening" : phase === "processing" ? "Writing" : phase === "warming" ? "Getting ready" : "Ready";
   return (
     <div className="status-line" data-phase={phase}>
-      <Lamp phase={phase === "done" || phase === "warning" ? "ready" : phase} />
+      {!busy && status?.running
+        ? <span className="status-dot-ok" aria-hidden />
+        : <Lamp phase={phase === "done" || phase === "warning" ? "ready" : phase} />}
       <span className="status-text font-medium text-foreground">{text}</span>
       <span className="status-text text-subtle-foreground">· on this PC</span>
     </div>
@@ -86,12 +100,22 @@ function StatusLine() {
 function OffBand() {
   const b = useBridge();
   const [status] = useLoad((x) => x.status());
+  const startup = useStartup();
+  const starting = startup.stage === "launching" || startup.stage === "ipc" || startup.stage === "speech";
   if (!status || status.running) return null;
   return (
     <div className="off-band" role="status">
-      <Power className="size-4 shrink-0" strokeWidth={2} />
-      <span className="flex-1"><b className="font-semibold">vaak isn't running.</b> Changes save now and apply when it starts.</span>
-      <Button size="sm" onClick={() => b.startVaak()}>Start vaak</Button>
+      {starting
+        ? <Loader2 className="size-4 shrink-0 animate-spin text-muted-foreground" strokeWidth={2} />
+        : <Power className="size-4 shrink-0" strokeWidth={2} />}
+      <span className="flex-1">
+        {starting
+          ? <><b className="font-semibold">Starting vaak…</b> Launching daemon and warming up the speech engine.</>
+          : <><b className="font-semibold">vaak isn't running.</b> Changes save now and apply when it starts.</>}
+      </span>
+      <Button size="sm" disabled={starting} onClick={() => launchVaakWithProgress(b)}>
+        {starting ? "Starting…" : "Start vaak"}
+      </Button>
     </div>
   );
 }

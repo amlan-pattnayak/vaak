@@ -1,13 +1,14 @@
 // Home: can vaak dictate right now? The stage shows the pill as it will appear; if something blocks dictation, the
 // headline says so, the pill shows what you'd see, and the fix sits directly below. Then the status rows (each opens
 // its page), then decisions, then the last dictation. Problems are never tucked away on another page.
-import { useEffect, useRef, useState } from "react";
-import { ArrowRight, Cpu, Download, Gauge, Info, Mic, RotateCw, ShieldCheck, Sparkles, SquareTerminal, TriangleAlert } from "lucide-react";
+import { useState } from "react";
+import { ArrowRight, Check, Circle, Cpu, Download, Gauge, Info, Loader2, Mic, RotateCw, ShieldCheck, Sparkles, SquareTerminal, TriangleAlert, X } from "lucide-react";
 import { MODE_LABEL, useBridge, type Status } from "@/data";
 import { useLoad } from "@/lib/use";
 import { direction } from "@/lib/direction";
 import { blockingOf, issuesOf, pct, type Issue } from "@/lib/issues";
-import { startDictation, stopDictation, useSim } from "@/lib/sim";
+import { useSim } from "@/lib/sim";
+import { launchVaakWithProgress, useStartup, type StartupStage } from "@/lib/startup";
 import { Pill } from "@/components/pill";
 import { DownloadProgress, GpuBar, gb } from "@/components/meters-status";
 import { Group, Row } from "@/components/rows";
@@ -35,38 +36,58 @@ export function Home({ go }: { go: (p: PageId) => void }) {
   const [history] = useLoad((b) => b.history());
   const [open, setOpen] = useState(false);
   const sim = useSim();
+  const startup = useStartup();
   const issues = status ? issuesOf(status) : [];
   const block = blockingOf(issues);
   const last = history?.[0];
   const held = sim.phase === "warming" || sim.phase === "listening";
   if (!status) return <PageSkeleton stage groups={[3, 2]} />;
 
-  const headline = !status.running ? "vaak isn't running" : block?.id === "downloading" ? "Almost ready" : block ? "Not ready to dictate" : "Ready to dictate";
+  const starting = startup.stage === "launching" || startup.stage === "ipc" || startup.stage === "speech";
+  const showStartup = starting || startup.stage === "done" || (!status.running && startup.stage === "failed");
+  const headline = showStartup
+    ? (startup.stage === "done" ? "vaak is running" : startup.stage === "failed" ? "Couldn't start vaak" : "Starting vaak…")
+    : !status.running
+      ? "vaak isn't running"
+      : block?.id === "downloading"
+        ? "Almost ready"
+        : block
+          ? "Not ready to dictate"
+          : "Ready to dictate";
   const stagePhase = sim.phase !== "ready" ? sim.phase : block && status.running ? "warning" : "ready";
   const problems = issues.filter((i) => i.kind === "problem" && i.id !== "not-running"); // vaak off: the stage says it
   const decisions = issues.filter((i) => i.kind === "decision");
 
   return (
     <>
-      <section className="stage" aria-label="Try vaak" data-blocked={block ? "" : undefined} data-off={!status.running || undefined}>
+      <section className="stage" aria-label="Try vaak" data-blocked={block ? "" : undefined} data-off={(!status.running && !showStartup) || undefined}>
         <div className="stage-copy">
           <h1 className="page-title">{headline}</h1>
           <p className="text-sm text-muted-foreground">
-            {!status.running
-              ? "Your hotkey does nothing until vaak starts. You can still change settings."
-              : block
-                ? block.lead
-                : <>Hold {input ? <KeyChips keys={input.dictate.keys} pressed={held} /> : "Right Alt"} in any app, speak, and let go.<br />The words land where your cursor is.</>}
+            {showStartup
+              ? (startup.stage === "failed"
+                ? (startup.error ?? "vaak did not respond in time.")
+                : startup.stage === "done"
+                  ? "Daemon, microphone, and speech engine are online."
+                  : "Bringing up the daemon, microphone, and local speech engine.")
+              : !status.running
+                ? "Your hotkey does nothing until vaak starts. You can still change settings."
+                : block
+                  ? block.lead
+                  : <>Click the line below, hold {input ? <KeyChips keys={input.dictate.keys} pressed={held} /> : "Right Alt"}, speak, and let go.<br />Your real dictation lands right here.</>}
           </p>
-          {!status.running && (
-            <div className="mt-3"><Button size="sm" onClick={() => b.startVaak()}>Start vaak</Button></div>
+          {showStartup && <StartupStepper stage={startup.stage} onRetry={() => launchVaakWithProgress(b)} />}
+          {!status.running && !showStartup && (
+            <div className="mt-3"><Button size="sm" onClick={() => launchVaakWithProgress(b)}>Start vaak</Button></div>
           )}
         </div>
-        {status.running && !block && <LandingLine keyLabel={input?.dictate.keys.map((k) => k.label).join(" + ") ?? "Right Alt"} />}
-        {status.running && (
+        {status.running && !block && !showStartup && (
+          <LiveTestLine keyLabel={input?.dictate.keys.map((k) => k.label).join(" + ") ?? "Right Alt"} />
+        )}
+        {status.running && !showStartup && (
           <div className="stage-floor">
             <Pill variant={direction} phase={stagePhase} level={sim.level} message={sim.message ?? block?.pill}
-              target="settings" mode={MODE_LABEL.prose.toUpperCase()} words={SAMPLE.split(" ").length} className="stage-pill" />
+              target="settings" mode={MODE_LABEL.prose.toUpperCase()} words={10} className="stage-pill" />
           </div>
         )}
       </section>
@@ -156,7 +177,7 @@ function IssueRow({ issue: i, status, go }: { issue: Issue; status: Status; go: 
   const b = useBridge();
   const Icon = ICON[i.id];
   const act = () => {
-    if (i.id === "not-running") b.startVaak();
+    if (i.id === "not-running") launchVaakWithProgress(b);
     else if (i.id === "model-missing") b.downloadModel();
     else if (i.id === "speech-stopped") b.restartSpeech();
     else if (i.id === "mic-missing") go("input");
@@ -178,36 +199,91 @@ function IssueRow({ issue: i, status, go }: { issue: Issue; status: Status; go: 
   );
 }
 
-/** What a pretend dictation pastes. vaak pastes the whole text at once (clipboard), so it appears whole, never typed. */
-const SAMPLE = "Testing vaak: these words landed where the cursor was.";
+const TEST_PROMPTS = [
+  "The quick brown fox jumps over the lazy dog.",
+  "Schedule the standup for four thirty tomorrow afternoon.",
+  "Refactor the audio capture loop to reopen on stream error.",
+  "Check Koramangala delivery status on vaak.",
+];
 
-/** The line where the words land: a caret in an empty field, as in any app. Holding it (or the key) tries vaak;
- *  on "done" the sample appears whole after the caret, stays a moment, then the line empties again. */
-function LandingLine({ keyLabel }: { keyLabel: string }) {
-  const { phase } = useSim();
-  const [text, setText] = useState<string | null>(null);
-  const [leaving, setLeaving] = useState(false);
-  const t = useRef<number[]>([]);
-  useEffect(() => {
-    if (phase === "warming") { t.current.forEach(clearTimeout); setText(null); setLeaving(false); }
-    if (phase !== "done") return;
-    t.current.forEach(clearTimeout);
-    setText(SAMPLE); setLeaving(false);
-    t.current = [window.setTimeout(() => setLeaving(true), 3800), window.setTimeout(() => { setText(null); setLeaving(false); }, 4100)];
-  }, [phase]);
-  useEffect(() => () => t.current.forEach(clearTimeout), []);
-  const active = phase === "warming" || phase === "listening" || phase === "processing";
+const STARTUP_STEPS: { id: "launching" | "ipc" | "speech"; label: string }[] = [
+  { id: "launching", label: "Launch daemon" },
+  { id: "ipc", label: "Connect mic & IPC" },
+  { id: "speech", label: "Warm speech engine" },
+];
+
+function StartupStepper({ stage, onRetry }: { stage: StartupStage; onRetry: () => void }) {
+  const rank = stage === "launching" ? 0 : stage === "ipc" ? 1 : stage === "speech" ? 2 : stage === "done" ? 3 : -1;
   return (
-    <button type="button" className="landing" data-active={active || undefined} aria-label={`Hold to try dictating here, or hold ${keyLabel}`}
-      onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); startDictation(); }}
-      onPointerUp={stopDictation} onPointerCancel={stopDictation}>
-      {text
-        ? <span className="landing-text" data-leaving={leaving || undefined}>{text}</span>
-        : null}
-      <span className="caret" aria-hidden />
-      {!text && (active
-        ? <span className="landing-hint">Listening…</span>
-        : <span className="landing-hint"><span className="hint-key">Try it here: hold {keyLabel} and speak</span><span className="hint-mouse">Or press and hold this line, and speak</span></span>)}
-    </button>
+    <div className="startup-stepper" role="status" aria-live="polite">
+      <div className="startup-steps">
+        {STARTUP_STEPS.map((step, i) => {
+          const done = rank > i;
+          const active = rank === i;
+          return (
+            <div key={step.id} className="startup-step" data-state={done ? "done" : active ? "active" : "pending"}>
+              {done ? (
+                <Check className="size-3.5 shrink-0 text-[var(--vaak-level)]" strokeWidth={2.5} />
+              ) : active ? (
+                <Loader2 className="size-3.5 shrink-0 animate-spin text-foreground" strokeWidth={2} />
+              ) : (
+                <Circle className="size-3.5 shrink-0 text-subtle-foreground" strokeWidth={1.8} />
+              )}
+              <span>{step.label}</span>
+            </div>
+          );
+        })}
+      </div>
+      {stage === "failed" && (
+        <div className="mt-2">
+          <Button size="sm" variant="outline" onClick={onRetry}>Try again</Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Real live dictation test field: click to focus your OS cursor here, hold your hotkey, speak, and watch vaak paste. */
+function LiveTestLine({ keyLabel }: { keyLabel: string }) {
+  const [text, setText] = useState("");
+  const [promptIdx, setPromptIdx] = useState(0);
+  const words = text.trim() ? text.trim().split(/\s+/).length : 0;
+
+  return (
+    <div className="live-test-wrap">
+      <div className="live-test-box">
+        <input
+          type="text"
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          placeholder={`Click here, hold ${keyLabel}, and speak…`}
+          aria-label="Live dictation test box"
+          className="live-test-input"
+        />
+        {text && (
+          <button type="button" className="icon-btn shrink-0" aria-label="Clear test text" onClick={() => setText("")}>
+            <X className="size-3.5" strokeWidth={2} />
+          </button>
+        )}
+      </div>
+      <div className="live-test-meta">
+        {words > 0 ? (
+          <span className="inline-flex items-center gap-1.5 text-xs font-medium text-foreground">
+            <Check className="size-3.5 text-[var(--vaak-level)]" strokeWidth={2.5} />
+            Working — {words} {words === 1 ? "word" : "words"} landed here
+          </span>
+        ) : (
+          <>
+            <span className="text-xs text-subtle-foreground">
+              Try saying: <span className="italic text-muted-foreground">“{TEST_PROMPTS[promptIdx]}”</span>
+            </span>
+            <button type="button" className="text-btn h-6 px-1.5 text-xs text-muted-foreground"
+              onClick={() => setPromptIdx((i) => (i + 1) % TEST_PROMPTS.length)}>
+              Another
+            </button>
+          </>
+        )}
+      </div>
+    </div>
   );
 }

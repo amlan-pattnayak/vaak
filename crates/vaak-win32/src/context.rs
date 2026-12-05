@@ -19,8 +19,8 @@ use windows::Win32::System::Threading::{
 };
 #[cfg(windows)]
 use windows::Win32::UI::Accessibility::{
-    CUIAutomation, IUIAutomation, IUIAutomationValuePattern, UIA_DocumentControlTypeId,
-    UIA_EditControlTypeId, UIA_ValuePatternId,
+    CUIAutomation, IUIAutomation, IUIAutomationValuePattern, UIA_EditControlTypeId,
+    UIA_ValuePatternId,
 };
 #[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -31,7 +31,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use crate::classify_process;
 
 /// Queries Windows UI Automation to check whether keyboard focus is currently inside an editable
-/// text control (e.g. a YouTube comment box or web form). Fails open to `false` on any error.
+/// text control (e.g. a YouTube comment box or web form). Note: Chromium reports normal web pages
+/// as `UIA_DocumentControlTypeId`, so only `UIA_EditControlTypeId` or a writable `ValuePattern`
+/// counts as editable. Fails open to `false` on any error.
 #[cfg(windows)]
 fn is_focus_editable() -> bool {
     unsafe {
@@ -45,7 +47,7 @@ fn is_focus_editable() -> bool {
             return false;
         };
         if let Ok(ctrl) = elem.CurrentControlType() {
-            if ctrl == UIA_EditControlTypeId || ctrl == UIA_DocumentControlTypeId {
+            if ctrl == UIA_EditControlTypeId {
                 return true;
             }
         }

@@ -135,6 +135,13 @@ impl PluginRegistry {
         &self.plugins
     }
 
+    /// Returns the first enabled plugin whose process/title matcher fits `ctx` (for HUD badge display).
+    pub fn matched_plugin(&self, ctx: &TargetContext) -> Option<&PluginSpec> {
+        self.plugins
+            .iter()
+            .find(|p| p.enabled && context_matches(&p.matcher, ctx))
+    }
+
     /// Matches a Tier-0-cleaned utterance against enabled plugins for `ctx`.
     pub fn match_intent(&self, tier0_text: &str, ctx: &TargetContext) -> Option<ExecutionPlan> {
         let trimmed = tier0_text.trim();

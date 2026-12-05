@@ -682,13 +682,23 @@ async fn run_daemon(
                             &active_ctx,
                             active_structured,
                         );
-                        let badge = format_target_badge(&active_ctx);
+                        let matched_plug = if !active_ctx.focus_editable {
+                            plugins.matched_plugin(&active_ctx)
+                        } else {
+                            None
+                        };
+                        let badge = matched_plug
+                            .map(|p| p.label.clone())
+                            .unwrap_or_else(|| format_target_badge(&active_ctx));
                         let mode_label = mode
                             .map(|m| m.label.clone())
                             .unwrap_or_else(|| "DEFAULT".to_string());
                         let cloud_active = mode.map(|m| cfg.is_cloud_active(m)).unwrap_or(false);
 
-                        println!("[REC]  {badge} · {mode_label} ...");
+                        println!(
+                            "[REC]  {badge} (editable={}) · {mode_label} ...",
+                            active_ctx.focus_editable
+                        );
                         hud.set_state(HudState::Listening {
                             target_badge: badge.clone(),
                             mode_badge: mode_label.clone(),
@@ -778,7 +788,14 @@ async fn run_daemon(
                             continue;
                         };
 
-                        let badge = format_target_badge(&active_ctx);
+                        let badge = if !active_ctx.focus_editable {
+                            plugins
+                                .matched_plugin(&active_ctx)
+                                .map(|p| p.label.clone())
+                                .unwrap_or_else(|| format_target_badge(&active_ctx))
+                        } else {
+                            format_target_badge(&active_ctx)
+                        };
                         let cloud_active = cfg.is_cloud_active(mode);
                         hud.set_state(HudState::Processing {
                             target_badge: badge.clone(),

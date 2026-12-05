@@ -89,7 +89,7 @@ steps = [{ kind = "send_keys", keys = "VolumeMute" }]
 [[actions]]
 id = "snippet_todo"
 label = "Insert TODO"
-triggers = ["insert todo", "add todo"]
+triggers = ["insert todo", "insert to-do", "insert to do", "add todo", "add to-do", "add to do"]
 safety = "mutating"
 allow_in_editable = true
 require_payload = true

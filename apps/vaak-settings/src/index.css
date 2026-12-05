@@ -187,6 +187,7 @@
 .pill-inner { display: inline-flex; height: 44px; align-items: center; gap: 10px; padding: 0 8px 0 16px; width: max-content; white-space: nowrap; }
 .pill[data-phase=ready] .pill-inner, .pill[data-phase=warning] .pill-inner { padding-right: 18px; }
 .pill .lamp { width: 10px; height: 10px; border-color: var(--pill-muted); }
+.pill .lamp[data-phase=ready] { border-color: var(--pill-level); background: var(--pill-level); }
 .pill .lamp[data-phase=warming] { background: var(--pill-muted); }
 .pill .lamp[data-phase=listening] { border-color: var(--pill-live); background: var(--pill-live); box-shadow: 0 0 0 3px color-mix(in srgb, var(--pill-live) 28%, transparent); }
 .pill .lamp[data-phase=processing] { border-color: var(--pill-ink); background: var(--pill-ink); }
@@ -338,12 +339,12 @@
 .startup-step[data-state=active] { color: var(--gesso-text-1); font-weight: 500; }
 .startup-step[data-state=done] { color: var(--gesso-text-1); }
 
-.live-test-wrap { display: flex; flex-direction: column; align-items: center; width: min(460px, calc(100% - 48px)); margin-top: 16px; gap: 6px; }
+.live-test-wrap { display: flex; flex-direction: column; align-items: center; width: min(520px, calc(100% - 48px)); margin-top: 16px; gap: 6px; }
 .live-test-box { display: flex; width: 100%; align-items: center; gap: 6px; height: 38px; border-bottom: 1px solid var(--gesso-line); transition: border-color 160ms; }
 .live-test-box:focus-within { border-bottom-color: var(--gesso-text-1); }
 .live-test-input { flex: 1; min-width: 0; height: 100%; background: transparent; font-size: 14px; color: var(--gesso-text-1); outline: none; }
 .live-test-input::placeholder { color: var(--gesso-text-3); }
-.live-test-meta { display: flex; width: 100%; min-height: 24px; align-items: center; justify-content: center; gap: 6px; flex-wrap: wrap; }
+.live-test-meta { display: flex; width: 100%; min-height: 24px; align-items: center; justify-content: center; gap: 8px; flex-wrap: nowrap; }
 .log-lines { margin: -2px 0 14px 32px; padding: 10px 12px; overflow-x: auto; border-radius: var(--gesso-radius-control); background: var(--gesso-raised);
   font-family: var(--gesso-font-mono); font-size: 11.5px; line-height: 1.7; color: var(--gesso-text-1); white-space: pre; }
 

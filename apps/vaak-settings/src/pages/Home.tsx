@@ -274,10 +274,10 @@ function LiveTestLine({ keyLabel }: { keyLabel: string }) {
           </span>
         ) : (
           <>
-            <span className="text-xs text-subtle-foreground">
+            <span className="min-w-0 truncate text-xs text-subtle-foreground" title={TEST_PROMPTS[promptIdx]}>
               Try saying: <span className="italic text-muted-foreground">“{TEST_PROMPTS[promptIdx]}”</span>
             </span>
-            <button type="button" className="text-btn h-6 px-1.5 text-xs text-muted-foreground"
+            <button type="button" className="text-btn h-6 shrink-0 px-1.5 text-xs text-muted-foreground"
               onClick={() => setPromptIdx((i) => (i + 1) % TEST_PROMPTS.length)}>
               Another
             </button>

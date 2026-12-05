@@ -19,6 +19,12 @@ pub struct TargetContext {
     pub process_name: String,
     pub window_title: String,
     pub wsl: Option<WslContext>,
+    /// True when the OS accessibility focus is inside an editable text control (e.g. comment box).
+    #[serde(default)]
+    pub focus_editable: bool,
+    /// Native foreground window handle (HWND on Windows) captured at key-down to prevent cross-window injection.
+    #[serde(default)]
+    pub hwnd: isize,
 }
 
 impl Default for TargetContext {
@@ -28,6 +34,8 @@ impl Default for TargetContext {
             process_name: String::new(),
             window_title: String::new(),
             wsl: None,
+            focus_editable: false,
+            hwnd: 0,
         }
     }
 }

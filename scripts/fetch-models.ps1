@@ -12,8 +12,9 @@ $VaakRoot = Join-Path $env:APPDATA "vaak"
 $ModelsDir = Join-Path $VaakRoot "models"
 $BinDir = Join-Path $VaakRoot "bin"
 $ModesDir = Join-Path $VaakRoot "modes"
+$PluginsDir = Join-Path $VaakRoot "plugins"
 
-New-Item -ItemType Directory -Force -Path $ModelsDir, $BinDir, $ModesDir | Out-Null
+New-Item -ItemType Directory -Force -Path $ModelsDir, $BinDir, $ModesDir, $PluginsDir | Out-Null
 
 Write-Host "1) Seeding default configs in $VaakRoot (without overwriting existing files)..."
 if (-not (Test-Path (Join-Path $VaakRoot "config.toml"))) {
@@ -26,6 +27,14 @@ Get-ChildItem ".\defaults\modes\*.toml" | ForEach-Object {
     $dest = Join-Path $ModesDir $_.Name
     if (-not (Test-Path $dest)) {
         Copy-Item $_.FullName $dest
+    }
+}
+if (Test-Path ".\defaults\plugins") {
+    Get-ChildItem ".\defaults\plugins\*.toml" | ForEach-Object {
+        $dest = Join-Path $PluginsDir $_.Name
+        if (-not (Test-Path $dest)) {
+            Copy-Item $_.FullName $dest
+        }
     }
 }
 

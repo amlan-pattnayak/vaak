@@ -1,0 +1,26 @@
+id = "youtube"
+label = "YouTube"
+enabled = true
+
+[match]
+processes = ["chrome.exe", "msedge.exe", "brave.exe", "firefox.exe"]
+window_title_contains = ["YouTube"]
+
+[[actions]]
+id = "search"
+label = "Search"
+triggers = ["search", "search for", "find"]
+safety = "read_only"
+allow_in_editable = false
+require_payload = true
+strip_trailing_punctuation = true
+auto_submit = true
+allow_mutating_auto_submit = false
+
+steps = [
+  { kind = "send_keys", keys = "/" },
+  { kind = "wait_ms", ms = 80 },
+  { kind = "send_keys", keys = "Ctrl+A" },
+  { kind = "paste_payload" },
+  { kind = "press_enter" },
+]

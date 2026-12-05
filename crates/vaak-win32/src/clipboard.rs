@@ -157,6 +157,17 @@ fn send_paste_chord(terminal_wsl: bool) -> u32 {
     total
 }
 
+/// Writes UTF-16 text to the clipboard with `Win+V` & Cloud Clipboard exclusions (no paste keystroke).
+#[cfg(windows)]
+pub fn write_clipboard_only(text: &str) -> Result<()> {
+    unsafe {
+        open_clipboard_retry()?;
+        let res = write_clipboard_with_exclusions(text, true);
+        let _ = CloseClipboard();
+        res
+    }
+}
+
 #[cfg(windows)]
 pub struct Win32ClipboardInjector;
 

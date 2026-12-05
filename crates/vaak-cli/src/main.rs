@@ -6,7 +6,19 @@ use std::time::{Duration, Instant};
 use anyhow::Result;
 use vaak_core::config::{load_modes, resolve_mode, DictionaryConfig, VaakConfig};
 use vaak_core::pipeline::{effective_auto_send, format_target_badge, prepare_cleanup_stage};
+use vaak_core::plugins::PluginRegistry;
 use vaak_core::sidecar::SidecarManager;
+
+const DEFAULT_YOUTUBE_PLUGIN: &str = include_str!("../../../defaults/plugins/youtube.toml");
+
+fn ensure_default_plugins(root: &Path) {
+    let dir = root.join("plugins");
+    if !dir.exists() {
+        if std::fs::create_dir_all(&dir).is_ok() {
+            let _ = std::fs::write(dir.join("youtube.toml"), DEFAULT_YOUTUBE_PLUGIN);
+        }
+    }
+}
 use vaak_core::wav::{encode_wav_16khz, trim_silence, TARGET_SAMPLE_RATE};
 
 fn config_root() -> PathBuf {
@@ -135,6 +147,24 @@ fn run_doctor(root: &Path) -> Result<()> {
             println!("[Modes]  PASS  {} loaded ({})", modes.len(), names.join(", "));
         }
         Err(e) => println!("[Modes]  WARN  {e}"),
+    }
+
+    ensure_default_plugins(root);
+    let plugins_dir = root.join("plugins");
+    match PluginRegistry::load_dir(&plugins_dir) {
+        Ok(reg) => {
+            let names: Vec<String> = reg.plugins().iter().map(|p| p.id.clone()).collect();
+            println!(
+                "[Plugin] PASS  {} loaded ({})",
+                names.len(),
+                if names.is_empty() {
+                    "none".to_string()
+                } else {
+                    names.join(", ")
+                }
+            );
+        }
+        Err(e) => println!("[Plugin] WARN  {e}"),
     }
 
     Ok(())
@@ -292,6 +322,7 @@ async fn run_daemon(
         TargetContext, TextInjector,
     };
     use vaak_hud_rune::TrayAction;
+    use vaak_win32::action::{ActionOutcome, Win32ActionExecutor};
     use vaak_win32::audio::{default_input_device_name, WasapiAudioCapture};
     use vaak_win32::clipboard::Win32ClipboardInjector;
     use vaak_win32::context::Win32ContextDetector;
@@ -299,9 +330,11 @@ async fn run_daemon(
     use vaak_win32::ipc_server::{run_ipc_server, IpcCommand, IpcServerHandles};
     use vaak_win32::wsl_bridge::WslBridgeClient;
 
+    ensure_default_plugins(root);
     let mut cfg = VaakConfig::load(&root.join("config.toml"))?;
     let mut dict = DictionaryConfig::load(&root.join("dictionary.toml")).unwrap_or_default();
     let mut modes = load_modes(&root.join("modes"))?;
+    let mut plugins = PluginRegistry::load_dir(&root.join("plugins")).unwrap_or_default();
 
     hud.set_state(HudState::WarmingGpu);
 
@@ -517,7 +550,10 @@ async fn run_daemon(
                                 cfg = new_cfg;
                                 dict = new_dict;
                                 modes = new_modes;
-                                println!("[CFG]  Reloaded config, dictionary, and modes.");
+                                if let Ok(new_plugins) = PluginRegistry::load_dir(&root.join("plugins")) {
+                                    plugins = new_plugins;
+                                }
+                                println!("[CFG]  Reloaded config, dictionary, modes, and plugins.");
                                 IpcMessage::Ok
                             }
                             (Err(e), _, _) | (_, Err(e), _) | (_, _, Err(e)) => IpcMessage::Error {
@@ -805,6 +841,76 @@ async fn run_daemon(
                         if tier0_text.is_empty() {
                             println!("[SKIP] empty after Tier 0.");
                             hud.set_state(HudState::Hidden);
+                            continue;
+                        }
+
+                        // Contextual plugin fast-path (runs at 0 ms right after Tier 0, before LLM).
+                        if let Some(plan) = plugins.match_intent(&tier0_text, &active_ctx) {
+                            let exec = Win32ActionExecutor::execute(&plan, &active_ctx)?;
+                            let total_ms = t_all.elapsed().as_millis() as u64;
+                            let (app, kind) = friendly_app_name(&active_ctx);
+                            let words = plan.payload.split_whitespace().count();
+                            let (outcome_str, method_str, note) = match exec {
+                                ActionOutcome::Executed { method } => {
+                                    println!(
+                                        "[PLUG] {} | {total_ms}ms (stt {stt_ms}ms) via {method}\n       -> {}",
+                                        plan.detail_label(),
+                                        plan.payload
+                                    );
+                                    hud.set_state(HudState::Done {
+                                        preview: plan.hud_preview(),
+                                    });
+                                    ("pasted".to_string(), method, None)
+                                }
+                                ActionOutcome::ForegroundChangedFallbackClipboard => {
+                                    println!(
+                                        "[WARN] Window changed before plugin action; payload copied to clipboard."
+                                    );
+                                    hud.set_state(HudState::Warning {
+                                        message: "Window changed — copied to clipboard".to_string(),
+                                    });
+                                    (
+                                        "clipboard".to_string(),
+                                        plan.method_name(),
+                                        Some("Window changed — copied to clipboard instead".to_string()),
+                                    )
+                                }
+                                ActionOutcome::BlockedByUipiFallbackClipboard => {
+                                    hud.set_state(HudState::Warning {
+                                        message: "Admin window — press Ctrl+V".to_string(),
+                                    });
+                                    (
+                                        "clipboard".to_string(),
+                                        plan.method_name(),
+                                        Some("Admin window — copied to clipboard instead".to_string()),
+                                    )
+                                }
+                            };
+
+                            let _ = history.push(
+                                DictationRecord {
+                                    id: new_record_id(),
+                                    at: now_iso_utc(),
+                                    app,
+                                    detail: Some(plan.detail_label()),
+                                    kind,
+                                    mode: mode.id.clone(),
+                                    text: plan.payload,
+                                    words,
+                                    outcome: outcome_str,
+                                    method: method_str,
+                                    note,
+                                    audio_ms: Some(audio_ms),
+                                    total_ms,
+                                },
+                                Some(&wav),
+                            );
+
+                            let hud_done = Arc::clone(&hud);
+                            tokio::spawn(async move {
+                                tokio::time::sleep(Duration::from_millis(1500)).await;
+                                hud_done.set_state(HudState::Hidden);
+                            });
                             continue;
                         }
 

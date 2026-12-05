@@ -10,8 +10,17 @@ use windows::core::PWSTR;
 #[cfg(windows)]
 use windows::Win32::Foundation::CloseHandle;
 #[cfg(windows)]
+use windows::Win32::System::Com::{
+    CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED,
+};
+#[cfg(windows)]
 use windows::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+};
+#[cfg(windows)]
+use windows::Win32::UI::Accessibility::{
+    CUIAutomation, IUIAutomation, IUIAutomationValuePattern, UIA_DocumentControlTypeId,
+    UIA_EditControlTypeId, UIA_ValuePatternId,
 };
 #[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -20,6 +29,37 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 #[cfg(windows)]
 use crate::classify_process;
+
+/// Queries Windows UI Automation to check whether keyboard focus is currently inside an editable
+/// text control (e.g. a YouTube comment box or web form). Fails open to `false` on any error.
+#[cfg(windows)]
+fn is_focus_editable() -> bool {
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let Ok(uia): Result<IUIAutomation, _> =
+            CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER)
+        else {
+            return false;
+        };
+        let Ok(elem) = uia.GetFocusedElement() else {
+            return false;
+        };
+        if let Ok(ctrl) = elem.CurrentControlType() {
+            if ctrl == UIA_EditControlTypeId || ctrl == UIA_DocumentControlTypeId {
+                return true;
+            }
+        }
+        if let Ok(val_pat) = elem.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
+        {
+            if let Ok(is_ro) = val_pat.CurrentIsReadOnly() {
+                if !is_ro.as_bool() {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+}
 
 #[cfg(windows)]
 pub struct Win32ContextDetector;
@@ -66,11 +106,15 @@ impl ContextDetector for Win32ContextDetector {
                 }
             }
 
+            let focus_editable = is_focus_editable();
+
             Ok(TargetContext {
                 kind: classify_process(&process_name),
                 process_name,
                 window_title,
                 wsl: None,
+                focus_editable,
+                hwnd: hwnd.0 as isize,
             })
         }
     }

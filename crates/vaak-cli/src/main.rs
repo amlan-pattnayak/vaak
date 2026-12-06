@@ -236,6 +236,22 @@ async fn run_test_record(root: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Pill message and History note for a dictation that couldn't be pasted because the clipboard
+/// couldn't be used (another app holding it open, or a failed write). The text survives in History,
+/// unless history is turned off (`history_limit = 0`), so the pill only points there when it's on.
+#[cfg(windows)]
+fn paste_failed_messages(history_on: bool) -> (String, String) {
+    let pill = if history_on {
+        "Not pasted — copy it from History"
+    } else {
+        "Not pasted — clipboard unavailable"
+    };
+    (
+        pill.to_string(),
+        "Couldn't use the clipboard, so this wasn't pasted. Copy it from here.".to_string(),
+    )
+}
+
 #[cfg(windows)]
 fn friendly_app_name(ctx: &vaak_core::ports::TargetContext) -> (String, String) {
     let lower = ctx.process_name.to_ascii_lowercase();
@@ -1122,7 +1138,15 @@ async fn run_daemon(
                         let stt_ms = t_stt.elapsed().as_millis();
                         println!("[RAW]  ({stt_ms}ms) {raw_text}");
 
-                        let (tier0_text, run_llm) = prepare_cleanup_stage(&raw_text, &cfg, &dict, mode)?;
+                        // No `?` inside this loop: an error here would end `run_daemon` and quit vaak.
+                        let (tier0_text, run_llm) =
+                            match prepare_cleanup_stage(&raw_text, &cfg, &dict, mode) {
+                                Ok(v) => v,
+                                Err(e) => {
+                                    eprintln!("[WARN] Tier 0 failed ({e}); using the raw transcript");
+                                    (raw_text.trim().to_string(), false)
+                                }
+                            };
                         if tier0_text.is_empty() {
                             println!("[SKIP] empty after Tier 0.");
                             hud.set_state(HudState::Hidden);
@@ -1257,8 +1281,8 @@ async fn run_daemon(
                                         )
                                     }
                                     vaak_core::plugins::TransformOutput::Replace => {
-                                        match injector.inject(&transformed, &active_ctx, false)? {
-                                            InjectOutcome::Injected { method } => {
+                                        match injector.inject(&transformed, &active_ctx, false) {
+                                            Ok(InjectOutcome::Injected { method }) => {
                                                 println!(
                                                     "[EDIT] {} | {total_ms}ms (stt {stt_ms}ms, llm {llm_ms}ms) via {method}\n       -> {transformed}",
                                                     plan.detail_label()
@@ -1269,7 +1293,7 @@ async fn run_daemon(
                                                 });
                                                 ("pasted".to_string(), plan.method_name(), None)
                                             }
-                                            InjectOutcome::BlockedByUipiFallbackClipboard => {
+                                            Ok(InjectOutcome::BlockedByUipiFallbackClipboard) => {
                                                 hud.set_state(HudState::Warning {
                                                     message: "Admin window — press Ctrl+V".to_string(),
                                                 });
@@ -1278,6 +1302,17 @@ async fn run_daemon(
                                                     plan.method_name(),
                                                     Some("Admin window — copied to clipboard instead".to_string()),
                                                 )
+                                            }
+                                            Err(e) => {
+                                                // The selection was not replaced; the edited text is kept below.
+                                                eprintln!(
+                                                    "[ERR]  {} paste failed ({e}); not pasted\n       -> {transformed}",
+                                                    plan.detail_label()
+                                                );
+                                                let (pill, note) =
+                                                    paste_failed_messages(cfg.general.history_limit > 0);
+                                                hud.set_state(HudState::Warning { message: pill });
+                                                ("failed".to_string(), plan.method_name(), Some(note))
                                             }
                                         }
                                     }
@@ -1310,12 +1345,12 @@ async fn run_daemon(
                                 continue;
                             }
 
-                            let exec = Win32ActionExecutor::execute(&plan, &active_ctx)?;
+                            let exec = Win32ActionExecutor::execute(&plan, &active_ctx);
                             let total_ms = t_all.elapsed().as_millis() as u64;
                             let (app, kind) = friendly_app_name(&active_ctx);
                             let words = plan.payload.split_whitespace().count();
                             let (outcome_str, method_str, note) = match exec {
-                                ActionOutcome::Executed { method } => {
+                                Ok(ActionOutcome::Executed { method }) => {
                                     println!(
                                         "[PLUG] {} | {total_ms}ms (stt {stt_ms}ms) via {method}\n       -> {}",
                                         plan.detail_label(),
@@ -1326,7 +1361,7 @@ async fn run_daemon(
                                     });
                                     ("pasted".to_string(), method, None)
                                 }
-                                ActionOutcome::ForegroundChangedFallbackClipboard => {
+                                Ok(ActionOutcome::ForegroundChangedFallbackClipboard) => {
                                     println!(
                                         "[WARN] Window changed before plugin action; payload copied to clipboard."
                                     );
@@ -1339,7 +1374,7 @@ async fn run_daemon(
                                         Some("Window changed — copied to clipboard instead".to_string()),
                                     )
                                 }
-                                ActionOutcome::BlockedByUipiFallbackClipboard => {
+                                Ok(ActionOutcome::BlockedByUipiFallbackClipboard) => {
                                     hud.set_state(HudState::Warning {
                                         message: "Admin window — press Ctrl+V".to_string(),
                                     });
@@ -1348,6 +1383,18 @@ async fn run_daemon(
                                         plan.method_name(),
                                         Some("Admin window — copied to clipboard instead".to_string()),
                                     )
+                                }
+                                Err(e) => {
+                                    // Steps before the failed paste may already have run (e.g. `/` focused search).
+                                    eprintln!(
+                                        "[ERR]  {} action failed ({e}); not pasted\n       -> {}",
+                                        plan.detail_label(),
+                                        plan.payload
+                                    );
+                                    let (pill, note) =
+                                        paste_failed_messages(cfg.general.history_limit > 0);
+                                    hud.set_state(HudState::Warning { message: pill });
+                                    ("failed".to_string(), plan.method_name(), Some(note))
                                 }
                             };
 
@@ -1417,7 +1464,8 @@ async fn run_daemon(
                         let llm_ms = t_llm.elapsed().as_millis();
 
                         let auto_send = effective_auto_send(cfg.general.dictate_and_send, mode);
-                        let outcome = if active_ctx.kind == vaak_core::ports::TargetKind::TerminalWsl
+                        let outcome: Result<InjectOutcome> = if active_ctx.kind
+                            == vaak_core::ports::TargetKind::TerminalWsl
                             && active_ctx
                                 .wsl
                                 .as_ref()
@@ -1434,18 +1482,18 @@ async fn run_daemon(
                             )
                             .await;
                             match inject_res {
-                                Ok(Ok(Ok(method))) => InjectOutcome::Injected { method },
+                                Ok(Ok(Ok(method))) => Ok(InjectOutcome::Injected { method }),
                                 Ok(Ok(Err(e))) => {
                                     eprintln!("[WARN] WSL bridge inject failed ({e}); falling back to clipboard");
-                                    injector.inject(&final_text, &active_ctx, auto_send)?
+                                    injector.inject(&final_text, &active_ctx, auto_send)
                                 }
                                 _ => {
                                     eprintln!("[WARN] WSL bridge inject timed out; falling back to clipboard");
-                                    injector.inject(&final_text, &active_ctx, auto_send)?
+                                    injector.inject(&final_text, &active_ctx, auto_send)
                                 }
                             }
                         } else {
-                            injector.inject(&final_text, &active_ctx, auto_send)?
+                            injector.inject(&final_text, &active_ctx, auto_send)
                         };
                         let total_ms = t_all.elapsed().as_millis() as u64;
 
@@ -1457,7 +1505,7 @@ async fn run_daemon(
                         let words = final_text.split_whitespace().count();
 
                         let (outcome_str, method_str, note) = match &outcome {
-                            InjectOutcome::Injected { method } => {
+                            Ok(InjectOutcome::Injected { method }) => {
                                 println!(
                                     "[DONE] {badge} · {} | {total_ms}ms (stt {stt_ms}ms, llm {llm_ms}ms) via {method}\n       -> {final_text}",
                                     mode.label
@@ -1467,7 +1515,7 @@ async fn run_daemon(
                                 });
                                 ("pasted".to_string(), method.clone(), None)
                             }
-                            InjectOutcome::BlockedByUipiFallbackClipboard => {
+                            Ok(InjectOutcome::BlockedByUipiFallbackClipboard) => {
                                 println!(
                                     "[WARN] Target window is elevated (Admin/UIPI). Transcript copied — press Ctrl+V / Ctrl+Shift+V.\n       -> {final_text}"
                                 );
@@ -1478,6 +1526,20 @@ async fn run_daemon(
                                     "clipboard".to_string(),
                                     "clipboard_uipi_fallback".to_string(),
                                     Some("Admin window — copied to clipboard instead".to_string()),
+                                )
+                            }
+                            Err(e) => {
+                                eprintln!(
+                                    "[ERR]  {badge} · {} paste failed ({e}); not pasted\n       -> {final_text}",
+                                    mode.label
+                                );
+                                let (pill, note) =
+                                    paste_failed_messages(cfg.general.history_limit > 0);
+                                hud.set_state(HudState::Warning { message: pill });
+                                (
+                                    "failed".to_string(),
+                                    "clipboard_unavailable".to_string(),
+                                    Some(note),
                                 )
                             }
                         };

@@ -106,6 +106,11 @@ pub struct LlmConfig {
     pub ctx_size: u32,
     pub port: u16,
     pub bypass_max_words: usize,
+    /// When false (default), everyday dictation (prose / agent-light) uses pure Whisper + Tier-0
+    /// for maximum fidelity & speed, while on-demand AI actions (selection editing, Structured Prompt,
+    /// shell-translate) still use the configured LLM.
+    #[serde(default)]
+    pub apply_to_dictation: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

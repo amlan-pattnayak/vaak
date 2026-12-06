@@ -140,9 +140,9 @@ const MODELS: ModelSettings = {
     ],
   },
   cleanup: {
-    provider: "none", skipUnderWords: 5,
+    provider: "none", skipUnderWords: 5, applyToDictation: false,
     local: { id: "qwen3-1.7b", name: "Qwen3 1.7B", file: "Qwen3-1.7B-Q4_K_M.gguf", sizeMb: 1107, state: "ready",
-      note: "Runs on this PC. Each dictation takes a little longer." },
+      note: "Runs on this PC. Used for selection edits, Structured prompts, and optional dictation clean-up." },
   },
   idleUnloadMin: 15,
 };

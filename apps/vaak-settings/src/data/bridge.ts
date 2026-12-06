@@ -123,7 +123,13 @@ export type ModelFile = {
 };
 export type ModelSettings = {
   speech: { chosen: string; options: ModelFile[]; language: string };
-  cleanup: { provider: "none" | "local" | "groq"; local: ModelFile; skipUnderWords: number };
+  cleanup: {
+    provider: "none" | "local" | "groq";
+    local: ModelFile;
+    skipUnderWords: number;
+    /** When false (default), normal dictation stays pure Whisper + Tier-0; AI model runs only on demand. */
+    applyToDictation: boolean;
+  };
   /** Free the graphics memory after this many idle minutes (0 = never). */
   idleUnloadMin: number;
 };

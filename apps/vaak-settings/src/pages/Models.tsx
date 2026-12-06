@@ -2,7 +2,7 @@
 // row (radio); one that isn't downloaded offers Download in its row instead. Groq is the one cloud choice and is
 // always marked in the cloud colour; it needs a key from Privacy & cloud first.
 import { useRef, useState } from "react";
-import { ArrowRight, ChevronDown, Cpu, Download, Gauge, Languages, Scissors, SlidersHorizontal, Sparkles, Timer } from "lucide-react";
+import { ArrowRight, ChevronDown, Cpu, Download, Gauge, Languages, Scissors, SlidersHorizontal, Sparkles, Timer, WandSparkles } from "lucide-react";
 import { useBridge, type ModelFile, type ModelSettings } from "@/data";
 import { useLoad } from "@/lib/use";
 import { Group, PageHeader, Row } from "@/components/rows";
@@ -11,6 +11,7 @@ import { Choice } from "@/components/choice";
 import { Collapse } from "@/components/collapse";
 import { GpuBar, gb } from "@/components/meters-status";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { Switch } from "@/components/ui/switch";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { PageId } from "@/components/shell";
@@ -64,11 +65,14 @@ export function Models({ go }: { go: (p: PageId) => void }) {
             <Sparkles className="size-3.5 text-muted-foreground" strokeWidth={1.8} />
             <span className="pipeline-val">
               {m.cleanup.provider === "none"
-                ? "Clean-up off"
+                ? "AI off"
                 : m.cleanup.provider === "groq"
                   ? <span className="text-cloud">Groq · Llama 3.1 8B</span>
                   : m.cleanup.local.name}
             </span>
+            {m.cleanup.provider !== "none" && (
+              <span className="hw-chip">{m.cleanup.applyToDictation ? "All dictation" : "On-demand"}</span>
+            )}
           </span>
           {status.gpu && (
             <>
@@ -113,14 +117,17 @@ export function Models({ go }: { go: (p: PageId) => void }) {
             onChange={(v) => save({ ...m, speech: { ...m.speech, language: v } })} />} />
       </Group>
 
-      <Group label="Clean-up" note="Clean-up removes filler words, fixes punctuation and follows each mode's instructions. Raw mode never uses it.">
+      <Group
+        label="AI model (edits & clean-up)"
+        note="Powers on-demand actions (selection editing like “make this concise” / “explain this”, Right Alt + Shift Structured prompts, and Shell mode). Everyday dictation stays pure Whisper + Dictionary unless you opt in below."
+      >
         <RadioGroup value={m.cleanup.provider} onValueChange={(v) => save({ ...m, cleanup: { ...m.cleanup, provider: v as ModelSettings["cleanup"]["provider"] } })}
-          className="gap-0" aria-label="Clean-up">
+          className="gap-0" aria-label="AI model">
           <label className="row radio-row">
             <RadioGroupItem value="none" aria-label="Off" />
             <span className="flex min-w-0 flex-1 flex-col gap-0.5">
               <span className="row-title">Off</span>
-              <span className="row-sub">The quickest. Filler words are still removed and your dictionary still applies.</span>
+              <span className="row-sub">Pure Whisper + Dictionary only. Filler words are still removed; selection edits are disabled.</span>
             </span>
           </label>
           <label className="row radio-row" data-disabled={m.cleanup.local.state !== "ready" || undefined}>
@@ -139,11 +146,25 @@ export function Models({ go }: { go: (p: PageId) => void }) {
             <RadioGroupItem value="groq" disabled={!privacy.groq.keySaved} aria-label="Groq" />
             <span className="flex min-w-0 flex-1 flex-col gap-0.5">
               <span className="row-title"><span className="text-cloud">Groq</span> · Llama 3.1 8B</span>
-              <span className="row-sub">{privacy.groq.keySaved ? "Your text goes to Groq to be tidied, with your key. Quick, and it frees graphics memory." : "Needs your Groq key first. Your text would go to Groq to be tidied."}</span>
+              <span className="row-sub">{privacy.groq.keySaved ? "Sharper & faster for selection edits and structured prompts, using your key. Frees local graphics memory." : "Needs your Groq key first. Your text would go to Groq for edits and structured modes."}</span>
             </span>
             {!privacy.groq.keySaved && <Button variant="outline" size="sm" onClick={() => go("privacy")}>Add a key</Button>}
           </label>
         </RadioGroup>
+        {m.cleanup.provider !== "none" && (
+          <Row
+            icon={WandSparkles}
+            title="Also rewrite everyday dictation"
+            sub="Off (recommended): normal Prose dictation stays pure Whisper + Dictionary (~450 ms, zero paraphrasing). Selection edits and Right Alt + Shift still use the AI model on demand."
+            control={
+              <Switch
+                checked={m.cleanup.applyToDictation}
+                onCheckedChange={(checked) => save({ ...m, cleanup: { ...m.cleanup, applyToDictation: checked } })}
+                aria-label="Also rewrite everyday dictation"
+              />
+            }
+          />
+        )}
       </Group>
 
       <Group label="Advanced tuning">

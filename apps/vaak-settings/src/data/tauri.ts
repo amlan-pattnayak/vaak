@@ -62,6 +62,7 @@ type RustConfig = {
     ctx_size: number;
     port: number;
     bypass_max_words: number;
+    apply_to_dictation?: boolean;
   };
   byok: {
     groq: {
@@ -462,6 +463,7 @@ export function createTauriBridge(): Bridge {
             note: "Optional local clean-up model.",
           },
           skipUnderWords: cfg.llm.bypass_max_words,
+          applyToDictation: Boolean(cfg.llm.apply_to_dictation),
         },
         idleUnloadMin: cfg.general.idle_unload_minutes,
       };
@@ -472,6 +474,7 @@ export function createTauriBridge(): Bridge {
       cfg.stt.language = v.speech.language;
       cfg.llm.provider = v.cleanup.provider;
       cfg.llm.bypass_max_words = v.cleanup.skipUnderWords;
+      cfg.llm.apply_to_dictation = v.cleanup.applyToDictation;
       cfg.general.idle_unload_minutes = v.idleUnloadMin;
       await saveConfig(cfg);
     },

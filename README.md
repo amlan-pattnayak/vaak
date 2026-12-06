@@ -4,6 +4,7 @@ Developer-first, local-first voice dictation, voice editing, and contextual comm
 
 ## Documentation
 
+- **Agent Handoff & Onboarding:** [`docs/HANDOFF.md`](docs/HANDOFF.md)
 - **Technical Architecture (for engineers & architects):** [`docs/TECHNICAL_ARCHITECTURE.md`](docs/TECHNICAL_ARCHITECTURE.md)
 - **Product Vision & Positioning:** [`docs/PRODUCT_VISION.md`](docs/PRODUCT_VISION.md)
 - **User Help & Feature Reference:** [`docs/HELP.md`](docs/HELP.md)

@@ -1,16 +1,24 @@
-// Dictionary: teach vaak the names, local places, and software terms you use — including recording 1–3 spoken
-// pronunciation samples so vaak discovers what Whisper actually mishears and auto-maps them into Corrections,
-// plus a live sentence check against your active dictionary.
-import { useRef, useState } from "react";
-import { ArrowRight, Check, Mic, Play, Search, X } from "lucide-react";
+// Dictionary: one unified list of your custom words. Each word row holds its Whisper priming entry,
+// 1–3 voice calibration samples, and auto-learned or manual mishearings — all in one place.
+import { useMemo, useState } from "react";
+import { ArrowRight, Check, ChevronDown, Mic, Play, Plus, Search, X } from "lucide-react";
 import { useBridge, type DictionarySettings } from "@/data";
 import { useLoad } from "@/lib/use";
+import { Collapse } from "@/components/collapse";
 import { Group, PageHeader } from "@/components/rows";
 import { PageSkeleton } from "@/components/skeleton";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
-type SampleResult = { id: number; heard: string; key: string; matched: boolean };
+type WordEntry = {
+  /** Canonical spelling shown to the user and written by vaak. */
+  word: string;
+  key: string;
+  inTerms: boolean;
+  /** Lowercased Whisper mishearings that map to this word. */
+  variants: string[];
+};
+
 type VerifyResult = { raw: string; corrected: string };
 
 const MAX_SAMPLES = 3;
@@ -20,108 +28,140 @@ export function Dictionary() {
   const [d, setD] = useLoad((x) => x.dictionary());
   const [status] = useLoad((x) => x.status());
 
-  const teachInputRef = useRef<HTMLInputElement>(null);
-  const nextSampleId = useRef(1);
+  const [newWord, setNewWord] = useState("");
+  const [filter, setFilter] = useState("");
+  const [openKey, setOpenKey] = useState<string | null>(null);
 
-  const [teachWord, setTeachWord] = useState("");
-  const [recording, setRecording] = useState(false);
-  const [samples, setSamples] = useState<SampleResult[]>([]);
+  // Per-word voice calibration session state (keyed by word.toLowerCase()).
+  const [recordingKey, setRecordingKey] = useState<string | null>(null);
+  const [sampleCounts, setSampleCounts] = useState<Record<string, number>>({});
+  const [lastHeard, setLastHeard] = useState<Record<string, { heard: string; matched: boolean }>>({});
   const [sampleError, setSampleError] = useState<string | null>(null);
 
+  // Inline manual mishearing input inside the currently open row.
+  const [manualHeard, setManualHeard] = useState("");
+
+  // Live sentence test.
   const [verifying, setVerifying] = useState(false);
   const [verifyResult, setVerifyResult] = useState<VerifyResult | null>(null);
   const [verifyError, setVerifyError] = useState<string | null>(null);
 
-  const [word, setWord] = useState("");
-  const [heard, setHeard] = useState("");
-  const [written, setWritten] = useState("");
-  const [fixQuery, setFixQuery] = useState("");
   const [showPrompt, setShowPrompt] = useState(false);
 
-  if (!d || !status) return <PageSkeleton title="Dictionary" groups={[1, 1, 4]} />;
+  // Merge d.terms + d.corrections into one unified list grouped by canonical word.
+  const entries = useMemo<WordEntry[]>(() => {
+    if (!d) return [];
+    const byKey = new Map<string, WordEntry>();
+    for (const term of d.terms) {
+      const key = term.toLowerCase();
+      if (!byKey.has(key)) {
+        byKey.set(key, { word: term, key, inTerms: true, variants: [] });
+      }
+    }
+    for (const c of d.corrections) {
+      const key = c.written.toLowerCase();
+      const existing = byKey.get(key);
+      if (existing) {
+        if (!existing.variants.includes(c.heard)) existing.variants.push(c.heard);
+      } else {
+        byKey.set(key, { word: c.written, key, inTerms: false, variants: [c.heard] });
+      }
+    }
+    return Array.from(byKey.values());
+  }, [d]);
+
+  if (!d || !status) return <PageSkeleton title="Dictionary" groups={[1, 4]} />;
 
   const save = (next: DictionarySettings) => {
     setD(next);
     b.setDictionary(next);
   };
-  const has = (w: string) => d.terms.some((t) => t.toLowerCase() === w.trim().toLowerCase());
-  const busy = recording || verifying;
 
-  const addWord = () => {
-    const w = word.trim();
-    if (!w || has(w)) return;
-    save({ ...d, terms: [...d.terms, w] });
-    setWord("");
+  const busy = recordingKey !== null || verifying;
+
+  const ensureWordExists = (raw: string): { word: string; key: string; next: DictionarySettings } | null => {
+    const clean = raw.trim();
+    if (!clean) return null;
+    const key = clean.toLowerCase();
+    const existingTerm = d.terms.find((t) => t.toLowerCase() === key);
+    if (existingTerm) {
+      return { word: existingTerm, key, next: d };
+    }
+    const next: DictionarySettings = { ...d, terms: [clean, ...d.terms] };
+    save(next);
+    return { word: clean, key, next };
   };
 
-  const addFix = () => {
-    const h = heard.trim().toLowerCase();
-    const w = written.trim();
-    if (!h || !w) return;
-    save({ ...d, corrections: [{ heard: h, written: w }, ...d.corrections.filter((c) => c.heard !== h)] });
-    setHeard("");
-    setWritten("");
-  };
-
-  const startCalibrateTerm = (term: string) => {
-    setTeachWord(term);
-    setSamples([]);
+  const handleAdd = (andTeach: boolean) => {
+    const res = ensureWordExists(newWord);
+    if (!res) return;
+    setNewWord("");
+    setOpenKey(res.key);
+    setManualHeard("");
     setSampleError(null);
-    setVerifyResult(null);
-    setVerifyError(null);
-    teachInputRef.current?.focus();
-    teachInputRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+    if (andTeach && status.running && !busy) {
+      void recordSampleFor(res.word, res.key, res.next);
+    }
   };
 
-  const recordSample = async () => {
-    const target = teachWord.trim();
-    if (!target || busy || !status.running || samples.length >= MAX_SAMPLES) return;
-    setRecording(true);
+  const recordSampleFor = async (target: string, key: string, baseDict: DictionarySettings = d) => {
+    if (busy || !status.running) return;
+    const prevCount = sampleCounts[key] ?? 0;
+    setOpenKey(key);
+    setRecordingKey(key);
     setSampleError(null);
     setVerifyResult(null);
     setVerifyError(null);
     try {
       const { heard: rawHeard } = await b.recordPronunciationSample(target);
       const cleanHeard = rawHeard.trim();
-      const key = cleanHeard.toLowerCase();
-      const matched = key === target.toLowerCase();
-      const id = nextSampleId.current++;
-      setSamples((prev) => [...prev, { id, heard: cleanHeard, key, matched }]);
+      const heardKey = cleanHeard.toLowerCase();
+      const matched = heardKey === key;
 
-      // Always ensure the target word is in Whisper's prime list.
-      let nextTerms = d.terms;
-      if (!d.terms.some((t) => t.toLowerCase() === target.toLowerCase())) {
-        nextTerms = [...d.terms, target];
+      setSampleCounts((prev) => ({ ...prev, [key]: Math.min(MAX_SAMPLES, prevCount + 1) }));
+      setLastHeard((prev) => ({ ...prev, [key]: { heard: cleanHeard, matched } }));
+
+      let nextTerms = baseDict.terms;
+      if (!baseDict.terms.some((t) => t.toLowerCase() === key)) {
+        nextTerms = [target, ...baseDict.terms];
       }
-
-      // If Whisper misheard it, automatically add a deterministic phonetic_map rule.
-      let nextCorrections = d.corrections;
-      if (!matched && key) {
+      let nextCorrections = baseDict.corrections;
+      if (!matched && heardKey) {
         nextCorrections = [
-          { heard: key, written: target },
-          ...d.corrections.filter((c) => c.heard !== key),
+          { heard: heardKey, written: target },
+          ...baseDict.corrections.filter((c) => c.heard !== heardKey),
         ];
       }
       save({ terms: nextTerms, corrections: nextCorrections });
     } catch (e) {
       setSampleError(e instanceof Error ? e.message : String(e));
     } finally {
-      setRecording(false);
+      setRecordingKey(null);
     }
   };
 
-  const removeSample = (sample: SampleResult) => {
-    const remaining = samples.filter((s) => s.id !== sample.id);
-    setSamples(remaining);
-    // Only remove the learned correction if no other recorded sample shares that same heard key.
-    if (!sample.matched && !remaining.some((s) => s.key === sample.key)) {
-      save({
-        ...d,
-        corrections: d.corrections.filter(
-          (c) => !(c.heard === sample.key && c.written.toLowerCase() === teachWord.trim().toLowerCase()),
-        ),
-      });
-    }
+  const addVariant = (entry: WordEntry) => {
+    const h = manualHeard.trim().toLowerCase();
+    if (!h || h === entry.key) return;
+    const nextCorrections = [
+      { heard: h, written: entry.word },
+      ...d.corrections.filter((c) => c.heard !== h),
+    ];
+    const nextTerms = entry.inTerms ? d.terms : [entry.word, ...d.terms];
+    save({ terms: nextTerms, corrections: nextCorrections });
+    setManualHeard("");
+  };
+
+  const removeVariant = (heard: string) => {
+    save({ ...d, corrections: d.corrections.filter((c) => c.heard !== heard) });
+  };
+
+  const removeWord = (entry: WordEntry) => {
+    save({
+      terms: d.terms.filter((t) => t.toLowerCase() !== entry.key),
+      corrections: d.corrections.filter((c) => c.written.toLowerCase() !== entry.key),
+    });
+    if (openKey === entry.key) setOpenKey(null);
   };
 
   const runVerifySentence = async () => {
@@ -138,180 +178,86 @@ export function Dictionary() {
     }
   };
 
-  const learnedVariants = new Set(samples.filter((s) => !s.matched && s.key).map((s) => s.key)).size;
-  const rulesByTerm = new Map<string, number>();
-  for (const c of d.corrections) {
-    const k = c.written.toLowerCase();
-    rulesByTerm.set(k, (rulesByTerm.get(k) ?? 0) + 1);
-  }
-
-  const trimmedFixQuery = fixQuery.trim().toLowerCase();
-  const visibleCorrections = trimmedFixQuery
-    ? d.corrections.filter(
-        (c) => c.heard.toLowerCase().includes(trimmedFixQuery) || c.written.toLowerCase().includes(trimmedFixQuery),
+  const q = filter.trim().toLowerCase();
+  const visibleEntries = q
+    ? entries.filter(
+        (e) => e.key.includes(q) || e.variants.some((v) => v.includes(q)),
       )
-    : d.corrections;
+    : entries;
 
-  const targetLower = teachWord.trim().toLowerCase();
   const verifyChanged =
-    verifyResult !== null && verifyResult.raw.trim().toLowerCase() !== verifyResult.corrected.trim().toLowerCase();
-  const verifyMatchedTarget =
-    verifyResult !== null && !!targetLower && verifyResult.corrected.toLowerCase().includes(targetLower);
+    verifyResult !== null &&
+    verifyResult.raw.trim().toLowerCase() !== verifyResult.corrected.trim().toLowerCase();
 
   return (
     <>
       <PageHeader
         title="Dictionary"
-        sub="Teach vaak local place names, your own name, and technical terms. Both lists apply in every mode."
+        sub="Add names, local places, and technical terms. Teach how you pronounce them so vaak gets them right in every mode."
       />
 
       <Group
-        label="Teach a word by voice"
-        note="Say the word out loud 2–3 times at your normal pace. vaak auto-stops when you finish, learns how Whisper mishears you, and maps those variants in Tier-0 with zero LLM delay."
+        label="Add a word"
+        note="Add a word and optionally record 1–3 voice samples. vaak learns how Whisper hears you and fixes it automatically."
       >
         <div className="row-wrap px-3">
-          <div className="flex flex-wrap items-center gap-2 py-3">
+          <form
+            className="flex flex-wrap items-center gap-2 py-3"
+            onSubmit={(e) => {
+              e.preventDefault();
+              handleAdd(false);
+            }}
+          >
             <Input
-              ref={teachInputRef}
-              value={teachWord}
-              onChange={(e) => {
-                setTeachWord(e.target.value);
-                setSamples([]);
-                setSampleError(null);
-                setVerifyResult(null);
-                setVerifyError(null);
-              }}
+              value={newWord}
+              onChange={(e) => setNewWord(e.target.value)}
               placeholder="Word or name, e.g. Koramangala, herdr, your name"
-              aria-label="Word to teach by voice"
+              aria-label="Add a word to dictionary"
               className="min-w-[220px] flex-1"
             />
+            <Button type="submit" variant="outline" size="sm" disabled={!newWord.trim() || busy}>
+              <Plus className="size-3.5" strokeWidth={2} />
+              Add
+            </Button>
             <Button
+              type="button"
               size="sm"
-              disabled={!teachWord.trim() || busy || !status.running || samples.length >= MAX_SAMPLES}
-              onClick={recordSample}
+              disabled={!newWord.trim() || busy || !status.running}
+              onClick={() => handleAdd(true)}
             >
               <Mic className="size-3.5" strokeWidth={2} />
-              {recording
-                ? "Listening…"
-                : samples.length === 0
-                  ? "Record sample 1 of 3"
-                  : samples.length < MAX_SAMPLES
-                    ? `Record sample ${samples.length + 1} of 3`
-                    : "3 of 3 recorded"}
+              Add &amp; teach
             </Button>
-            {(samples.length > 0 || d.corrections.length > 0) && (
+            {entries.length > 0 && (
               <Button
-                variant="outline"
+                type="button"
+                variant="ghost"
                 size="sm"
                 disabled={busy || !status.running}
                 onClick={runVerifySentence}
               >
                 <Play className="size-3.5" strokeWidth={2} />
-                {verifying ? "Listening…" : "Test in a sentence"}
+                {verifying ? "Listening…" : "Test sentence"}
               </Button>
             )}
-            {(samples.length > 0 || verifyResult) && (
-              <Button
-                variant="ghost"
-                size="sm"
-                disabled={busy}
-                onClick={() => {
-                  setTeachWord("");
-                  setSamples([]);
-                  setSampleError(null);
-                  setVerifyResult(null);
-                  setVerifyError(null);
-                }}
-              >
-                Done
-              </Button>
-            )}
-          </div>
-
-          {teachWord.trim() && (
-            <div className="cal-progress" aria-label={`${samples.length} of ${MAX_SAMPLES} voice samples recorded`}>
-              {Array.from({ length: MAX_SAMPLES }, (_, idx) => {
-                const done = idx < samples.length;
-                const active = recording && idx === samples.length;
-                return (
-                  <span
-                    key={idx}
-                    className={`cal-step${done ? " cal-step-done" : active ? " cal-step-live" : ""}`}
-                  />
-                );
-              })}
-              <span className="text-[11.5px] text-muted-foreground">
-                {samples.length === 0
-                  ? "Record 2–3 samples for best accuracy"
-                  : samples.length < MAX_SAMPLES
-                    ? `${samples.length} of ${MAX_SAMPLES} recorded — another sample catches alternate pronunciations`
-                    : "Calibration complete"}
-              </span>
-            </div>
-          )}
+          </form>
 
           {!status.running && (
             <p className="pb-3 text-xs text-muted-foreground">
-              Start vaak to record pronunciation samples. You can still add words and corrections manually below.
+              Start vaak to teach pronunciations by voice or test a sentence. You can still add words and mishearings below.
             </p>
-          )}
-
-          {recording && (
-            <div className="cal-box">
-              <span className="inline-flex items-center gap-2 text-xs text-foreground">
-                <span className="cal-dot-live" aria-hidden />
-                Say <strong>“{teachWord.trim()}”</strong> clearly — stops automatically once you finish…
-              </span>
-            </div>
           )}
 
           {verifying && (
             <div className="cal-box">
               <span className="inline-flex items-center gap-2 text-xs text-foreground">
                 <span className="cal-dot-live" aria-hidden />
-                Say a short sentence{teachWord.trim() ? <> using <strong>“{teachWord.trim()}”</strong></> : ""}…
+                Say a short sentence using any word from your dictionary — stops automatically when you finish…
               </span>
             </div>
           )}
 
-          {sampleError && <p className="pb-3 text-xs text-muted-foreground">{sampleError}</p>}
           {verifyError && <p className="pb-3 text-xs text-muted-foreground">{verifyError}</p>}
-
-          {samples.length > 0 && (
-            <div className="cal-box">
-              <div className="cal-samples">
-                {samples.map((s) => (
-                  <span key={s.id} className="cal-chip">
-                    {s.matched ? (
-                      <>
-                        <Check className="size-3.5 text-[var(--vaak-level)]" strokeWidth={2.4} />
-                        Heard “{s.heard}” — matched
-                      </>
-                    ) : (
-                      <>
-                        <span className="cal-dot-ok" aria-hidden />
-                        Heard “{s.heard}” → <strong>{teachWord.trim()}</strong>
-                      </>
-                    )}
-                    <button
-                      type="button"
-                      className="cal-chip-x"
-                      aria-label={`Remove sample ${s.heard}`}
-                      onClick={() => removeSample(s)}
-                    >
-                      <X className="size-3" strokeWidth={2.2} />
-                    </button>
-                  </span>
-                ))}
-              </div>
-              <p className="text-xs text-muted-foreground">
-                Added “{teachWord.trim()}” to Words to expect
-                {learnedVariants > 0
-                  ? ` and learned ${learnedVariants} pronunciation ${learnedVariants === 1 ? "rule" : "rules"} in Corrections below.`
-                  : " — Whisper already hears it accurately."}
-              </p>
-            </div>
-          )}
 
           {verifyResult && (
             <div className="cal-box">
@@ -322,11 +268,12 @@ export function Dictionary() {
                 </div>
                 <ArrowRight className="mt-4 size-3.5 text-subtle-foreground" strokeWidth={1.8} />
                 <div>
-                  <span className="mode-example-label flex items-center gap-1.5">
-                    vaak wrote
-                    {(verifyChanged || verifyMatchedTarget) && (
-                      <Check className="size-3 text-[var(--vaak-level)]" strokeWidth={2.6} />
-                    )}
+                  <span className="mode-example-label-row">
+                    <span>vaak wrote</span>
+                    <Check
+                      className={`size-3.5 ${verifyChanged ? "text-[var(--vaak-level)]" : "text-subtle-foreground"}`}
+                      strokeWidth={2.5}
+                    />
                   </span>
                   <span className="mode-example-out">{verifyResult.corrected}</span>
                 </div>
@@ -337,88 +284,225 @@ export function Dictionary() {
       </Group>
 
       <Group
-        label="Words to expect"
-        note="Short lists work best: the names Whisper spells wrong, not every word you know. Click any word to voice-calibrate it."
+        label={`Your words${entries.length ? ` (${entries.length})` : ""}`}
+        note="Click any word to record voice samples or manage the mishearings vaak automatically fixes."
       >
-        <div className="term-field">
-          {d.terms.map((t) => {
-            const count = rulesByTerm.get(t.toLowerCase()) ?? 0;
-            return (
-              <span key={t} className="term">
-                <button
-                  type="button"
-                  className="term-calibrate"
-                  title={`Calibrate pronunciation for ${t}`}
-                  onClick={() => startCalibrateTerm(t)}
-                >
-                  <span>{t}</span>
-                  {count > 0 && <span className="term-badge">{count}</span>}
-                </button>
-                <button
-                  type="button"
-                  className="term-remove"
-                  aria-label={`Remove ${t}`}
-                  onClick={() => save({ ...d, terms: d.terms.filter((x) => x !== t) })}
-                >
-                  <X className="size-3" strokeWidth={2.2} />
-                </button>
-              </span>
-            );
-          })}
-          <form className="term-add" onSubmit={(e) => { e.preventDefault(); addWord(); }}>
-            <input
-              value={word}
-              onChange={(e) => setWord(e.target.value)}
-              placeholder={d.terms.length ? "Add a word and press Enter" : "Add a word, like a product or a person's name"}
-              aria-label="Add a word"
-            />
-          </form>
-        </div>
-      </Group>
-      {has(word) && word.trim() && <p className="group-note">“{word.trim()}” is already in the list.</p>}
-      <div className="disclose">
-        <button type="button" className="text-btn -ml-2 text-muted-foreground" aria-expanded={showPrompt} onClick={() => setShowPrompt(!showPrompt)}>
-          {showPrompt ? "Hide" : "Show"} what Whisper is told before each dictation
-        </button>
-        {showPrompt && <blockquote className="prompt-quote">{b.whisperPrompt(d.terms) || "Nothing: the list is empty."}</blockquote>}
-      </div>
-
-      <Group
-        label={`Corrections${d.corrections.length ? ` (${d.corrections.length})` : ""}`}
-        note="Applied in a single longest-match-first pass after speech to text. Matching ignores capitals and spaces vs hyphens."
-      >
-        {d.corrections.length > 6 && (
+        {entries.length > 6 && (
           <div className="px-3 pt-2.5 pb-1">
             <div className="relative">
-              <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-subtle-foreground" strokeWidth={1.8} />
+              <Search
+                className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-subtle-foreground"
+                strokeWidth={1.8}
+              />
               <Input
-                value={fixQuery}
-                onChange={(e) => setFixQuery(e.target.value)}
-                placeholder="Filter corrections…"
-                aria-label="Filter corrections"
+                value={filter}
+                onChange={(e) => setFilter(e.target.value)}
+                placeholder="Filter words or mishearings…"
+                aria-label="Filter dictionary"
                 className="h-8 pl-8 text-xs"
               />
             </div>
           </div>
         )}
-        <div className="fix-row fix-head" aria-hidden><span>When Whisper writes</span><span /><span>vaak writes</span><span /></div>
-        <form className="fix-row fix-add" onSubmit={(e) => { e.preventDefault(); addFix(); }}>
-          <Input value={heard} onChange={(e) => setHeard(e.target.value)} placeholder="kora mangala" aria-label="When Whisper writes" />
-          <ArrowRight className="size-4 text-subtle-foreground" strokeWidth={1.8} />
-          <Input value={written} onChange={(e) => setWritten(e.target.value)} placeholder="Koramangala" aria-label="vaak writes" />
-          <Button type="submit" variant="outline" size="sm" disabled={!heard.trim() || !written.trim()}>Add</Button>
-        </form>
-        {visibleCorrections.map((c) => (
-          <div key={c.heard} className="fix-row">
-            <span className="fix-heard">{c.heard}</span>
-            <ArrowRight className="size-4 text-subtle-foreground" strokeWidth={1.8} />
-            <span className="fix-written">{c.written}</span>
-            <button type="button" className="icon-btn" aria-label={`Remove ${c.heard}`} onClick={() => save({ ...d, corrections: d.corrections.filter((x) => x !== c) })}>
-              <X className="size-4" strokeWidth={1.8} />
-            </button>
+
+        {visibleEntries.length === 0 ? (
+          <div className="px-3 py-4 text-xs text-muted-foreground">
+            {entries.length === 0
+              ? "No custom words yet. Add a word above to get started."
+              : "No words match that filter."}
           </div>
-        ))}
+        ) : (
+          <div className="rows-flush">
+            {visibleEntries.map((entry) => {
+              const isOpen = openKey === entry.key;
+              const isRecording = recordingKey === entry.key;
+              const count = sampleCounts[entry.key] ?? 0;
+              const heardInfo = lastHeard[entry.key];
+
+              return (
+                <div key={entry.key} className={`drow ${isOpen ? "drow-open" : ""}`}>
+                  <div className="dict-row-head">
+                    <button
+                      type="button"
+                      className="dict-row-trigger"
+                      aria-expanded={isOpen}
+                      onClick={() => {
+                        setOpenKey(isOpen ? null : entry.key);
+                        setManualHeard("");
+                        setSampleError(null);
+                      }}
+                    >
+                      <div className="min-w-0 flex-1 text-left">
+                        <div className="flex items-center gap-2">
+                          <span className="text-[13.5px] font-medium text-foreground truncate">{entry.word}</span>
+                          {entry.variants.length > 0 && (
+                            <span className="term-badge">
+                              {entry.variants.length} {entry.variants.length === 1 ? "fix" : "fixes"}
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-0.5 truncate text-xs text-muted-foreground">
+                          {entry.variants.length > 0
+                            ? `Fixes: ${entry.variants.join(", ")}`
+                            : "Primed in Whisper — click Teach if it still gets misheard"}
+                        </p>
+                      </div>
+                    </button>
+
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="h-7 px-2 text-xs"
+                        disabled={busy || !status.running}
+                        onClick={() => void recordSampleFor(entry.word, entry.key)}
+                      >
+                        <Mic className="size-3.5" strokeWidth={1.9} />
+                        {isRecording ? "Listening…" : "Teach"}
+                      </Button>
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        aria-label={`Remove ${entry.word}`}
+                        onClick={() => removeWord(entry)}
+                      >
+                        <X className="size-3.5" strokeWidth={1.9} />
+                      </button>
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        aria-label={isOpen ? `Collapse ${entry.word}` : `Expand ${entry.word}`}
+                        aria-expanded={isOpen}
+                        onClick={() => {
+                          setOpenKey(isOpen ? null : entry.key);
+                          setManualHeard("");
+                          setSampleError(null);
+                        }}
+                      >
+                        <ChevronDown className="row-chevron" strokeWidth={1.8} />
+                      </button>
+                    </div>
+                  </div>
+
+                  <Collapse open={isOpen}>
+                    <div className="dict-row-body">
+                      {/* Voice calibration strip */}
+                      <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5">
+                        <div className="flex items-center gap-2">
+                          <div className="flex items-center gap-1" aria-label={`${count} of ${MAX_SAMPLES} voice samples`}>
+                            {Array.from({ length: MAX_SAMPLES }, (_, idx) => {
+                              const done = idx < count;
+                              const active = isRecording && idx === count;
+                              return (
+                                <span
+                                  key={idx}
+                                  className={`cal-step${done ? " cal-step-done" : active ? " cal-step-live" : ""}`}
+                                />
+                              );
+                            })}
+                          </div>
+                          <span className="text-xs text-muted-foreground">
+                            {isRecording ? (
+                              <span className="inline-flex items-center gap-1.5 text-foreground">
+                                <span className="cal-dot-live" aria-hidden />
+                                Say <strong>“{entry.word}”</strong> clearly…
+                              </span>
+                            ) : heardInfo ? (
+                              heardInfo.matched ? (
+                                <span className="inline-flex items-center gap-1.5 text-foreground">
+                                  <Check className="size-3.5 text-[var(--vaak-level)]" strokeWidth={2.4} />
+                                  Whisper heard “{heardInfo.heard}” accurately
+                                </span>
+                              ) : (
+                                <>
+                                  Last sample heard “{heardInfo.heard}” → auto-fixed to <strong>{entry.word}</strong>
+                                </>
+                              )
+                            ) : (
+                              "Record 1–3 voice samples to catch how Whisper mishears this word"
+                            )}
+                          </span>
+                        </div>
+
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="h-7 text-xs"
+                          disabled={busy || !status.running}
+                          onClick={() => void recordSampleFor(entry.word, entry.key)}
+                        >
+                          <Mic className="size-3" strokeWidth={2} />
+                          {isRecording
+                            ? "Listening…"
+                            : count === 0
+                              ? "Record sample 1 of 3"
+                              : count < MAX_SAMPLES
+                                ? `Record sample ${count + 1} of 3`
+                                : "Record another sample"}
+                        </Button>
+                      </div>
+
+                      {sampleError && isOpen && (
+                        <p className="pb-2 text-xs text-muted-foreground">{sampleError}</p>
+                      )}
+
+                      {/* Mishearings list + inline manual add */}
+                      <div className="dict-variants">
+                        {entry.variants.map((v) => (
+                          <span key={v} className="cal-chip">
+                            <span className="cal-dot-ok" aria-hidden />
+                            <span>{v}</span>
+                            <button
+                              type="button"
+                              className="cal-chip-x"
+                              aria-label={`Remove mishearing ${v}`}
+                              onClick={() => removeVariant(v)}
+                            >
+                              <X className="size-3" strokeWidth={2.2} />
+                            </button>
+                          </span>
+                        ))}
+                        <form
+                          className="dict-variant-add"
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            addVariant(entry);
+                          }}
+                        >
+                          <input
+                            value={manualHeard}
+                            onChange={(e) => setManualHeard(e.target.value)}
+                            placeholder="+ Add mishearing and press Enter"
+                            aria-label={`Add mishearing for ${entry.word}`}
+                          />
+                        </form>
+                      </div>
+                    </div>
+                  </Collapse>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </Group>
+
+      <div className="disclose">
+        <button
+          type="button"
+          className="text-btn -ml-2 text-muted-foreground"
+          aria-expanded={showPrompt}
+          onClick={() => setShowPrompt(!showPrompt)}
+        >
+          {showPrompt ? "Hide" : "Show"} what Whisper is told before each dictation
+        </button>
+        {showPrompt && (
+          <blockquote className="prompt-quote">
+            {b.whisperPrompt(d.terms) || "Nothing: the list is empty."}
+          </blockquote>
+        )}
+      </div>
     </>
   );
 }

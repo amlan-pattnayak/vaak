@@ -445,8 +445,16 @@
 .mode-example { display: grid; grid-template-columns: minmax(0, 1fr) 16px minmax(0, 1fr); align-items: start; gap: 10px; padding: 10px 12px;
   border-radius: var(--gesso-radius-control); background: var(--gesso-raised); font-size: 12.5px; line-height: 1.5; }
 .mode-example-label { display: block; margin-bottom: 2px; font-size: 11px; font-weight: 500; color: var(--gesso-text-3); }
+.mode-example-label-row { display: inline-flex; align-items: center; gap: 5px; margin-bottom: 2px; font-size: 11px; font-weight: 500; color: var(--gesso-text-3); }
 .mode-example-said { color: var(--gesso-text-2); font-style: italic; }
 .mode-example-out { color: var(--gesso-text-1); font-weight: 500; }
+.dict-row-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 52px; padding: 8px 0; }
+.dict-row-trigger { display: flex; min-width: 0; flex: 1; align-items: center; text-align: left; cursor: pointer; }
+.dict-row-body { padding: 4px 0 14px; border-top: 1px solid var(--gesso-line); }
+.dict-variants { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding-top: 2px; }
+.dict-variant-add { flex: 1; min-width: 180px; }
+.dict-variant-add input { width: 100%; height: 28px; padding: 0 6px; background: transparent; font-size: 12.5px; color: var(--gesso-text-1); outline: none; }
+.dict-variant-add input::placeholder { color: var(--gesso-text-3); }
 .cal-box { display: flex; flex-direction: column; gap: 10px; padding: 12px 0 14px; border-top: 1px solid var(--gesso-line); }
 .cal-progress { display: flex; align-items: center; gap: 6px; padding-bottom: 10px; }
 .cal-step { width: 18px; height: 4px; border-radius: 2px; background: var(--gesso-fill-2); transition: background-color 180ms var(--spring); }

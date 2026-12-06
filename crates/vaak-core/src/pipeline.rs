@@ -38,6 +38,8 @@ pub fn format_target_badge(ctx: &TargetContext) -> String {
         match (mux, wsl.leaf_command.as_deref()) {
             (Some("tmux"), Some(leaf)) => return format!("WSL · tmux · {leaf}"),
             (Some("tmux"), None) => return "WSL · tmux".to_string(),
+            (Some("herdr"), Some(leaf)) => return format!("WSL · herdr · {leaf}"),
+            (Some("herdr"), None) => return "WSL · herdr".to_string(),
             (Some("zellij"), Some(leaf)) => return format!("WSL · zellij · {leaf}"),
             (Some("zellij"), None) => return "WSL · zellij".to_string(),
             (_, Some(leaf)) => {
@@ -178,6 +180,18 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(format_target_badge(&zellij_ctx), "WSL · zellij · nvim");
+
+        let herdr_ctx = TargetContext {
+            process_name: "rex.exe".into(),
+            wsl: Some(WslContext {
+                in_tmux: false,
+                multiplexer: Some("herdr".into()),
+                leaf_command: Some("agy".into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert_eq!(format_target_badge(&herdr_ctx), "WSL · herdr · agy");
 
         let direct_ctx = TargetContext {
             process_name: "rex.exe".into(),

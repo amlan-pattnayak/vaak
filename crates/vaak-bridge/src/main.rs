@@ -71,10 +71,14 @@ fn handle_request(req: BridgeRequest) -> BridgeResponse {
 }
 
 /// Queries the active Linux / WSL2 terminal context in priority order:
-/// 1. `tmux` (if an active tmux session is running)
-/// 2. `zellij` (if an active Zellij session is running)
-/// 3. Direct PTY shell / coding agent (works with Rex, Ghostty, WezTerm, Windows Terminal, and bare Linux)
+/// 1. `herdr` (native `herdr pane current` JSON API)
+/// 2. `tmux` (if an active tmux session is running)
+/// 3. `zellij` (if an active Zellij session is running)
+/// 4. Direct PTY shell / coding agent (works with Rex, Ghostty, WezTerm, Windows Terminal, and bare Linux)
 fn get_context() -> Result<WslContext> {
+    if let Some(ctx) = get_herdr_context() {
+        return Ok(ctx);
+    }
     if let Some(ctx) = get_tmux_context() {
         return Ok(ctx);
     }
@@ -85,6 +89,66 @@ fn get_context() -> Result<WslContext> {
         return Ok(ctx);
     }
     Ok(WslContext::default())
+}
+
+fn parse_herdr_pane_json(raw: &str) -> Option<(String, Option<String>, String)> {
+    let val: serde_json::Value = serde_json::from_str(raw.trim()).ok()?;
+    let pane = val.get("result")?.get("pane")?;
+    let pane_id = pane.get("pane_id")?.as_str()?.to_string();
+    let agent = pane
+        .get("agent")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .or_else(|| {
+            pane.get("terminal_title_stripped")
+                .and_then(|v| v.as_str())
+                .and_then(|t| t.split_whitespace().next())
+                .and_then(classify_script_arg)
+        });
+    let cwd = pane
+        .get("foreground_cwd")
+        .and_then(|v| v.as_str())
+        .or_else(|| pane.get("cwd").and_then(|v| v.as_str()))
+        .unwrap_or("")
+        .to_string();
+    Some((pane_id, agent, cwd))
+}
+
+fn get_herdr_context() -> Option<WslContext> {
+    // Check both `$HOME/.local/bin/herdr` and PATH `herdr` (wsl.exe non-login shells may not include ~/.local/bin).
+    let bin = std::env::var("HOME")
+        .ok()
+        .map(|h| format!("{h}/.local/bin/herdr"))
+        .filter(|p| Path::new(p).is_file())
+        .unwrap_or_else(|| "herdr".to_string());
+
+    let out = Command::new(&bin)
+        .args(["pane", "current"])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+
+    let (pane_id, agent, cwd) = parse_herdr_pane_json(&String::from_utf8_lossy(&out.stdout))?;
+    let (git_branch, repo_terms) = harvest_git_context(&cwd);
+    let leaf = agent.unwrap_or_else(|| "herdr".to_string());
+    let (nvim_socket, nvim_mode) = detect_nvim_for_process(0, &leaf, "");
+
+    Some(WslContext {
+        in_tmux: false,
+        multiplexer: Some("herdr".to_string()),
+        pane_id: Some(pane_id),
+        leaf_command: Some(leaf),
+        shell: Some("herdr".to_string()),
+        cwd: if cwd.is_empty() { None } else { Some(cwd) },
+        git_branch,
+        repo_terms,
+        nvim_socket,
+        nvim_mode,
+    })
 }
 
 fn get_tmux_context() -> Option<WslContext> {
@@ -226,6 +290,9 @@ fn get_direct_pty_context() -> Option<WslContext> {
                 continue;
             }
             let (leaf_pid, leaf_cmd) = find_leaf_process(pid).unwrap_or((pid, cmd.clone()));
+            if leaf_pid == my_pid || leaf_cmd.eq_ignore_ascii_case("vaak-bridge") {
+                continue;
+            }
             let cwd = std::fs::read_link(format!("/proc/{leaf_pid}/cwd"))
                 .or_else(|_| std::fs::read_link(format!("/proc/{pid}/cwd")))
                 .map(|p| p.to_string_lossy().to_string())
@@ -642,6 +709,15 @@ fn inject_text(params: &InjectParams) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_herdr_pane_current_json() {
+        let raw = r#"{"id":"cli:pane:current","result":{"pane":{"agent":"agy","cwd":"/home/user/vaak","foreground_cwd":"/home/user/vaak","pane_id":"w5:pAN","terminal_title_stripped":"agy --conversation=123"},"type":"pane_current"}}"#;
+        let (pane_id, agent, cwd) = parse_herdr_pane_json(raw).expect("valid herdr pane json");
+        assert_eq!(pane_id, "w5:pAN");
+        assert_eq!(agent.as_deref(), Some("agy"));
+        assert_eq!(cwd, "/home/user/vaak");
+    }
 
     #[test]
     fn parses_active_zellij_session_ignoring_exited() {

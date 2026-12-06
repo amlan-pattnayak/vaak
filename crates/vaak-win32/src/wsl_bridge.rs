@@ -65,13 +65,13 @@ impl WslBridgeClient {
         if !self.distro.trim().is_empty() {
             cmd.args(["-d", self.distro.trim()]);
         }
-        // Look up `vaak-bridge` in standard locations across any WSL distro (Ubuntu, Debian, Arch, etc.).
+        // Prefer user-local `~/.local/bin/vaak-bridge` first (no sudo needed to update), then system path.
         let mut child = cmd
             .args([
                 "--",
                 "sh",
                 "-c",
-                "if [ -x /usr/local/bin/vaak-bridge ]; then exec /usr/local/bin/vaak-bridge --stdio; elif [ -x \"$HOME/.local/bin/vaak-bridge\" ]; then exec \"$HOME/.local/bin/vaak-bridge\" --stdio; else exec vaak-bridge --stdio; fi",
+                "if [ -x \"$HOME/.local/bin/vaak-bridge\" ]; then exec \"$HOME/.local/bin/vaak-bridge\" --stdio; elif [ -x /usr/local/bin/vaak-bridge ]; then exec /usr/local/bin/vaak-bridge --stdio; else exec vaak-bridge --stdio; fi",
             ])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

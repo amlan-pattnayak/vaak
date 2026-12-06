@@ -57,8 +57,10 @@ export function App() {
     if (isTauri) {
       invoke<AnswerData | null>("get_answer_popup")
         .then((res) => setAnswer(res ?? null))
-        .catch(() => setAnswer(null));
-      requestAnimationFrame(() => { invoke("show_window").catch(() => {}); });
+        .catch(() => setAnswer(null))
+        .finally(() => {
+          requestAnimationFrame(() => { invoke("show_window").catch(() => {}); });
+        });
     }
   }, []);
   const go = (p: PageId) => { location.hash = `/${p}`; };

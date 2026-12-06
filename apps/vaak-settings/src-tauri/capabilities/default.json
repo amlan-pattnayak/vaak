@@ -4,6 +4,8 @@
   "description": "Default capability for vaak settings window",
   "windows": ["main"],
   "permissions": [
-    "core:default"
+    "core:default",
+    "core:window:allow-start-dragging",
+    "core:window:allow-close"
   ]
 }

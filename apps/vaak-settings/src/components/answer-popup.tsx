@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Check, Copy, Sparkles, X } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Button } from "@/components/ui/button";
 
 export interface AnswerData {
@@ -40,13 +41,18 @@ export function AnswerPopup({ data }: { data: AnswerData }) {
   }, [data.body]);
 
   return (
-    <div className="flex h-full flex-col bg-background text-foreground border border-border select-none">
+    <div className="box-border flex h-screen w-screen flex-col border border-border bg-background text-foreground select-none overflow-hidden">
       <div
         data-tauri-drag-region
-        className="flex h-11 shrink-0 items-center gap-2.5 border-b border-border px-4"
+        onMouseDown={(e) => {
+          if (e.button === 0 && !(e.target as HTMLElement).closest("button")) {
+            getCurrentWindow().startDragging().catch(() => {});
+          }
+        }}
+        className="flex h-11 shrink-0 cursor-grab active:cursor-grabbing items-center gap-2.5 border-b border-border px-4"
       >
-        <Sparkles className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.8} />
-        <span data-tauri-drag-region className="flex-1 truncate text-[13.5px] font-semibold">
+        <Sparkles className="pointer-events-none size-4 shrink-0 text-muted-foreground" strokeWidth={1.8} />
+        <span data-tauri-drag-region className="pointer-events-none flex-1 truncate text-[13.5px] font-semibold">
           {data.title}
         </span>
         <button

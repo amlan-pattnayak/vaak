@@ -200,10 +200,15 @@ impl SidecarManager {
                     &cfg.llm.ctx_size.to_string(),
                     "-ngl",
                     "99",
+                    "-np",
+                    "1",
                     "--cache-reuse",
                     "0",
-                    "--reasoning-budget",
-                    "0",
+                    "--slot-prompt-similarity",
+                    "0.0",
+                    "--no-context-shift",
+                    "--flash-attn",
+                    "off",
                 ])
                 .stdout(Stdio::null())
                 .stderr(Stdio::null());
@@ -382,12 +387,14 @@ impl SidecarManager {
         let loops = has_repetition_loop(&candidate);
         let script_glitch = !raw_text.chars().any(is_unexpected_script)
             && candidate.chars().any(is_unexpected_script);
+        let drifted = word_count >= 5 && hallucinated_novel_words(raw_text, &candidate);
         if !candidate.is_empty()
             && !looks_like_meta
             && !too_short
             && !too_long
             && !loops
             && !script_glitch
+            && !drifted
         {
             return Ok(candidate);
         }
@@ -451,7 +458,13 @@ impl SidecarManager {
             .first()
             .map(|c| c.message.content.as_str())
             .unwrap_or("");
-        Ok(strip_think_tags(raw_content).trim().to_string())
+        let cleaned = strip_think_tags(raw_content).trim().to_string();
+        if !user_content.chars().any(is_unexpected_script)
+            && cleaned.chars().any(is_unexpected_script)
+        {
+            return Err(anyhow!("local LLM emitted unexpected non-Latin script"));
+        }
+        Ok(cleaned)
     }
 
     /// Direct selection-editing / transformation call against Groq's OpenAI-compatible endpoint.
@@ -650,9 +663,33 @@ impl Drop for SidecarManager {
     }
 }
 
-/// Detects Cyrillic / CJK glitch tokens occasionally emitted by small quantized models on English input.
+/// Detects Cyrillic / Thai / CJK / Arabic glitch tokens occasionally emitted by small quantized models on English input.
 fn is_unexpected_script(c: char) -> bool {
-    ('\u{0400}'..='\u{04FF}').contains(&c) || ('\u{4E00}'..='\u{9FFF}').contains(&c)
+    ('\u{0400}'..='\u{04FF}').contains(&c) // Cyrillic
+        || ('\u{0600}'..='\u{06FF}').contains(&c) // Arabic
+        || ('\u{0E00}'..='\u{0E7F}').contains(&c) // Thai
+        || ('\u{4E00}'..='\u{9FFF}').contains(&c) // CJK
+}
+
+/// Rejects cleanup outputs where >35% of words never appeared in the spoken transcript
+/// (catches KV-cache bleed or hallucinated clauses injected by small local LLMs).
+fn hallucinated_novel_words(raw: &str, candidate: &str) -> bool {
+    let norm = |s: &str| -> Vec<String> {
+        s.split_whitespace()
+            .map(|w| {
+                w.trim_matches(|c: char| !c.is_alphanumeric())
+                    .to_ascii_lowercase()
+            })
+            .filter(|w| w.len() >= 3)
+            .collect()
+    };
+    let raw_set: std::collections::HashSet<String> = norm(raw).into_iter().collect();
+    let cand_words = norm(candidate);
+    if cand_words.len() < 4 || raw_set.is_empty() {
+        return false;
+    }
+    let novel = cand_words.iter().filter(|w| !raw_set.contains(*w)).count();
+    novel * 100 > cand_words.len() * 35
 }
 
 /// Strips any `<think>...</think>` blocks, orphan leading `...</think>` reasoning, or `<tool_response>` tags.

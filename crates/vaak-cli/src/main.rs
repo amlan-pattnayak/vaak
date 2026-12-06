@@ -293,6 +293,9 @@ fn launch_settings_exe() {
 
 #[cfg(windows)]
 fn launch_answer_popup(root: &Path, title: &str, body: &str) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
     let payload = serde_json::json!({
         "title": title,
         "body": body,
@@ -304,12 +307,18 @@ fn launch_answer_popup(root: &Path, title: &str, body: &str) {
         if let Some(dir) = exe.parent() {
             let settings = dir.join("vaak-settings.exe");
             if settings.exists() {
-                let _ = Command::new(&settings).arg("--answer").spawn();
+                let _ = Command::new(&settings)
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .arg("--answer")
+                    .spawn();
                 return;
             }
         }
     }
-    let _ = Command::new("vaak-settings.exe").arg("--answer").spawn();
+    let _ = Command::new("vaak-settings.exe")
+        .creation_flags(CREATE_NO_WINDOW)
+        .arg("--answer")
+        .spawn();
 }
 
 #[cfg(windows)]

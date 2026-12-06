@@ -671,8 +671,12 @@ fn main() {
         .setup(move |app| {
             if answer_mode {
                 if let Some(win) = app.get_webview_window("main") {
+                    let _ = win.hide();
                     let _ = win.set_title("vaak");
+                    let _ = win.set_min_size(None::<tauri::LogicalSize<f64>>);
                     let _ = win.set_decorations(false);
+                    let _ = win.set_resizable(false);
+                    let _ = win.set_shadow(true);
                     let _ = win.set_always_on_top(true);
                     let _ = win.set_size(tauri::LogicalSize::new(500.0, 290.0));
                     let _ = win.center();

@@ -4,7 +4,18 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
-use crate::ports::TargetContext;
+use crate::ports::{TargetContext, TargetKind};
+
+/// True unless the focused window is known to be an ordinary (non-terminal) app.
+/// Unidentified windows count too: an elevated terminal hides its process name.
+fn may_be_terminal(ctx: &TargetContext) -> bool {
+    ctx.kind != TargetKind::WindowsNative
+}
+
+/// A pack with no app matcher, which matches in every app (e.g. `zz-global`, `zz-edit`).
+fn is_global(plugin: &PluginSpec) -> bool {
+    plugin.matcher.processes.is_empty() && plugin.matcher.window_title_contains.is_empty()
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
@@ -276,19 +287,36 @@ impl PluginRegistry {
     }
 
     /// Matches a Tier-0-cleaned utterance against enabled plugins for `ctx`.
+    ///
+    /// Terminals report "not editable" to UI Automation, so `allow_in_editable` never protects
+    /// them. Two extra rules apply while a terminal (or an unidentified window) is focused:
+    /// - actions that read the selection never match: copying there means Ctrl+C, which
+    ///   interrupts the running program;
+    /// - global packs ignore one-word triggers ("google …", "youtube …"), which begin ordinary
+    ///   sentences far more often than commands. Multi-word forms ("search google …") still work.
     pub fn match_intent(&self, tier0_text: &str, ctx: &TargetContext) -> Option<ExecutionPlan> {
         let trimmed = tier0_text.trim();
         if trimmed.is_empty() {
             return None;
         }
+        let terminal = may_be_terminal(ctx);
 
         for plugin in &self.plugins {
             if !plugin.enabled || !context_matches(&plugin.matcher, ctx) {
                 continue;
             }
+            let one_word_ok = !(terminal && is_global(plugin));
 
             for action in &plugin.actions {
                 if ctx.focus_editable && !action.allow_in_editable {
+                    continue;
+                }
+                if terminal
+                    && action
+                        .steps
+                        .iter()
+                        .any(|s| matches!(s, ActionStep::ReadSelection))
+                {
                     continue;
                 }
 
@@ -298,6 +326,7 @@ impl PluginRegistry {
                     .iter()
                     .map(String::as_str)
                     .filter(|t| !t.trim().is_empty())
+                    .filter(|t| one_word_ok || t.split_whitespace().count() > 1)
                     .collect();
                 triggers.sort_by(|a, b| b.len().cmp(&a.len()));
 
@@ -535,5 +564,116 @@ mod tests {
             edit.llm_transform_step().map(|(_, o)| o),
             Some(TransformOutput::Replace)
         );
+    }
+
+    fn default_registry() -> PluginRegistry {
+        PluginRegistry::from_specs(
+            DEFAULT_PLUGINS
+                .iter()
+                .map(|(name, raw)| {
+                    toml::from_str(raw).unwrap_or_else(|e| panic!("invalid {name}: {e}"))
+                })
+                .collect(),
+        )
+    }
+
+    fn terminal_ctx() -> TargetContext {
+        TargetContext {
+            kind: TargetKind::TerminalWsl,
+            process_name: "rex.exe".into(),
+            window_title: "wsl /home/apatt/projects/vaak - Rex".into(),
+            wsl: None,
+            // UI Automation reports terminals as not editable (227 of 230 terminal dictations in the log).
+            focus_editable: false,
+            hwnd: 42,
+        }
+    }
+
+    fn notepad_ctx(focus_editable: bool) -> TargetContext {
+        TargetContext {
+            kind: TargetKind::WindowsNative,
+            process_name: "notepad.exe".into(),
+            window_title: "Notes - Notepad".into(),
+            wsl: None,
+            focus_editable,
+            hwnd: 7,
+        }
+    }
+
+    #[test]
+    fn selection_actions_never_match_in_terminals() {
+        let reg = default_registry();
+        // "Make this concise." in tmux sent Ctrl+C into the pane (daemon.log).
+        for said in ["Make this concise.", "Explain this.", "Fix grammar.", "rewrite this as bullets"] {
+            assert!(
+                reg.match_intent(said, &terminal_ctx()).is_none(),
+                "{said:?} matched a selection action in a terminal"
+            );
+            let plan = reg
+                .match_intent(said, &notepad_ctx(true))
+                .unwrap_or_else(|| panic!("{said:?} should still edit in Notepad"));
+            assert_eq!(plan.plugin_id, "zz-edit");
+        }
+
+        // An unidentified window (e.g. an elevated terminal) is treated the same way.
+        let mut unknown = terminal_ctx();
+        unknown.kind = TargetKind::Unknown;
+        unknown.process_name.clear();
+        assert!(reg.match_intent("Make this concise.", &unknown).is_none());
+    }
+
+    #[test]
+    fn global_one_word_triggers_are_ignored_in_terminals() {
+        let reg = default_registry();
+        let term = terminal_ctx();
+        // This sentence opened a Google search from tmux (daemon.log).
+        assert!(reg
+            .match_intent("Google software factory is right now in production.", &term)
+            .is_none());
+        assert!(reg.match_intent("YouTube Pause.", &term).is_none());
+        assert!(reg.match_intent("Perplexity is down again", &term).is_none());
+
+        // Explicit multi-word forms still work in terminals.
+        let g = reg
+            .match_intent("search google rust async", &term)
+            .expect("search google in a terminal");
+        assert_eq!((g.action_id.as_str(), g.payload.as_str()), ("open_google", "rust async"));
+        let m = reg.match_intent("pause music", &term).expect("pause music in a terminal");
+        assert_eq!(m.action_id, "media_play_pause");
+        let t = reg
+            .match_intent("insert todo fix pipe retry", &term)
+            .expect("insert todo in a terminal");
+        assert_eq!((t.action_id.as_str(), t.payload.as_str()), ("snippet_todo", "fix pipe retry"));
+
+        // Outside terminals the one-word form is unchanged.
+        let g2 = reg
+            .match_intent("google rust async", &notepad_ctx(false))
+            .expect("google in Notepad");
+        assert_eq!(g2.action_id, "open_google");
+    }
+
+    #[test]
+    fn app_specific_packs_keep_one_word_triggers_in_terminals() {
+        let spec: PluginSpec = toml::from_str(
+            r#"
+id = "rex-tools"
+label = "Rex tools"
+[match]
+processes = ["rex.exe"]
+[[actions]]
+id = "clear"
+label = "Clear"
+triggers = ["clear"]
+safety = "read_only"
+require_payload = false
+steps = [{ kind = "send_keys", keys = "Ctrl+L" }]
+"#,
+        )
+        .expect("valid spec");
+        let reg = PluginRegistry::from_specs(vec![spec]);
+        let plan = reg
+            .match_intent("clear", &terminal_ctx())
+            .expect("an app-specific pack chose its one-word trigger on purpose");
+        assert_eq!(plan.action_id, "clear");
     }
 }

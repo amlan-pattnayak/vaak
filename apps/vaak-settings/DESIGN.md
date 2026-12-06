@@ -131,12 +131,12 @@ that were turned down are in `../../../docs/05-ui-stack-and-design-research.md` 
 - **Loading states & page transitions:** Never flash a blank page (`return null`) while `useLoad` fetches from the
   bridge. Show row-matched loading skeletons (`--gesso-raised`) and a subtle, short page-enter transition (respecting
   `prefers-reduced-motion`).
-- **Modes page (redesign queued):** Must make each mode immediately understandable at a glance (plain-English purpose +
-  concrete *"What you say → What vaak writes"* example) and allow creating/editing custom modes alongside built-ins,
-  with app/terminal/multiplexer routing rules clearly separated.
-- **Dictionary page (voice-calibrated words):** Must let users add frequently misheard words (local place names,
-  personal names, software names) and record 1–3 spoken pronunciation samples directly in Settings so `vaak` discovers
-  what Whisper actually hears and auto-populates both `[whisper_prime]` and `[phonetic_map]`.
+- **Modes page (shipped):** Makes each mode immediately understandable at a glance (plain-English purpose +
+  concrete *"What you say → What vaak writes"* example), displays the precedence strip, allows creating/editing custom
+  modes alongside built-ins, and hosts live toggles for **Voice actions (Plugins)**.
+- **Dictionary page (shipped — unified single list):** Merges terms, 1–3 spoken voice calibration samples (smart VAD
+  auto-stop), and auto-learned or manual mishearings into a single expandable **Your words** list (one row per word),
+  with a top **Add / Add & teach** bar and live **Test sentence** before/after verification (`Whisper heard → vaak wrote ✓`).
 
 ## 7. Motion
 

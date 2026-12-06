@@ -41,13 +41,12 @@ pnpm build          # dist/ with relative asset paths, ready for Tauri's custom 
 - Checked as stills (2026-12-05): every unhappy state in dark at a 900×620 window (`?view=states&fw=900&fh=620`), and Home at 150% scaling. The owner's screens run at 100% (2560×1440 and 1920×1080), so 150% is the laptop-panel case: 1920×1080 at 150% leaves about 1280×672, which a 1000×680 default window does not fit. Size the Tauri window to fit there.
 - CSP: set in `src-tauri/tauri.conf.json` (`default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:`), and window sized to `960×620` (fits 1080p @ 150%).
 
-## Still pending in vaak (post alpha-alpha polish)
+## Shipped in alpha (Slices A–E)
 
-Already wired in alpha-alpha: Windows Credential Manager Groq key storage (`keyring`), pill top/bottom position & show-app/show-mode switches, editable mode instructions, persisted history + WAV clips, live mic level + `WH_KEYBOARD_LL` hotkey capture over named pipe, and `vaak-bridge` WSL2 integration.
+Wired live in `vaak-settings.exe`: Windows Credential Manager Groq key storage (`keyring`), `Ctrl+K` Quick Jump, grouped sidebar nav, single-row `Active setup` strip + live dictation test input on Home, History search/filters + spring-animated expansion, Models active stack + **Also rewrite everyday dictation** toggle (decoupled dictation vs on-demand AI), Modes precedence strip + **Voice actions (Plugins)** live toggles, unified expandable **Your words** Dictionary with 1–3 VAD voice samples + live **Test sentence** verification, frameless draggable `--answer` Explain popup, pill top/bottom position & show-app/show-mode switches, live mic level + `WH_KEYBOARD_LL` hotkey capture over named pipe, step-by-step live Diagnostics sweep, and distro-agnostic `vaak-bridge` WSL2 integration (`herdr`, `tmux`, `Zellij`, direct PTY).
 
 Remaining items to polish or build next:
 - Multi-monitor pill placement ("on which screen": `"typing"` vs `"main"`).
 - Smaller speech models (`small.en`, `base.en`) and in-app model downloader (`fetch-models.ps1` currently downloads `large-v3-turbo` only).
-- Log file folder (`%APPDATA%\vaak\logs`) and "Copy a report".
-- One-click WSL "Set up" installer from Settings (currently installed manually to `/usr/local/bin/vaak-bridge`).
-- Native vector/SVG glyphs (`AppWindow`, `WandSparkles`) on the Rune pill badges (currently Unicode glyphs) and minor icon/color polish across the settings app.
+- One-click Windows installer (`winget` / MSI) and in-app WSL `vaak-bridge` setup helper.
+- Native vector/SVG glyphs (`AppWindow`, `WandSparkles`) on the Rune pill badges (currently Unicode glyphs).

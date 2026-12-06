@@ -222,6 +222,13 @@ impl SidecarManager {
         self.ensure_started(cfg, config_root)
     }
 
+    pub fn stop_llama(&mut self) {
+        if let Some(mut c) = self.llama.take() {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+    }
+
     pub async fn wait_ready(&self, timeout: Duration) -> Result<()> {
         let deadline = Instant::now() + timeout;
 
@@ -296,30 +303,24 @@ impl SidecarManager {
     pub async fn cleanup_text(
         &self,
         system_prompt: &str,
-        vocab_terms: &[String],
+        _vocab_terms: &[String],
         raw_text: &str,
     ) -> Result<String> {
         let url = format!("http://127.0.0.1:{}/v1/chat/completions", self.llama_port);
 
-        let full_system = if vocab_terms.is_empty() {
-            system_prompt.to_string()
-        } else {
-            format!(
-                "{system_prompt}\nPreferred spelling for technical terms (only use if spoken): {}.",
-                vocab_terms.join(", ")
-            )
-        };
-
+        // Keep the local 1.7B system prompt short and focused — Whisper + Tier-0 phonetic_map
+        // already handle custom vocabulary; stuffing term lists into a 1.7B prompt causes prompt leakage.
         let word_count = raw_text.split_whitespace().count().max(1);
-        let dynamic_max_tokens = ((word_count * 2) + 32).min(256);
+        let dynamic_max_tokens = ((word_count * 3) / 2 + 24).min(200);
 
         let body = json!({
             "messages": [
-                { "role": "system", "content": full_system },
+                { "role": "system", "content": system_prompt },
                 { "role": "user", "content": format!("Clean the following dictated transcript without changing its meaning:\n{raw_text}") }
             ],
-            "temperature": 0.1,
-            "repeat_penalty": 1.15,
+            "temperature": 0.0,
+            "repeat_penalty": 1.25,
+            "frequency_penalty": 0.25,
             "max_tokens": dynamic_max_tokens,
             "cache_prompt": false,
             "chat_template_kwargs": { "enable_thinking": false },
@@ -381,18 +382,140 @@ impl SidecarManager {
         let cleaned = strip_think_tags(raw_content);
         if let Ok(obj) = serde_json::from_str::<CleanedJson>(&cleaned) {
             let candidate = obj.text.trim().to_string();
-            // Sanity guard: reject hallucinated prompt echoes or runaway expansions;
+            // Sanity guard: reject hallucinated prompt echoes, runaway expansions, or repetition loops;
             // fall back cleanly to Tier 0 transcript.
             let lower = candidate.to_ascii_lowercase();
             let looks_like_meta = lower.contains("dictated prose")
                 || lower.contains("filler words")
-                || lower.contains("self-corrections");
-            let too_long = candidate.len() > (raw_text.len() * 2 + 40);
-            if !candidate.is_empty() && !looks_like_meta && !too_long {
+                || lower.contains("self-corrections")
+                || lower.contains("spelling for technical terms")
+                || lower.contains("only use if spoken");
+            let too_long = candidate.len() > (raw_text.len() * 3 / 2 + 32);
+            let loops = has_repetition_loop(&candidate);
+            if !candidate.is_empty() && !looks_like_meta && !too_long && !loops {
                 return Ok(candidate);
             }
         }
         Ok(raw_text.to_string())
+    }
+
+    /// Direct selection-editing / transformation call against local `llama-server`
+    /// (without the dictation-cleanup wrapper used by `cleanup_text`).
+    pub async fn transform_text(
+        &self,
+        system_prompt: &str,
+        user_content: &str,
+    ) -> Result<String> {
+        let url = format!("http://127.0.0.1:{}/v1/chat/completions", self.llama_port);
+        let word_count = user_content.split_whitespace().count().max(1);
+        let max_tokens = (word_count * 2 + 96).min(512);
+
+        let body = json!({
+            "messages": [
+                { "role": "system", "content": system_prompt },
+                { "role": "user", "content": user_content }
+            ],
+            "temperature": 0.1,
+            "repeat_penalty": 1.2,
+            "frequency_penalty": 0.2,
+            "max_tokens": max_tokens,
+            "cache_prompt": false,
+            "chat_template_kwargs": { "enable_thinking": false }
+        });
+
+        let resp = self
+            .client
+            .post(&url)
+            .json(&body)
+            .send()
+            .await
+            .with_context(|| format!("llama-server request failed ({url})"))?;
+
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let err_body = resp.text().await.unwrap_or_default();
+            return Err(anyhow!("llama-server returned {status}: {err_body}"));
+        }
+
+        #[derive(Deserialize)]
+        struct ChoiceMsg {
+            content: String,
+        }
+        #[derive(Deserialize)]
+        struct Choice {
+            message: ChoiceMsg,
+        }
+        #[derive(Deserialize)]
+        struct ChatResp {
+            choices: Vec<Choice>,
+        }
+
+        let parsed: ChatResp = resp.json().await?;
+        let raw_content = parsed
+            .choices
+            .first()
+            .map(|c| c.message.content.as_str())
+            .unwrap_or("");
+        Ok(strip_think_tags(raw_content).trim().to_string())
+    }
+
+    /// Direct selection-editing / transformation call against Groq's OpenAI-compatible endpoint.
+    pub async fn transform_groq(
+        &self,
+        cfg: &VaakConfig,
+        system_prompt: &str,
+        user_content: &str,
+    ) -> Result<String> {
+        let api_key = get_groq_api_key()?
+            .ok_or_else(|| anyhow!("Groq API key not found in Windows Credential Manager"))?;
+        let url = format!(
+            "{}/chat/completions",
+            cfg.byok.groq.base_url.trim_end_matches('/')
+        );
+
+        let body = json!({
+            "model": cfg.byok.groq.llm_model,
+            "messages": [
+                { "role": "system", "content": system_prompt },
+                { "role": "user", "content": user_content }
+            ],
+            "temperature": 0.1,
+            "max_tokens": 512
+        });
+
+        let resp = self
+            .client
+            .post(&url)
+            .bearer_auth(api_key)
+            .json(&body)
+            .send()
+            .await
+            .with_context(|| format!("Groq LLM request failed ({url})"))?;
+
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let err_body = resp.text().await.unwrap_or_default();
+            return Err(anyhow!("Groq LLM returned {status}: {err_body}"));
+        }
+
+        #[derive(Deserialize)]
+        struct Msg {
+            content: String,
+        }
+        #[derive(Deserialize)]
+        struct Choice {
+            message: Msg,
+        }
+        #[derive(Deserialize)]
+        struct Resp {
+            choices: Vec<Choice>,
+        }
+        let parsed: Resp = resp.json().await?;
+        Ok(parsed
+            .choices
+            .first()
+            .map(|c| c.message.content.trim().to_string())
+            .unwrap_or_default())
     }
 
     /// Cloud BYOK speech-to-text via Groq's OpenAI-compatible `/audio/transcriptions` endpoint.
@@ -540,6 +663,23 @@ pub fn strip_think_tags(input: &str) -> String {
     orphan.replace_all(&after_paired, "").trim().to_string()
 }
 
+/// Detects degenerate small-LLM repetition loops (e.g. the same 6+ word phrase repeated twice).
+pub fn has_repetition_loop(input: &str) -> bool {
+    let words: Vec<&str> = input.split_whitespace().collect();
+    if words.len() < 12 {
+        return false;
+    }
+    let window = 6;
+    let mut seen = std::collections::HashSet::new();
+    for slice in words.windows(window) {
+        let key = slice.join(" ").to_ascii_lowercase();
+        if !seen.insert(key) {
+            return true;
+        }
+    }
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -550,5 +690,15 @@ mod tests {
             strip_think_tags("<think>\ninternal reasoning\n</think>\nInspect tmux routing."),
             "Inspect tmux routing."
         );
+    }
+
+    #[test]
+    fn detects_small_llm_repetition_loops() {
+        assert!(has_repetition_loop(
+            "It comes up and then says no audio found. And sometimes even if the audio is found it comes up and then says no audio found."
+        ));
+        assert!(!has_repetition_loop(
+            "Fix the audio capture loop so it recovers cleanly after sleep and resume."
+        ));
     }
 }

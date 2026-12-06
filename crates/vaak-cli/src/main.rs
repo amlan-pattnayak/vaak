@@ -558,6 +558,16 @@ async fn run_daemon(
                                 if let Ok(new_plugins) = PluginRegistry::load_dir(&root.join("plugins")) {
                                     plugins = new_plugins;
                                 }
+                                // Keep llama-server lifecycle aligned with live Settings changes.
+                                if cfg.llm.provider == "local" && !sidecars.is_llama_running() {
+                                    println!("[CFG]  Local Clean-up enabled — starting llama-server...");
+                                    if let Err(e) = sidecars.ensure_started(&cfg, root) {
+                                        eprintln!("[ERR]  failed to start llama-server on reload: {e}");
+                                    }
+                                } else if cfg.llm.provider != "local" && sidecars.is_llama_running() {
+                                    println!("[CFG]  Local Clean-up disabled — stopping llama-server to free VRAM.");
+                                    sidecars.stop_llama();
+                                }
                                 println!("[CFG]  Reloaded config, dictionary, modes, and plugins.");
                                 IpcMessage::Ok
                             }
@@ -818,16 +828,31 @@ async fn run_daemon(
                                 "[SKIP] too short / silence (held={}ms, raw_ms={}, peak={:.4}).",
                                 hold_ms, raw_ms, peak
                             );
-                            hud.set_state(HudState::Warning {
-                                message: format!("No audio (held {hold_ms}ms · peak {peak:.3})"),
-                            });
-                            let hud_hide = Arc::clone(&hud);
-                            tokio::spawn(async move {
-                                tokio::time::sleep(Duration::from_millis(1400)).await;
-                                hud_hide.set_state(HudState::Hidden);
-                            });
+                            if hold_ms >= 250 {
+                                hud.set_state(HudState::Warning {
+                                    message: format!("No audio (held {hold_ms}ms · peak {peak:.3})"),
+                                });
+                                let hud_hide = Arc::clone(&hud);
+                                tokio::spawn(async move {
+                                    tokio::time::sleep(Duration::from_millis(1400)).await;
+                                    hud_hide.set_state(HudState::Hidden);
+                                });
+                            } else {
+                                hud.set_state(HudState::Hidden);
+                            }
                             continue;
                         }
+
+                        // RAII guard: suppress new hotkey queuing while STT / LLM / action runs,
+                        // and drain any stale events when this dictation finishes.
+                        struct BusyGuard(Arc<Win32HotkeyProvider>);
+                        impl Drop for BusyGuard {
+                            fn drop(&mut self) {
+                                self.0.set_busy(false);
+                            }
+                        }
+                        hotkeys.set_busy(true);
+                        let _busy_guard = BusyGuard(Arc::clone(&hotkeys));
 
                         let Some(mode) = resolve_mode(
                             &modes,
@@ -966,23 +991,37 @@ async fn run_daemon(
                                     &selection,
                                     &plan.payload,
                                 );
+                                // Ensure local llama-server is actually running & healthy (e.g. if just toggled on or idle-unloaded).
+                                if use_local && !sidecars.is_llama_running() {
+                                    hud.set_state(HudState::WarmingGpu);
+                                    if let Err(e) = sidecars.ensure_started(&cfg, root) {
+                                        eprintln!("[ERR]  llama-server start failed: {e}");
+                                        hud.set_state(HudState::Warning {
+                                            message: "Clean-up model failed to start".to_string(),
+                                        });
+                                        continue;
+                                    }
+                                    if let Err(e) = sidecars.wait_ready(Duration::from_secs(45)).await {
+                                        eprintln!("[ERR]  llama-server ready timeout: {e}");
+                                        hud.set_state(HudState::Warning {
+                                            message: "Clean-up model timed out".to_string(),
+                                        });
+                                        continue;
+                                    }
+                                    hud.set_state(HudState::Processing {
+                                        target_badge: plan.action_label.clone(),
+                                        mode_badge: "EDIT".to_string(),
+                                        cloud_active: false,
+                                    });
+                                }
                                 let t_llm = Instant::now();
                                 let llm_res = if use_groq {
                                     sidecars
-                                        .cleanup_groq(
-                                            &cfg,
-                                            sys_prompt,
-                                            &dict.whisper_prime.terms,
-                                            &user_input,
-                                        )
+                                        .transform_groq(&cfg, sys_prompt, &user_input)
                                         .await
                                 } else {
                                     sidecars
-                                        .cleanup_text(
-                                            sys_prompt,
-                                            &dict.whisper_prime.terms,
-                                            &user_input,
-                                        )
+                                        .transform_text(sys_prompt, &user_input)
                                         .await
                                 };
                                 let llm_ms = t_llm.elapsed().as_millis();
@@ -1148,6 +1187,11 @@ async fn run_daemon(
 
                         let t_llm = Instant::now();
                         let final_text = if run_llm {
+                            if cfg.llm.provider == "local" && !sidecars.is_llama_running() {
+                                if sidecars.ensure_started(&cfg, root).is_ok() {
+                                    let _ = sidecars.wait_ready(Duration::from_secs(45)).await;
+                                }
+                            }
                             let llm_res = if cfg.byok.groq.enabled && cfg.llm.provider == "groq" {
                                 sidecars
                                     .cleanup_groq(

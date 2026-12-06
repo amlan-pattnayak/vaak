@@ -82,6 +82,7 @@ pub struct WasapiAudioCapture {
     stream_alive: Arc<AtomicBool>,
     reopen_requested: Arc<AtomicBool>,
     samples: Arc<Mutex<Vec<f32>>>,
+    capture_started: Arc<Mutex<Option<Instant>>>,
     rms_cb: Arc<Mutex<Option<Box<dyn Fn(f32) + Send>>>>,
     level_tx: tokio::sync::broadcast::Sender<f32>,
     src_rate: Arc<AtomicU32>,
@@ -95,6 +96,7 @@ impl WasapiAudioCapture {
         let stream_alive = Arc::new(AtomicBool::new(false));
         let reopen_requested = Arc::new(AtomicBool::new(true));
         let samples: Arc<Mutex<Vec<f32>>> = Arc::new(Mutex::new(Vec::with_capacity(48_000 * 15)));
+        let capture_started: Arc<Mutex<Option<Instant>>> = Arc::new(Mutex::new(None));
         let rms_cb: Arc<Mutex<Option<Box<dyn Fn(f32) + Send>>>> = Arc::new(Mutex::new(None));
         let (level_tx, _) = tokio::sync::broadcast::channel::<f32>(32);
         let src_rate = Arc::new(AtomicU32::new(48_000));
@@ -110,12 +112,17 @@ impl WasapiAudioCapture {
         let handle = thread::spawn(move || {
             let my_thread = thread::current();
             let mut active_stream: Option<cpal::Stream> = None;
+            let mut last_open = Instant::now() - Duration::from_secs(10);
 
             loop {
-                if reopen_flag.swap(false, Ordering::SeqCst) || active_stream.is_none() {
+                let want_reopen = reopen_flag.swap(false, Ordering::SeqCst);
+                if (want_reopen && last_open.elapsed() >= Duration::from_secs(2))
+                    || active_stream.is_none()
+                {
                     // Drop any dead stream before reopening.
                     active_stream = None;
                     alive_flag.store(false, Ordering::SeqCst);
+                    last_open = Instant::now();
 
                     match open_default_stream(
                         Arc::clone(&cap_flag),
@@ -162,6 +169,7 @@ impl WasapiAudioCapture {
             stream_alive,
             reopen_requested,
             samples,
+            capture_started,
             rms_cb,
             level_tx,
             src_rate,
@@ -315,6 +323,9 @@ impl AudioCapture for WasapiAudioCapture {
         if let Ok(mut buf) = self.samples.lock() {
             buf.clear();
         }
+        if let Ok(mut ts) = self.capture_started.lock() {
+            *ts = Some(Instant::now());
+        }
         if let Ok(mut cb) = self.rms_cb.lock() {
             *cb = Some(on_rms);
         }
@@ -324,6 +335,13 @@ impl AudioCapture for WasapiAudioCapture {
 
     fn stop_recording(&self) -> Result<Vec<f32>> {
         self.capturing.store(false, Ordering::SeqCst);
+        let held = self
+            .capture_started
+            .lock()
+            .ok()
+            .and_then(|mut g| g.take())
+            .map(|t| t.elapsed())
+            .unwrap_or_default();
         if let Ok(mut cb) = self.rms_cb.lock() {
             *cb = None;
         }
@@ -332,8 +350,9 @@ impl AudioCapture for WasapiAudioCapture {
             .lock()
             .map_err(|_| anyhow!("audio buffer poisoned"))?
             .clone();
-        if raw.is_empty() {
-            // Stream may have gone stale silently (e.g. Windows default device switch); trigger reopen for next press.
+        // Only treat an empty buffer as a stale/broken WASAPI stream if the key was genuinely held >= 300ms.
+        // Never tear down and reopen the mic on accidental sub-300ms taps.
+        if raw.is_empty() && held >= Duration::from_millis(300) {
             self.reopen_requested.store(true, Ordering::SeqCst);
             self.worker.unpark();
         }

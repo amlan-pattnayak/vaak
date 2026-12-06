@@ -110,6 +110,7 @@ unsafe extern "system" fn low_level_kb_proc(
 pub struct Win32HotkeyProvider {
     double_tap_ms: Arc<AtomicU64>,
     paused: Arc<AtomicBool>,
+    busy: Arc<AtomicBool>,
     capture_mode: Arc<AtomicBool>,
     key_tx: broadcast::Sender<CapturedKey>,
 }
@@ -121,6 +122,7 @@ impl Win32HotkeyProvider {
         Self {
             double_tap_ms: Arc::new(AtomicU64::new(double_tap_ms)),
             paused: Arc::new(AtomicBool::new(false)),
+            busy: Arc::new(AtomicBool::new(false)),
             capture_mode: Arc::new(AtomicBool::new(false)),
             key_tx,
         }
@@ -132,6 +134,10 @@ impl Win32HotkeyProvider {
 
     pub fn set_paused(&self, paused: bool) {
         self.paused.store(paused, Ordering::Relaxed);
+    }
+
+    pub fn set_busy(&self, busy: bool) {
+        self.busy.store(busy, Ordering::SeqCst);
     }
 
     pub fn is_paused(&self) -> bool {
@@ -157,6 +163,7 @@ impl HotkeyProvider for Win32HotkeyProvider {
 
         let double_tap_ms = Arc::clone(&self.double_tap_ms);
         let paused = Arc::clone(&self.paused);
+        let busy = Arc::clone(&self.busy);
         let capture_mode = Arc::clone(&self.capture_mode);
         let key_tx = self.key_tx.clone();
 
@@ -177,6 +184,16 @@ impl HotkeyProvider for Win32HotkeyProvider {
                 }
 
                 if paused.load(Ordering::Relaxed) {
+                    continue;
+                }
+
+                // While the daemon is busy transcribing / warming GPU / running LLM, ignore Right-Alt
+                // presses so we never queue up stale (Start, Stop) bursts that replay in 0ms afterwards.
+                if busy.load(Ordering::SeqCst) {
+                    if ev.vk == VK_RMENU.0 && ev.is_extended && !ev.is_down {
+                        right_alt_down = false;
+                        press_started = None;
+                    }
                     continue;
                 }
 

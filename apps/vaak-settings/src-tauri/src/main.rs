@@ -102,6 +102,28 @@ async fn notify_reload() {
     let _ = ipc_call(IpcRequest::ReloadConfig).await;
 }
 
+#[derive(Serialize, Deserialize)]
+struct AnswerPopup {
+    title: String,
+    body: String,
+}
+
+#[tauri::command]
+fn get_answer_popup() -> Option<AnswerPopup> {
+    if !env::args().any(|a| a == "--answer") {
+        return None;
+    }
+    let raw = std::fs::read_to_string(config_root().join("last_answer.json")).ok()?;
+    serde_json::from_str::<AnswerPopup>(&raw).ok()
+}
+
+#[tauri::command]
+fn close_window(app: AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.close();
+    }
+}
+
 #[tauri::command]
 fn show_window(app: AppHandle) {
     if let Some(win) = app.get_webview_window("main") {
@@ -643,10 +665,25 @@ async fn set_plugin_enabled(id: String, enabled: bool) -> Result<(), String> {
 struct ModeTierUnused(#[allow(dead_code)] ModelTier);
 
 fn main() {
+    let answer_mode = env::args().any(|a| a == "--answer");
     tauri::Builder::default()
         .manage(Arc::new(StreamState::default()))
+        .setup(move |app| {
+            if answer_mode {
+                if let Some(win) = app.get_webview_window("main") {
+                    let _ = win.set_title("vaak");
+                    let _ = win.set_decorations(false);
+                    let _ = win.set_always_on_top(true);
+                    let _ = win.set_size(tauri::LogicalSize::new(500.0, 290.0));
+                    let _ = win.center();
+                }
+            }
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             show_window,
+            close_window,
+            get_answer_popup,
             get_status,
             get_config,
             save_config,

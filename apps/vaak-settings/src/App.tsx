@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { AnswerPopup, type AnswerData } from "@/components/answer-popup";
 import { PAGES, Shell, type PageId } from "@/components/shell";
 import { Home } from "@/pages/Home";
 import { Input } from "@/pages/Input";
@@ -50,13 +51,19 @@ export function PageView({ page, go, historyOpen }: { page: PageId; go: (p: Page
 
 export function App() {
   const [page, setPage] = useState<PageId>(fromHash);
+  const [answer, setAnswer] = useState<AnswerData | null | undefined>(isTauri ? undefined : null);
   useEffect(() => { const f = () => setPage(fromHash()); window.addEventListener("hashchange", f); return () => window.removeEventListener("hashchange", f); }, []);
   useEffect(() => {
     if (isTauri) {
+      invoke<AnswerData | null>("get_answer_popup")
+        .then((res) => setAnswer(res ?? null))
+        .catch(() => setAnswer(null));
       requestAnimationFrame(() => { invoke("show_window").catch(() => {}); });
     }
   }, []);
   const go = (p: PageId) => { location.hash = `/${p}`; };
+  if (answer === undefined) return null;
+  if (answer) return <AnswerPopup data={answer} />;
   if (view === "pill") return <PillReview />;
   if (view === "meter") return <MeterReview />;
   if (view === "states") return <StatesReview />;

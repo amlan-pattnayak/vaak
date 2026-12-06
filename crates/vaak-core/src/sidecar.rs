@@ -200,6 +200,8 @@ impl SidecarManager {
                     &cfg.llm.ctx_size.to_string(),
                     "-ngl",
                     "99",
+                    "--cache-reuse",
+                    "0",
                     "--reasoning-budget",
                     "0",
                 ])
@@ -311,34 +313,18 @@ impl SidecarManager {
         // Keep the local 1.7B system prompt short and focused — Whisper + Tier-0 phonetic_map
         // already handle custom vocabulary; stuffing term lists into a 1.7B prompt causes prompt leakage.
         let word_count = raw_text.split_whitespace().count().max(1);
-        let dynamic_max_tokens = ((word_count * 3) / 2 + 24).min(200);
+        let dynamic_max_tokens = ((word_count * 2) + 48).min(384);
 
         let body = json!({
             "messages": [
-                { "role": "system", "content": system_prompt },
-                { "role": "user", "content": format!("Clean the following dictated transcript without changing its meaning:\n{raw_text}") }
+                { "role": "system", "content": format!("{system_prompt} Output ONLY the cleaned text with no extra words, quotes, or commentary.") },
+                { "role": "user", "content": raw_text }
             ],
             "temperature": 0.0,
-            "repeat_penalty": 1.25,
-            "frequency_penalty": 0.25,
+            "repeat_penalty": 1.18,
             "max_tokens": dynamic_max_tokens,
             "cache_prompt": false,
-            "chat_template_kwargs": { "enable_thinking": false },
-            "response_format": {
-                "type": "json_schema",
-                "json_schema": {
-                    "name": "cleaned_transcript",
-                    "strict": true,
-                    "schema": {
-                        "type": "object",
-                        "properties": {
-                            "text": { "type": "string" }
-                        },
-                        "required": ["text"],
-                        "additionalProperties": false
-                    }
-                }
-            }
+            "chat_template_kwargs": { "enable_thinking": false }
         });
 
         let resp = self
@@ -367,10 +353,6 @@ impl SidecarManager {
         struct ChatResp {
             choices: Vec<Choice>,
         }
-        #[derive(Deserialize)]
-        struct CleanedJson {
-            text: String,
-        }
 
         let parsed: ChatResp = resp.json().await?;
         let raw_content = parsed
@@ -379,22 +361,35 @@ impl SidecarManager {
             .map(|c| c.message.content.as_str())
             .unwrap_or(raw_text);
 
-        let cleaned = strip_think_tags(raw_content);
-        if let Ok(obj) = serde_json::from_str::<CleanedJson>(&cleaned) {
-            let candidate = obj.text.trim().to_string();
-            // Sanity guard: reject hallucinated prompt echoes, runaway expansions, or repetition loops;
-            // fall back cleanly to Tier 0 transcript.
-            let lower = candidate.to_ascii_lowercase();
-            let looks_like_meta = lower.contains("dictated prose")
-                || lower.contains("filler words")
-                || lower.contains("self-corrections")
-                || lower.contains("spelling for technical terms")
-                || lower.contains("only use if spoken");
-            let too_long = candidate.len() > (raw_text.len() * 3 / 2 + 32);
-            let loops = has_repetition_loop(&candidate);
-            if !candidate.is_empty() && !looks_like_meta && !too_long && !loops {
-                return Ok(candidate);
-            }
+        let candidate = strip_think_tags(raw_content)
+            .trim_matches(|c| c == '"' || c == '\'')
+            .trim()
+            .to_string();
+        // Sanity guard: reject hallucinated prompt echoes, runaway expansions, severe truncations
+        // (dropping >35% of words), unexpected non-Latin glitch tokens, or repetition loops;
+        // fall back cleanly to Tier 0 transcript so transcription quality NEVER degrades.
+        let lower = candidate.to_ascii_lowercase();
+        let looks_like_meta = lower.contains("dictated prose")
+            || lower.contains("filler words")
+            || lower.contains("self-corrections")
+            || lower.contains("spelling for technical terms")
+            || lower.contains("only use if spoken")
+            || lower.contains("for chat, email, and notes")
+            || lower.contains("<tool_response>");
+        let cand_words = candidate.split_whitespace().count();
+        let too_short = word_count >= 6 && cand_words * 100 < word_count * 65;
+        let too_long = candidate.len() > (raw_text.len() * 3 / 2 + 32);
+        let loops = has_repetition_loop(&candidate);
+        let script_glitch = !raw_text.chars().any(is_unexpected_script)
+            && candidate.chars().any(is_unexpected_script);
+        if !candidate.is_empty()
+            && !looks_like_meta
+            && !too_short
+            && !too_long
+            && !loops
+            && !script_glitch
+        {
+            return Ok(candidate);
         }
         Ok(raw_text.to_string())
     }
@@ -655,12 +650,19 @@ impl Drop for SidecarManager {
     }
 }
 
-/// Strips any `<think>...</think>` blocks or orphan leading `...</think>` reasoning.
+/// Detects Cyrillic / CJK glitch tokens occasionally emitted by small quantized models on English input.
+fn is_unexpected_script(c: char) -> bool {
+    ('\u{0400}'..='\u{04FF}').contains(&c) || ('\u{4E00}'..='\u{9FFF}').contains(&c)
+}
+
+/// Strips any `<think>...</think>` blocks, orphan leading `...</think>` reasoning, or `<tool_response>` tags.
 pub fn strip_think_tags(input: &str) -> String {
     let paired = Regex::new(r"(?s)<think>.*?</think>\s*").expect("valid think regex");
     let after_paired = paired.replace_all(input, "");
     let orphan = Regex::new(r"(?s)^.*?</think>\s*").expect("valid orphan think regex");
-    orphan.replace_all(&after_paired, "").trim().to_string()
+    let after_orphan = orphan.replace_all(&after_paired, "");
+    let tool = Regex::new(r"(?s)</?tool_response>\s*").expect("valid tool regex");
+    tool.replace_all(&after_orphan, "").trim().to_string()
 }
 
 /// Detects degenerate small-LLM repetition loops (e.g. the same 6+ word phrase repeated twice).

@@ -292,6 +292,27 @@ fn launch_settings_exe() {
 }
 
 #[cfg(windows)]
+fn launch_answer_popup(root: &Path, title: &str, body: &str) {
+    let payload = serde_json::json!({
+        "title": title,
+        "body": body,
+    });
+    if let Ok(raw) = serde_json::to_string_pretty(&payload) {
+        let _ = std::fs::write(root.join("last_answer.json"), raw);
+    }
+    if let Ok(exe) = env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let settings = dir.join("vaak-settings.exe");
+            if settings.exists() {
+                let _ = Command::new(&settings).arg("--answer").spawn();
+                return;
+            }
+        }
+    }
+    let _ = Command::new("vaak-settings.exe").arg("--answer").spawn();
+}
+
+#[cfg(windows)]
 async fn run_daemon(
     root: &Path,
     hud: std::sync::Arc<dyn vaak_core::ports::HudOverlay>,
@@ -1049,9 +1070,10 @@ async fn run_daemon(
                                 let (outcome_str, method_str, note) = match output_mode {
                                     vaak_core::plugins::TransformOutput::Clipboard => {
                                         let _ = vaak_win32::clipboard::write_clipboard_only(&transformed);
+                                        launch_answer_popup(root, &plan.action_label, &transformed);
                                         let short: String = transformed.chars().take(54).collect();
                                         println!(
-                                            "[EDIT] {} | {total_ms}ms (stt {stt_ms}ms, llm {llm_ms}ms) -> clipboard\n       -> {transformed}",
+                                            "[EDIT] {} | {total_ms}ms (stt {stt_ms}ms, llm {llm_ms}ms) -> popup + clipboard\n       -> {transformed}",
                                             plan.detail_label()
                                         );
                                         hud.set_state(HudState::Done {
@@ -1060,7 +1082,7 @@ async fn run_daemon(
                                         (
                                             "clipboard".to_string(),
                                             plan.method_name(),
-                                            Some("Copied explanation to clipboard".to_string()),
+                                            Some("Shown in popup & copied to clipboard".to_string()),
                                         )
                                     }
                                     vaak_core::plugins::TransformOutput::Replace => {

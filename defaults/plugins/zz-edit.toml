@@ -22,7 +22,7 @@ steps = [
 [[actions]]
 id = "fix_grammar"
 label = "Fix Grammar"
-triggers = ["fix grammar", "fix spelling", "proofread this", "proofread"]
+triggers = ["fix grammar", "fixed grammar", "fix spelling", "proofread this", "proofread"]
 safety = "mutating"
 allow_in_editable = true
 require_payload = false

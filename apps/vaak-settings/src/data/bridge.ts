@@ -26,7 +26,7 @@ export type SpeechModel = {
   sizeMb: number;
   /** Where it runs. "CPU" when no NVIDIA graphics card was found. */
   device: "GPU" | "CPU";
-  state: "ready" | "missing" | "downloading" | "stopped";
+  state: "ready" | "sleeping" | "missing" | "downloading" | "stopped";
   download?: { doneMb: number; mbPerS: number };
   typicalMs?: [number, number]; // measured on this PC; absent until there is something to measure
 };
@@ -199,6 +199,7 @@ export interface Bridge {
   replay(id: string): Promise<void>;
   pasteAgain(id: string): Promise<void>;
   startVaak(): Promise<void>;
+  stopVaak(): Promise<void>;
   downloadModel(): Promise<void>;
   restartSpeech(): Promise<void>;
 

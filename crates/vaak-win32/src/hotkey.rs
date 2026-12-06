@@ -19,14 +19,14 @@ use vaak_core::ports::{CapturedKey, HotkeyEvent, HotkeyProvider};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
 #[cfg(windows)]
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    VK_CONTROL, VK_ESCAPE, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_RCONTROL, VK_RMENU,
-    VK_RSHIFT, VK_RWIN, VK_SPACE,
+    GetAsyncKeyState, VK_CONTROL, VK_ESCAPE, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN,
+    VK_RCONTROL, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SHIFT, VK_SPACE,
 };
 #[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, DispatchMessageW, GetMessageW, SetWindowsHookExW, TranslateMessage, HHOOK,
-    KBDLLHOOKSTRUCT, LLKHF_EXTENDED, LLKHF_INJECTED, MSG, WH_KEYBOARD_LL, WM_KEYDOWN, WM_KEYUP,
-    WM_SYSKEYDOWN, WM_SYSKEYUP,
+    CallNextHookEx, DispatchMessageW, GetMessageW, SetTimer, SetWindowsHookExW, TranslateMessage,
+    UnhookWindowsHookEx, HHOOK, KBDLLHOOKSTRUCT, LLKHF_EXTENDED, LLKHF_INJECTED, MSG,
+    WH_KEYBOARD_LL, WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER,
 };
 
 #[cfg(windows)]
@@ -165,6 +165,9 @@ impl HotkeyProvider for Win32HotkeyProvider {
         let paused = Arc::clone(&self.paused);
         let busy = Arc::clone(&self.busy);
         let capture_mode = Arc::clone(&self.capture_mode);
+        let capture_mode_hook = Arc::clone(&self.capture_mode);
+        let recording_active = Arc::new(AtomicBool::new(false));
+        let recording_active_hook = Arc::clone(&recording_active);
         let key_tx = self.key_tx.clone();
 
         // State machine thread: handles Hold-to-Talk, Double-Tap Hands-Free, Shift structured chord, Escape cancel.
@@ -175,7 +178,28 @@ impl HotkeyProvider for Win32HotkeyProvider {
             let mut press_started: Option<Instant> = None;
             let mut last_quick_tap: Option<Instant> = None;
 
-            while let Ok(ev) = raw_rx.recv() {
+            loop {
+                let ev = match raw_rx.recv_timeout(Duration::from_secs(5)) {
+                    Ok(ev) => ev,
+                    Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
+                        // Self-heal stuck modifier state if KEYUP was lost during UAC, Lock Screen,
+                        // or an elevated window (where WH_KEYBOARD_LL cannot observe keyups).
+                        unsafe {
+                            if right_alt_down && !hands_free && GetAsyncKeyState(VK_RMENU.0 as i32) >= 0 {
+                                right_alt_down = false;
+                                press_started = None;
+                                recording_active.store(false, Ordering::Relaxed);
+                                let _ = out_tx.send(HotkeyEvent::Cancel);
+                            }
+                            if shift_down && GetAsyncKeyState(VK_SHIFT.0 as i32) >= 0 {
+                                shift_down = false;
+                            }
+                        }
+                        continue;
+                    }
+                    Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
+                };
+
                 if capture_mode.load(Ordering::Relaxed) {
                     if let Some(captured) = vk_to_captured(ev.vk, ev.is_extended, ev.is_down) {
                         let _ = key_tx.send(captured);
@@ -193,6 +217,7 @@ impl HotkeyProvider for Win32HotkeyProvider {
                     if ev.vk == VK_RMENU.0 && ev.is_extended && !ev.is_down {
                         right_alt_down = false;
                         press_started = None;
+                        recording_active.store(hands_free, Ordering::Relaxed);
                     }
                     continue;
                 }
@@ -205,6 +230,7 @@ impl HotkeyProvider for Win32HotkeyProvider {
                 if ev.vk == VK_ESCAPE.0 && ev.is_down && (right_alt_down || hands_free) {
                     hands_free = false;
                     right_alt_down = false;
+                    recording_active.store(false, Ordering::Relaxed);
                     let _ = out_tx.send(HotkeyEvent::Cancel);
                     continue;
                 }
@@ -220,6 +246,7 @@ impl HotkeyProvider for Win32HotkeyProvider {
                     right_alt_down = true;
                     if hands_free {
                         hands_free = false;
+                        recording_active.store(false, Ordering::Relaxed);
                         let _ = out_tx.send(HotkeyEvent::StopRecording);
                         press_started = None;
                         last_quick_tap = None;
@@ -230,6 +257,7 @@ impl HotkeyProvider for Win32HotkeyProvider {
                     if let Some(prev) = last_quick_tap {
                         if now.duration_since(prev) <= double_tap_window {
                             hands_free = true;
+                            recording_active.store(true, Ordering::Relaxed);
                             last_quick_tap = None;
                             press_started = None;
                             let _ = out_tx.send(HotkeyEvent::StartRecording {
@@ -240,6 +268,7 @@ impl HotkeyProvider for Win32HotkeyProvider {
                     }
 
                     press_started = Some(now);
+                    recording_active.store(true, Ordering::Relaxed);
                     let _ = out_tx.send(HotkeyEvent::StartRecording {
                         structured_override: shift_down,
                     });
@@ -248,6 +277,7 @@ impl HotkeyProvider for Win32HotkeyProvider {
                     if hands_free {
                         continue;
                     }
+                    recording_active.store(false, Ordering::Relaxed);
                     if let Some(started) = press_started.take() {
                         if started.elapsed() < Duration::from_millis(200) {
                             last_quick_tap = Some(Instant::now());
@@ -258,23 +288,43 @@ impl HotkeyProvider for Win32HotkeyProvider {
             }
         });
 
-        // Dedicated Win32 message-loop thread for WH_KEYBOARD_LL.
+        // Dedicated Win32 message-loop thread for WH_KEYBOARD_LL with a 60s self-healing watchdog:
+        // Windows can silently evict low-level keyboard hooks after sleep/lock/UAC or a transient stall.
+        // Atomically installing a fresh hook before unhooking the old one ensures zero downtime.
         thread::spawn(move || unsafe {
-            let hook = SetWindowsHookExW(
+            let mut current_hook = match SetWindowsHookExW(
                 WH_KEYBOARD_LL,
                 Some(low_level_kb_proc),
                 HINSTANCE::default(),
                 0,
-            );
-            if let Err(e) = hook {
-                tracing::error!("SetWindowsHookExW failed: {e}");
-                return;
-            }
+            ) {
+                Ok(h) => h,
+                Err(e) => {
+                    tracing::error!("SetWindowsHookExW failed: {e}");
+                    return;
+                }
+            };
+            SetTimer(HWND::default(), 0, 60_000, None);
             let mut msg = MSG::default();
             while GetMessageW(&mut msg, HWND::default(), 0, 0).as_bool() {
+                if msg.message == WM_TIMER
+                    && !recording_active_hook.load(Ordering::Relaxed)
+                    && !capture_mode_hook.load(Ordering::Relaxed)
+                {
+                    if let Ok(new_hook) = SetWindowsHookExW(
+                        WH_KEYBOARD_LL,
+                        Some(low_level_kb_proc),
+                        HINSTANCE::default(),
+                        0,
+                    ) {
+                        let _ = UnhookWindowsHookEx(current_hook);
+                        current_hook = new_hook;
+                    }
+                }
                 let _ = TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
+            let _ = UnhookWindowsHookEx(current_hook);
         });
 
         Ok(())

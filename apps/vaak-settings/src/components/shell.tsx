@@ -84,14 +84,25 @@ function StatusLine() {
         <span className="status-text font-medium text-foreground">{problem.blocking ? "Can't dictate" : "Needs a look"}</span>
       </div>
     );
-  const text = phase === "listening" ? "Listening" : phase === "processing" ? "Writing" : phase === "warming" ? "Getting ready" : "Ready";
+  const sleeping = !busy && status?.running && status.speech.state === "sleeping";
+  const text = phase === "listening"
+    ? "Listening"
+    : phase === "processing"
+      ? "Writing"
+      : phase === "warming"
+        ? "Getting ready"
+        : sleeping
+          ? "Sleeping"
+          : "Ready";
   return (
     <div className="status-line" data-phase={phase}>
-      {!busy && status?.running
-        ? <span className="status-dot-ok" aria-hidden />
-        : <Lamp phase={phase === "done" || phase === "warning" ? "ready" : phase} />}
+      {sleeping
+        ? <Moon className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.9} />
+        : !busy && status?.running
+          ? <span className="status-dot-ok" aria-hidden />
+          : <Lamp phase={phase === "done" || phase === "warning" ? "ready" : phase} />}
       <span className="status-text font-medium text-foreground">{text}</span>
-      <span className="status-text text-subtle-foreground">· on this PC</span>
+      <span className="status-text text-subtle-foreground">{sleeping ? "· wakes on dictation" : "· on this PC"}</span>
     </div>
   );
 }

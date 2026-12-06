@@ -423,6 +423,7 @@ async fn run_daemon(
     let mut active_ctx = TargetContext::default();
     let mut active_structured = false;
     let mut is_recording = false;
+    let mut sidecars_sleeping = false;
     let mut rec_started = Instant::now();
     let mut last_activity = Instant::now();
     let mut idle_tick = tokio::time::interval(Duration::from_secs(60));
@@ -498,6 +499,7 @@ async fn run_daemon(
                 {
                     println!("[IDLE] Unloading local GPU sidecars after {unload_min}m idle.");
                     sidecars.unload_idle();
+                    sidecars_sleeping = true;
                 }
             }
             Some(cmd) = ipc_rx.recv() => {
@@ -514,6 +516,8 @@ async fn run_daemon(
                             "missing"
                         } else if sidecars.is_whisper_running() {
                             "ready"
+                        } else if sidecars_sleeping {
+                            "sleeping"
                         } else {
                             "stopped"
                         };
@@ -627,14 +631,23 @@ async fn run_daemon(
                         println!("[IPC]  paused={paused}");
                         IpcMessage::Ok
                     }
+                    IpcRequest::Quit => {
+                        println!("[IPC]  quitting vaak...");
+                        let _ = cmd.reply.send(IpcMessage::Ok);
+                        break Ok(());
+                    }
                     IpcRequest::RestartSpeech => {
+                        last_activity = Instant::now();
                         match sidecars.restart_speech(&cfg, root) {
-                            Ok(()) => match sidecars.wait_ready(Duration::from_secs(45)).await {
-                                Ok(()) => IpcMessage::Ok,
-                                Err(e) => IpcMessage::Error {
-                                    message: format!("speech restart timed out: {e}"),
-                                },
-                            },
+                            Ok(()) => {
+                                sidecars_sleeping = false;
+                                match sidecars.wait_ready(Duration::from_secs(45)).await {
+                                    Ok(()) => IpcMessage::Ok,
+                                    Err(e) => IpcMessage::Error {
+                                        message: format!("speech restart timed out: {e}"),
+                                    },
+                                }
+                            }
                             Err(e) => IpcMessage::Error {
                                 message: format!("speech restart failed: {e}"),
                             },
@@ -662,7 +675,9 @@ async fn run_daemon(
                                 let stt_res = if cfg.byok.groq.enabled && cfg.stt.provider == "groq" {
                                     sidecars.transcribe_groq(&cfg, wav, &prime).await
                                 } else {
-                                    let _ = sidecars.ensure_started(&cfg, root);
+                                    if sidecars.ensure_started(&cfg, root).is_ok() {
+                                        sidecars_sleeping = false;
+                                    }
                                     let _ = sidecars.wait_ready(Duration::from_secs(30)).await;
                                     sidecars.transcribe_wav(wav, &prime).await
                                 };
@@ -767,7 +782,9 @@ async fn run_daemon(
                                         let stt_res = if cfg.byok.groq.enabled && cfg.stt.provider == "groq" {
                                             sidecars.transcribe_groq(&cfg, wav, "").await
                                         } else {
-                                            let _ = sidecars.ensure_started(&cfg, root);
+                                            if sidecars.ensure_started(&cfg, root).is_ok() {
+                                                sidecars_sleeping = false;
+                                            }
                                             let _ = sidecars.wait_ready(Duration::from_secs(30)).await;
                                             sidecars.transcribe_wav(wav, "").await
                                         };
@@ -845,7 +862,9 @@ async fn run_daemon(
                                         let stt_res = if cfg.byok.groq.enabled && cfg.stt.provider == "groq" {
                                             sidecars.transcribe_groq(&cfg, wav, &prime).await
                                         } else {
-                                            let _ = sidecars.ensure_started(&cfg, root);
+                                            if sidecars.ensure_started(&cfg, root).is_ok() {
+                                                sidecars_sleeping = false;
+                                            }
                                             let _ = sidecars.wait_ready(Duration::from_secs(30)).await;
                                             sidecars.transcribe_wav(wav, &prime).await
                                         };
@@ -898,7 +917,15 @@ async fn run_daemon(
                         if active_ctx.kind == vaak_core::ports::TargetKind::TerminalWsl
                             && !is_windows_shell_title(&active_ctx.window_title)
                         {
-                            active_ctx.wsl = wsl_bridge.get_context();
+                            let bridge = Arc::clone(&wsl_bridge);
+                            active_ctx.wsl = tokio::time::timeout(
+                                Duration::from_millis(800),
+                                tokio::task::spawn_blocking(move || bridge.get_context()),
+                            )
+                            .await
+                            .ok()
+                            .and_then(|res| res.ok())
+                            .flatten();
                         }
                         active_structured = structured_override;
                         let mode = resolve_mode(
@@ -1065,6 +1092,7 @@ async fn run_daemon(
                                     });
                                     continue;
                                 }
+                                sidecars_sleeping = false;
                                 if let Err(e) = sidecars.wait_ready(Duration::from_secs(45)).await {
                                     eprintln!("[ERR]  sidecar ready timeout: {e}");
                                     hud.set_state(HudState::Warning {
@@ -1396,10 +1424,23 @@ async fn run_daemon(
                                 .is_some_and(|w| w.can_bridge_inject())
                         {
                             let pane_id = active_ctx.wsl.as_ref().and_then(|w| w.pane_id.clone());
-                            match wsl_bridge.inject_text(pane_id, &final_text, auto_send) {
-                                Ok(method) => InjectOutcome::Injected { method },
-                                Err(e) => {
+                            let bridge = Arc::clone(&wsl_bridge);
+                            let text_owned = final_text.clone();
+                            let inject_res = tokio::time::timeout(
+                                Duration::from_secs(3),
+                                tokio::task::spawn_blocking(move || {
+                                    bridge.inject_text(pane_id, &text_owned, auto_send)
+                                }),
+                            )
+                            .await;
+                            match inject_res {
+                                Ok(Ok(Ok(method))) => InjectOutcome::Injected { method },
+                                Ok(Ok(Err(e))) => {
                                     eprintln!("[WARN] WSL bridge inject failed ({e}); falling back to clipboard");
+                                    injector.inject(&final_text, &active_ctx, auto_send)?
+                                }
+                                _ => {
+                                    eprintln!("[WARN] WSL bridge inject timed out; falling back to clipboard");
                                     injector.inject(&final_text, &active_ctx, auto_send)?
                                 }
                             }

@@ -15,6 +15,8 @@ pub enum IpcRequest {
     PasteAgain { id: String },
     RestartSpeech,
     SetPaused { paused: bool },
+    /// Gracefully stops the `vaak` daemon and its local sidecars.
+    Quit,
     /// Records a short voice sample and transcribes it unprimed so Dictionary can auto-map mishearings.
     RecordSample { duration_ms: u64 },
     /// Records a short test sentence and runs Whisper (primed) + Tier-0 dictionary so the user can verify rules live.

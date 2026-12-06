@@ -419,6 +419,12 @@ async fn start_vaak() -> Result<(), String> {
 }
 
 #[tauri::command]
+async fn stop_vaak() -> Result<(), String> {
+    let _ = ipc_call(IpcRequest::Quit).await;
+    Ok(())
+}
+
+#[tauri::command]
 async fn replay_dictation(id: String) -> Result<(), String> {
     match ipc_call(IpcRequest::Replay { id }).await? {
         IpcMessage::Ok => Ok(()),
@@ -745,6 +751,7 @@ fn main() {
             save_groq_key,
             forget_groq_key,
             start_vaak,
+            stop_vaak,
             replay_dictation,
             paste_again,
             restart_speech,

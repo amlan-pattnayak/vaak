@@ -1,5 +1,5 @@
 #[cfg(windows)]
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 #[cfg(windows)]
 use std::sync::{Arc, Mutex};
 #[cfg(windows)]
@@ -81,6 +81,8 @@ pub struct WasapiAudioCapture {
     capturing: Arc<AtomicBool>,
     stream_alive: Arc<AtomicBool>,
     reopen_requested: Arc<AtomicBool>,
+    epoch: Instant,
+    last_callback_ms: Arc<AtomicU64>,
     samples: Arc<Mutex<Vec<f32>>>,
     capture_started: Arc<Mutex<Option<Instant>>>,
     rms_cb: Arc<Mutex<Option<Box<dyn Fn(f32) + Send>>>>,
@@ -95,6 +97,8 @@ impl WasapiAudioCapture {
         let capturing = Arc::new(AtomicBool::new(false));
         let stream_alive = Arc::new(AtomicBool::new(false));
         let reopen_requested = Arc::new(AtomicBool::new(true));
+        let epoch = Instant::now();
+        let last_callback_ms = Arc::new(AtomicU64::new(0));
         let samples: Arc<Mutex<Vec<f32>>> = Arc::new(Mutex::new(Vec::with_capacity(48_000 * 15)));
         let capture_started: Arc<Mutex<Option<Instant>>> = Arc::new(Mutex::new(None));
         let rms_cb: Arc<Mutex<Option<Box<dyn Fn(f32) + Send>>>> = Arc::new(Mutex::new(None));
@@ -104,6 +108,7 @@ impl WasapiAudioCapture {
         let cap_flag = Arc::clone(&capturing);
         let alive_flag = Arc::clone(&stream_alive);
         let reopen_flag = Arc::clone(&reopen_requested);
+        let last_cb_worker = Arc::clone(&last_callback_ms);
         let samples_cb = Arc::clone(&samples);
         let rms_slot = Arc::clone(&rms_cb);
         let level_tx_cb = level_tx.clone();
@@ -116,7 +121,19 @@ impl WasapiAudioCapture {
 
             loop {
                 let want_reopen = reopen_flag.swap(false, Ordering::SeqCst);
+                let now_ms = epoch.elapsed().as_millis() as u64;
+                let silent_ms = now_ms.saturating_sub(last_cb_worker.load(Ordering::Relaxed));
+                let silent_stall = active_stream.is_some()
+                    && !cap_flag.load(Ordering::Relaxed)
+                    && silent_ms > 4_000
+                    && last_open.elapsed() >= Duration::from_secs(5);
+                if silent_stall {
+                    println!(
+                        "[AUDIO] WASAPI stream delivered no callbacks for {silent_ms}ms; reopening..."
+                    );
+                }
                 if (want_reopen && last_open.elapsed() >= Duration::from_secs(2))
+                    || silent_stall
                     || active_stream.is_none()
                 {
                     // Drop any dead stream before reopening.
@@ -128,6 +145,8 @@ impl WasapiAudioCapture {
                         Arc::clone(&cap_flag),
                         Arc::clone(&alive_flag),
                         Arc::clone(&reopen_flag),
+                        epoch,
+                        Arc::clone(&last_cb_worker),
                         Arc::clone(&samples_cb),
                         Arc::clone(&rms_slot),
                         level_tx_cb.clone(),
@@ -135,6 +154,8 @@ impl WasapiAudioCapture {
                     ) {
                         Ok((stream, rate, name, channels)) => {
                             rate_slot.store(rate, Ordering::SeqCst);
+                            last_cb_worker
+                                .store(epoch.elapsed().as_millis() as u64, Ordering::Relaxed);
                             alive_flag.store(true, Ordering::SeqCst);
                             active_stream = Some(stream);
                             println!(
@@ -168,6 +189,8 @@ impl WasapiAudioCapture {
             capturing,
             stream_alive,
             reopen_requested,
+            epoch,
+            last_callback_ms,
             samples,
             capture_started,
             rms_cb,
@@ -187,6 +210,8 @@ fn open_default_stream(
     cap_flag: Arc<AtomicBool>,
     alive_flag: Arc<AtomicBool>,
     reopen_flag: Arc<AtomicBool>,
+    epoch: Instant,
+    last_callback_ms: Arc<AtomicU64>,
     samples_cb: Arc<Mutex<Vec<f32>>>,
     rms_slot: Arc<Mutex<Option<Box<dyn Fn(f32) + Send>>>>,
     level_tx_cb: tokio::sync::broadcast::Sender<f32>,
@@ -214,6 +239,7 @@ fn open_default_stream(
     };
 
     let push_mono = move |mono: &[f32]| {
+        last_callback_ms.store(epoch.elapsed().as_millis() as u64, Ordering::Relaxed);
         if mono.is_empty() {
             return;
         }
@@ -310,12 +336,17 @@ impl Default for WasapiAudioCapture {
 #[cfg(windows)]
 impl AudioCapture for WasapiAudioCapture {
     fn start_recording(&self, on_rms: Box<dyn Fn(f32) + Send>) -> Result<()> {
-        if !self.stream_alive.load(Ordering::SeqCst) {
+        let now_ms = self.epoch.elapsed().as_millis() as u64;
+        let stale = now_ms.saturating_sub(self.last_callback_ms.load(Ordering::Relaxed)) > 1_500;
+        if !self.stream_alive.load(Ordering::SeqCst) || stale {
+            if stale {
+                self.stream_alive.store(false, Ordering::SeqCst);
+            }
             self.reopen_requested.store(true, Ordering::SeqCst);
             self.worker.unpark();
             let t0 = Instant::now();
             while !self.stream_alive.load(Ordering::SeqCst)
-                && t0.elapsed() < Duration::from_millis(400)
+                && t0.elapsed() < Duration::from_millis(600)
             {
                 thread::sleep(Duration::from_millis(20));
             }

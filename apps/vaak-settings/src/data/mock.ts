@@ -172,8 +172,10 @@ function checksOf(st: Status, m: ModelSettings, dict: DictionarySettings, modes:
       : sp.state === "stopped"
         ? { id: "speech", label: "Speech engine", state: "fail", detail: "whisper-server closed at 10:42 and wasn't restarted. Its log says the graphics card ran out of memory.",
             log: ["10:42:07  whisper-server  loading ggml-large-v3-turbo-q5_0.bin", "10:42:09  whisper-server  CUDA error: out of memory", "10:42:09  vaak            speech engine exited (code 1); not restarted"] }
-        : sp.state !== "ready" ? { id: "speech", label: "Speech engine", state: "skip", detail: "Starts once the speech model is downloaded." }
-          : { id: "speech", label: "Speech engine", state: "pass", detail: `Answering. ${sp.device === "GPU" ? "On the graphics card." : "On the processor."}` },
+        : sp.state === "sleeping"
+          ? { id: "speech", label: "Speech engine", state: "pass", detail: "Sleeping to save graphics memory. Wakes automatically on your next dictation." }
+          : sp.state !== "ready" ? { id: "speech", label: "Speech engine", state: "skip", detail: "Starts once the speech model is downloaded." }
+            : { id: "speech", label: "Speech engine", state: "pass", detail: `Answering. ${sp.device === "GPU" ? "On the graphics card." : "On the processor."}` },
     off ? { id: "mic", label: "Microphone", state: "skip", detail: "Checked while vaak is running." }
       : st.mic.connected
         ? { id: "mic", label: "Microphone", state: "pass", detail: `${mic?.name ?? "Default"}${mic?.detail ? ` (${mic.detail})` : ""} is connected.` }
@@ -286,7 +288,8 @@ export function createMockBridge(s: Scenario): Bridge {
     },
     replay: async () => {},
     pasteAgain: async () => {},
-    startVaak: async () => {},
+    startVaak: async () => { d.status.running = true; changed(); },
+    stopVaak: async () => { d.status.running = false; changed(); },
     downloadModel: async () => {},
     restartSpeech: async () => {},
     modes: () => wait(d.modes),

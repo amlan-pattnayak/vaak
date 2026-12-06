@@ -1154,11 +1154,49 @@ async fn run_daemon(
                         }
 
                         // Contextual plugin fast-path (runs at 0 ms right after Tier 0, before LLM).
-                        if let Some(plan) = plugins.match_intent(&tier0_text, &active_ctx) {
+                        let mut plugin_plan = plugins.match_intent(&tier0_text, &active_ctx);
+
+                        // An AI action only applies if there's something to act on. With nothing
+                        // selected (or clean-up off for an action that doesn't read the selection),
+                        // the words were ordinary dictation that started like a command, so they
+                        // are pasted below instead of dropped. `match_intent` never returns a
+                        // selection action for a terminal, so this Ctrl+C only reaches normal apps.
+                        let (is_ai_action, needs_selection) = plugin_plan
+                            .as_ref()
+                            .map(|p| (p.llm_transform_step().is_some(), p.needs_selection()))
+                            .unwrap_or((false, false));
+                        let llm_on = (cfg.byok.groq.enabled && cfg.llm.provider == "groq")
+                            || cfg.llm.provider == "local";
+                        let mut selection = String::new();
+                        if is_ai_action {
+                            if needs_selection {
+                                let hwnd = active_ctx.hwnd;
+                                match tokio::task::spawn_blocking(move || {
+                                    vaak_win32::clipboard::capture_selection_text(hwnd)
+                                })
+                                .await
+                                .ok()
+                                .flatten()
+                                {
+                                    Some(s) => selection = s,
+                                    None => {
+                                        println!("[EDIT] no text selected — pasting as dictation.");
+                                        plugin_plan = None;
+                                    }
+                                }
+                            } else if !llm_on {
+                                println!("[EDIT] Clean-up LLM is off — pasting as dictation.");
+                                plugin_plan = None;
+                            }
+                        }
+
+                        if let Some(plan) = plugin_plan {
                             if let Some((sys_prompt, output_mode)) = plan.llm_transform_step() {
                                 let use_groq = cfg.byok.groq.enabled && cfg.llm.provider == "groq";
                                 let use_local = cfg.llm.provider == "local";
                                 if !use_groq && !use_local {
+                                    // Only reached with text selected: never paste the spoken
+                                    // command over the user's selection.
                                     println!("[EDIT] skipped — Clean-up LLM is off in Models.");
                                     hud.set_state(HudState::Warning {
                                         message: "Turn on Clean-up in Models to edit selection".to_string(),
@@ -1170,32 +1208,6 @@ async fn run_daemon(
                                     });
                                     continue;
                                 }
-
-                                let selection = if plan.needs_selection() {
-                                    match tokio::task::spawn_blocking(
-                                        vaak_win32::clipboard::capture_selection_text,
-                                    )
-                                    .await
-                                    .ok()
-                                    .flatten()
-                                    {
-                                        Some(s) => s,
-                                        None => {
-                                            println!("[EDIT] skipped — no text selected.");
-                                            hud.set_state(HudState::Warning {
-                                                message: "No text selected".to_string(),
-                                            });
-                                            let hud_done = Arc::clone(&hud);
-                                            tokio::spawn(async move {
-                                                tokio::time::sleep(Duration::from_millis(1800)).await;
-                                                hud_done.set_state(HudState::Hidden);
-                                            });
-                                            continue;
-                                        }
-                                    }
-                                } else {
-                                    String::new()
-                                };
 
                                 hud.set_state(HudState::Processing {
                                     target_badge: plan.action_label.clone(),

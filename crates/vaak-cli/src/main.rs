@@ -240,8 +240,22 @@ fn friendly_app_name(ctx: &vaak_core::ports::TargetContext) -> (String, String) 
     if ctx.kind == vaak_core::ports::TargetKind::TerminalWsl {
         let name = if lower.contains("wezterm") {
             "WezTerm"
-        } else if lower.contains("windowsterminal") {
+        } else if lower.contains("windowsterminal") || lower == "wt.exe" {
             "Windows Terminal"
+        } else if lower == "rex.exe" {
+            "Rex"
+        } else if lower.contains("ghostty") {
+            "Ghostty"
+        } else if lower.contains("alacritty") {
+            "Alacritty"
+        } else if lower.contains("kitty") {
+            "Kitty"
+        } else if lower == "rio.exe" {
+            "Rio"
+        } else if lower == "warp.exe" {
+            "Warp"
+        } else if lower == "tabby.exe" {
+            "Tabby"
         } else {
             ctx.process_name.trim_end_matches(".exe")
         };
@@ -364,7 +378,7 @@ async fn run_daemon(
     let audio = Arc::new(WasapiAudioCapture::new());
     let ctx_detector = Win32ContextDetector;
     let injector = Win32ClipboardInjector;
-    let wsl_bridge = Arc::new(WslBridgeClient::new("Ubuntu"));
+    let wsl_bridge = Arc::new(WslBridgeClient::new(""));
     let hotkeys = Arc::new(Win32HotkeyProvider::new(cfg.hotkeys.double_tap_ms));
 
     // Probe WSL bridge in background at startup so status reflects connectivity immediately.
@@ -1372,7 +1386,10 @@ async fn run_daemon(
 
                         let auto_send = effective_auto_send(cfg.general.dictate_and_send, mode);
                         let outcome = if active_ctx.kind == vaak_core::ports::TargetKind::TerminalWsl
-                            && active_ctx.wsl.as_ref().is_some_and(|w| w.in_tmux)
+                            && active_ctx
+                                .wsl
+                                .as_ref()
+                                .is_some_and(|w| w.can_bridge_inject())
                         {
                             let pane_id = active_ctx.wsl.as_ref().and_then(|w| w.pane_id.clone());
                             match wsl_bridge.inject_text(pane_id, &final_text, auto_send) {

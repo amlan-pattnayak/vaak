@@ -4,8 +4,8 @@ model_tier = "default"
 never_auto_execute = false
 
 [match]
-processes = ["wezterm-gui.exe", "WindowsTerminal.exe", "alacritty.exe"]
-tmux_commands = ["claude", "codex", "herdr", "aider"]
+processes = ["rex.exe", "wezterm-gui.exe", "WindowsTerminal.exe", "ghostty.exe", "alacritty.exe", "kitty.exe", "rio.exe", "warp.exe"]
+tmux_commands = ["claude", "codex", "herdr", "aider", "opencode", "gemini", "agy", "amp", "goose"]
 
 [prompt]
 system = """

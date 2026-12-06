@@ -60,14 +60,18 @@ impl WslBridgeClient {
     }
 
     fn spawn_proc(&self) -> Result<BridgeProcess> {
-        let mut child = Command::new("wsl.exe")
-            .creation_flags(CREATE_NO_WINDOW)
+        let mut cmd = Command::new("wsl.exe");
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        if !self.distro.trim().is_empty() {
+            cmd.args(["-d", self.distro.trim()]);
+        }
+        // Look up `vaak-bridge` in standard locations across any WSL distro (Ubuntu, Debian, Arch, etc.).
+        let mut child = cmd
             .args([
-                "-d",
-                &self.distro,
                 "--",
-                "/usr/local/bin/vaak-bridge",
-                "--stdio",
+                "sh",
+                "-c",
+                "if [ -x /usr/local/bin/vaak-bridge ]; then exec /usr/local/bin/vaak-bridge --stdio; elif [ -x \"$HOME/.local/bin/vaak-bridge\" ]; then exec \"$HOME/.local/bin/vaak-bridge\" --stdio; else exec vaak-bridge --stdio; fi",
             ])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

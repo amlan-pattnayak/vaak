@@ -70,27 +70,40 @@ fn handle_request(req: BridgeRequest) -> BridgeResponse {
     }
 }
 
-/// Queries the currently active tmux pane, foreground leaf process, git repo terms, and Neovim mode.
+/// Queries the active Linux / WSL2 terminal context in priority order:
+/// 1. `tmux` (if an active tmux session is running)
+/// 2. `zellij` (if an active Zellij session is running)
+/// 3. Direct PTY shell / coding agent (works with Rex, Ghostty, WezTerm, Windows Terminal, and bare Linux)
 fn get_context() -> Result<WslContext> {
+    if let Some(ctx) = get_tmux_context() {
+        return Ok(ctx);
+    }
+    if let Some(ctx) = get_zellij_context() {
+        return Ok(ctx);
+    }
+    if let Some(ctx) = get_direct_pty_context() {
+        return Ok(ctx);
+    }
+    Ok(WslContext::default())
+}
+
+fn get_tmux_context() -> Option<WslContext> {
     let out = Command::new("tmux")
         .args([
             "display-message",
             "-p",
             "#{pane_id}\t#{pane_pid}\t#{pane_current_command}\t#{pane_current_path}",
         ])
-        .output();
-
-    let Ok(out) = out else {
-        return Ok(WslContext::default());
-    };
+        .output()
+        .ok()?;
     if !out.status.success() {
-        return Ok(WslContext::default());
+        return None;
     }
 
     let raw = String::from_utf8_lossy(&out.stdout);
     let parts: Vec<&str> = raw.trim_end_matches('\n').split('\t').collect();
     if parts.len() < 4 || parts[0].is_empty() {
-        return Ok(WslContext::default());
+        return None;
     }
 
     let pane_id = parts[0].to_string();
@@ -105,22 +118,11 @@ fn get_context() -> Result<WslContext> {
     };
 
     let (git_branch, repo_terms) = harvest_git_context(&cwd);
+    let (nvim_socket, nvim_mode) = detect_nvim_for_process(leaf_pid, &leaf_cmd, &pane_cmd);
 
-    let (nvim_socket, nvim_mode) = if leaf_cmd.eq_ignore_ascii_case("nvim")
-        || pane_cmd.eq_ignore_ascii_case("nvim")
-    {
-        if let Some(sock) = find_nvim_socket(leaf_pid) {
-            let mode = nvim_get_mode(&sock).ok();
-            (Some(sock), mode)
-        } else {
-            (None, None)
-        }
-    } else {
-        (None, None)
-    };
-
-    Ok(WslContext {
+    Some(WslContext {
         in_tmux: true,
+        multiplexer: Some("tmux".to_string()),
         pane_id: Some(pane_id),
         leaf_command: Some(leaf_cmd),
         shell: Some(pane_cmd),
@@ -130,6 +132,160 @@ fn get_context() -> Result<WslContext> {
         nvim_socket,
         nvim_mode,
     })
+}
+
+fn parse_active_zellij_session(stdout: &str) -> Option<String> {
+    let mut fallback: Option<String> = None;
+    for line in stdout.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.contains("EXITED") {
+            continue;
+        }
+        let name = trimmed.split_whitespace().next()?.to_string();
+        if trimmed.contains("(current)") {
+            return Some(name);
+        }
+        if fallback.is_none() {
+            fallback = Some(name);
+        }
+    }
+    fallback
+}
+
+fn get_zellij_context() -> Option<WslContext> {
+    let out = Command::new("zellij")
+        .args(["list-sessions", "--no-formatting"])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let session = parse_active_zellij_session(&String::from_utf8_lossy(&out.stdout))?;
+
+    // Enrich with active PTY leaf process + cwd + git + Neovim if available.
+    let direct = get_direct_pty_context().unwrap_or_default();
+    Some(WslContext {
+        in_tmux: false,
+        multiplexer: Some("zellij".to_string()),
+        pane_id: Some(session),
+        leaf_command: direct.leaf_command,
+        shell: direct.shell,
+        cwd: direct.cwd,
+        git_branch: direct.git_branch,
+        repo_terms: direct.repo_terms,
+        nvim_socket: direct.nvim_socket,
+        nvim_mode: direct.nvim_mode,
+    })
+}
+
+/// Scans `/proc` for the most recently active PTY-attached interactive shell or coding agent.
+/// Enables context awareness (leaf command, git repo terms, Neovim RPC) without tmux or Zellij.
+fn get_direct_pty_context() -> Option<WslContext> {
+    #[cfg(unix)]
+    {
+        let my_pid = std::process::id();
+        let mut best: Option<(u32, String, String, String)> = None; // (pid, shell, leaf, cwd)
+
+        let entries = std::fs::read_dir("/proc").ok()?;
+        for entry in entries.flatten() {
+            let Ok(pid) = entry.file_name().to_string_lossy().parse::<u32>() else {
+                continue;
+            };
+            if pid == my_pid {
+                continue;
+            }
+            // Check if stdin (fd/0) is attached to a PTY (/dev/pts/*).
+            let Ok(fd0) = std::fs::read_link(format!("/proc/{pid}/fd/0")) else {
+                continue;
+            };
+            if !fd0.to_string_lossy().starts_with("/dev/pts/") {
+                continue;
+            }
+            let Some(cmd) = read_proc_command(pid) else {
+                continue;
+            };
+            let lower = cmd.to_ascii_lowercase();
+            let is_shell = matches!(
+                lower.as_str(),
+                "zsh" | "bash" | "fish" | "nu" | "pwsh" | "sh"
+            );
+            let is_known_app = matches!(
+                lower.as_str(),
+                "claude"
+                    | "codex"
+                    | "herdr"
+                    | "aider"
+                    | "opencode"
+                    | "gemini"
+                    | "agy"
+                    | "amp"
+                    | "goose"
+                    | "nvim"
+            );
+            if !is_shell && !is_known_app {
+                continue;
+            }
+            let (leaf_pid, leaf_cmd) = find_leaf_process(pid).unwrap_or((pid, cmd.clone()));
+            let cwd = std::fs::read_link(format!("/proc/{leaf_pid}/cwd"))
+                .or_else(|_| std::fs::read_link(format!("/proc/{pid}/cwd")))
+                .map(|p| p.to_string_lossy().to_string())
+                .unwrap_or_default();
+
+            // Prefer higher PID (more recently spawned interactive session), prioritizing known apps.
+            let replace = match &best {
+                None => true,
+                Some((best_pid, _, best_leaf, _)) => {
+                    let cur_is_app = !matches!(
+                        leaf_cmd.to_ascii_lowercase().as_str(),
+                        "zsh" | "bash" | "fish" | "nu" | "pwsh" | "sh"
+                    );
+                    let best_is_app = !matches!(
+                        best_leaf.to_ascii_lowercase().as_str(),
+                        "zsh" | "bash" | "fish" | "nu" | "pwsh" | "sh"
+                    );
+                    (cur_is_app && !best_is_app) || (cur_is_app == best_is_app && leaf_pid > *best_pid)
+                }
+            };
+            if replace {
+                best = Some((leaf_pid, cmd, leaf_cmd, cwd));
+            }
+        }
+
+        let (leaf_pid, shell, leaf_cmd, cwd) = best?;
+        let (git_branch, repo_terms) = harvest_git_context(&cwd);
+        let (nvim_socket, nvim_mode) = detect_nvim_for_process(leaf_pid, &leaf_cmd, &shell);
+
+        Some(WslContext {
+            in_tmux: false,
+            multiplexer: Some("direct".to_string()),
+            pane_id: None,
+            leaf_command: Some(leaf_cmd),
+            shell: Some(shell),
+            cwd: if cwd.is_empty() { None } else { Some(cwd) },
+            git_branch,
+            repo_terms,
+            nvim_socket,
+            nvim_mode,
+        })
+    }
+    #[cfg(not(unix))]
+    {
+        None
+    }
+}
+
+fn detect_nvim_for_process(
+    leaf_pid: u32,
+    leaf_cmd: &str,
+    shell_cmd: &str,
+) -> (Option<String>, Option<String>) {
+    if leaf_cmd.eq_ignore_ascii_case("nvim") || shell_cmd.eq_ignore_ascii_case("nvim") {
+        if let Some(sock) = find_nvim_socket(leaf_pid) {
+            let mode = nvim_get_mode(&sock).ok();
+            return (Some(sock), mode);
+        }
+    }
+    (None, None)
 }
 
 /// Walks `/proc/<pid>/task/<pid>/children` to find the deepest foreground process and its command name.
@@ -161,6 +317,20 @@ fn find_leaf_process(root_pid: u32) -> Option<(u32, String)> {
     }
 }
 
+/// Normalizes a script path/name passed to `node`, `bun`, `python`, etc. into a known CLI agent name.
+fn classify_script_arg(arg: &str) -> Option<String> {
+    let stem = Path::new(arg).file_name().and_then(|s| s.to_str())?;
+    let lower = stem.to_ascii_lowercase();
+    for known in [
+        "claude", "codex", "herdr", "aider", "opencode", "gemini", "agy", "amp", "goose",
+    ] {
+        if lower.contains(known) {
+            return Some(known.to_string());
+        }
+    }
+    Some(stem.to_string())
+}
+
 #[cfg(unix)]
 fn read_proc_command(pid: u32) -> Option<String> {
     let cmdline = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
@@ -180,24 +350,17 @@ fn read_proc_command(pid: u32) -> Option<String> {
         .unwrap_or(&args[0])
         .to_string();
 
-    // Distinguish `claude`, `codex`, `herdr`, etc. when launched via `node` or `python`.
-    if matches!(first.as_str(), "node" | "nodejs" | "bun" | "deno" | "python" | "python3") {
+    // Distinguish `claude`, `codex`, `herdr`, `agy`, etc. when launched via `node` or `python`.
+    if matches!(
+        first.as_str(),
+        "node" | "nodejs" | "bun" | "deno" | "python" | "python3"
+    ) {
         for arg in args.iter().skip(1) {
             if arg.starts_with('-') {
                 continue;
             }
-            if let Some(stem) = Path::new(arg).file_name().and_then(|s| s.to_str()) {
-                let lower = stem.to_ascii_lowercase();
-                if lower.contains("claude") {
-                    return Some("claude".to_string());
-                }
-                if lower.contains("codex") {
-                    return Some("codex".to_string());
-                }
-                if lower.contains("herdr") {
-                    return Some("herdr".to_string());
-                }
-                return Some(stem.to_string());
+            if let Some(name) = classify_script_arg(arg) {
+                return Some(name);
             }
         }
     }
@@ -404,7 +567,33 @@ fn inject_text(params: &InjectParams) -> Result<String> {
         }
     }
 
-    // 2. Otherwise inject into tmux pane using a dedicated named buffer + bracketed paste (-p).
+    // 2. If active multiplexer is Zellij, inject via `zellij action write-chars`.
+    if ctx.multiplexer.as_deref() == Some("zellij") {
+        let mut cmd = Command::new("zellij");
+        if let Some(session) = params.pane_id.as_deref().or(ctx.pane_id.as_deref()) {
+            cmd.args(["--session", session]);
+        }
+        let out = cmd
+            .args(["action", "write-chars", &params.text])
+            .output()
+            .context("failed to run zellij action write-chars")?;
+        if !out.status.success() {
+            return Err(anyhow!(
+                "zellij write-chars failed: {}",
+                String::from_utf8_lossy(&out.stderr)
+            ));
+        }
+        if params.auto_send {
+            let mut enter = Command::new("zellij");
+            if let Some(session) = params.pane_id.as_deref().or(ctx.pane_id.as_deref()) {
+                enter.args(["--session", session]);
+            }
+            let _ = enter.args(["action", "write", "13"]).status();
+        }
+        return Ok("zellij_write".to_string());
+    }
+
+    // 3. Otherwise inject into tmux pane using a dedicated named buffer + bracketed paste (-p).
     let pane_id = params
         .pane_id
         .as_deref()
@@ -448,4 +637,39 @@ fn inject_text(params: &InjectParams) -> Result<String> {
     }
 
     Ok("tmux_paste".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_active_zellij_session_ignoring_exited() {
+        let sample = "old-session [EXITED - attach to resurrect]\ndev-box [Created 2m ago] (current)\nother [Created 10m ago]\n";
+        assert_eq!(parse_active_zellij_session(sample).as_deref(), Some("dev-box"));
+
+        let no_current = "old [EXITED]\nmain [Created 5m ago]\n";
+        assert_eq!(parse_active_zellij_session(no_current).as_deref(), Some("main"));
+    }
+
+    #[test]
+    fn classifies_wrapped_cli_agents() {
+        assert_eq!(
+            classify_script_arg("/usr/local/lib/node_modules/@anthropic/claude-code/cli.js")
+                .as_deref(),
+            Some("cli.js")
+        );
+        assert_eq!(
+            classify_script_arg("/home/user/.local/bin/herdr").as_deref(),
+            Some("herdr")
+        );
+        assert_eq!(
+            classify_script_arg("/opt/bin/claude-cli").as_deref(),
+            Some("claude")
+        );
+        assert_eq!(
+            classify_script_arg("/usr/bin/opencode").as_deref(),
+            Some("opencode")
+        );
+    }
 }

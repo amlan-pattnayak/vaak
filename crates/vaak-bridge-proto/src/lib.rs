@@ -36,10 +36,13 @@ pub struct InjectParams {
     pub auto_send: bool,
 }
 
-/// Live WSL2 / tmux / Neovim / git context discovered by `vaak-bridge`.
+/// Live WSL2 / Linux terminal / multiplexer / Neovim / git context discovered by `vaak-bridge`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct WslContext {
     pub in_tmux: bool,
+    /// Active multiplexer name (`"tmux"`, `"zellij"`, or `"direct"` for bare shell/terminal).
+    #[serde(default)]
+    pub multiplexer: Option<String>,
     pub pane_id: Option<String>,
     pub leaf_command: Option<String>,
     pub shell: Option<String>,
@@ -48,6 +51,16 @@ pub struct WslContext {
     pub repo_terms: Vec<String>,
     pub nvim_socket: Option<String>,
     pub nvim_mode: Option<String>,
+}
+
+impl WslContext {
+    /// Returns true if `vaak-bridge` can inject text directly (Neovim RPC, tmux, or Zellij)
+    /// rather than falling back to host terminal bracketed paste (`Ctrl+Shift+V`).
+    pub fn can_bridge_inject(&self) -> bool {
+        self.nvim_socket.is_some()
+            || self.in_tmux
+            || self.multiplexer.as_deref() == Some("zellij")
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -10,15 +10,22 @@ pub mod wsl_bridge;
 use vaak_core::ports::TargetKind;
 
 /// Terminal emulator executables on Windows that expect `Ctrl+Shift+V` (bracketed paste)
-/// rather than `Ctrl+V` when hosting WSL2 / tmux / Neovim.
+/// rather than `Ctrl+V` when hosting WSL2 / tmux / Zellij / Neovim / CLI agents.
 pub const TERMINAL_PROCESSES: &[&str] = &[
     "rex.exe",
     "wezterm-gui.exe",
     "windowsterminal.exe",
+    "wt.exe",
     "ghostty.exe",
     "alacritty.exe",
     "kitty.exe",
     "mintty.exe",
+    "rio.exe",
+    "warp.exe",
+    "tabby.exe",
+    "hyper.exe",
+    "conemu64.exe",
+    "cmder.exe",
 ];
 
 pub fn classify_process(process_name: &str) -> TargetKind {

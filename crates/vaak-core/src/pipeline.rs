@@ -23,16 +23,32 @@ pub fn effective_auto_send(requested_auto_send: bool, mode: &ModeProfile) -> boo
 
 /// Formats the short target badge displayed on the floating pill.
 pub fn format_target_badge(ctx: &TargetContext) -> String {
-    if let Some(wsl) = &ctx.wsl {
-        if let Some(leaf) = &wsl.leaf_command {
-            return format!("WSL · tmux · {leaf}");
-        }
-        return "WSL · tmux".to_string();
-    }
     let clean_proc = ctx
         .process_name
         .strip_suffix(".exe")
+        .or_else(|| ctx.process_name.strip_suffix(".EXE"))
         .unwrap_or(&ctx.process_name);
+
+    if let Some(wsl) = &ctx.wsl {
+        let mux = wsl.multiplexer.as_deref().or(if wsl.in_tmux {
+            Some("tmux")
+        } else {
+            None
+        });
+        match (mux, wsl.leaf_command.as_deref()) {
+            (Some("tmux"), Some(leaf)) => return format!("WSL · tmux · {leaf}"),
+            (Some("tmux"), None) => return "WSL · tmux".to_string(),
+            (Some("zellij"), Some(leaf)) => return format!("WSL · zellij · {leaf}"),
+            (Some("zellij"), None) => return "WSL · zellij".to_string(),
+            (_, Some(leaf)) => {
+                if !clean_proc.is_empty() {
+                    return format!("{clean_proc} · {leaf}");
+                }
+                return format!("WSL · {leaf}");
+            }
+            _ => {}
+        }
+    }
     if clean_proc.is_empty() {
         "Desktop".to_string()
     } else {
@@ -133,5 +149,46 @@ mod tests {
         )
         .unwrap();
         assert!(run_structured);
+    }
+
+    #[test]
+    fn formats_target_badge_for_tmux_zellij_and_direct_terminals() {
+        use vaak_bridge_proto::WslContext;
+
+        let tmux_ctx = TargetContext {
+            process_name: "wezterm-gui.exe".into(),
+            wsl: Some(WslContext {
+                in_tmux: true,
+                multiplexer: Some("tmux".into()),
+                leaf_command: Some("claude".into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert_eq!(format_target_badge(&tmux_ctx), "WSL · tmux · claude");
+
+        let zellij_ctx = TargetContext {
+            process_name: "ghostty.exe".into(),
+            wsl: Some(WslContext {
+                in_tmux: false,
+                multiplexer: Some("zellij".into()),
+                leaf_command: Some("nvim".into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert_eq!(format_target_badge(&zellij_ctx), "WSL · zellij · nvim");
+
+        let direct_ctx = TargetContext {
+            process_name: "rex.exe".into(),
+            wsl: Some(WslContext {
+                in_tmux: false,
+                multiplexer: Some("direct".into()),
+                leaf_command: Some("herdr".into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert_eq!(format_target_badge(&direct_ctx), "rex · herdr");
     }
 }

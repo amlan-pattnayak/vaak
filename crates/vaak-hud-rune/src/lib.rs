@@ -10,12 +10,13 @@ mod win {
     use rune::{
         Align, App, AppHandle, AppSpec, Color, Cx, El, KeyPolicy, Live, OverlayHandle,
         OverlayInput, OverlayOptions, OverlaySpec, RendererKind, ScreenEdge, Tray, TrayEvent,
-        TrayIcon, TrayItem, TraySpec, el, row, text,
+        TrayIcon, TrayItem, TraySpec, col, el, row, text,
     };
     use vaak_core::config::HudConfig;
     use vaak_core::ports::{HudOverlay, HudState};
 
-    const PILL_W: f32 = 380.0;
+    /// Transparent click-through overlay canvas width; the pill inside auto-sizes and centers.
+    const OVERLAY_W: f32 = 720.0;
     const PILL_H: f32 = 44.0;
     const METER_W: f32 = 56.0;
     const PEAK_W: f32 = 3.0;
@@ -115,7 +116,6 @@ mod win {
 
         let mut content = row()
             .key("pill")
-            .w_full()
             .h_full()
             .radius(PILL_H / 2.0)
             .fill(pill_ground())
@@ -187,7 +187,7 @@ mod win {
             );
         }
 
-        el().w_full().h_full().child(content)
+        col().w_full().h_full().center().child(content)
     }
 
     struct Host;
@@ -391,7 +391,7 @@ mod win {
             edge,
             margin: 18.0,
             align: Align::Center,
-            ..OverlaySpec::new("vaak pill", (PILL_W, PILL_H), pill_view)
+            ..OverlaySpec::new("vaak pill", (OVERLAY_W, PILL_H), pill_view)
         };
 
         let overlay = app.overlay(

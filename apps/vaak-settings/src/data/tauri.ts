@@ -121,7 +121,7 @@ export function createTauriBridge(): Bridge {
           model: string;
           size_mb: number;
           device: "GPU" | "CPU";
-          state: "ready" | "missing" | "downloading" | "stopped";
+          state: "ready" | "sleeping" | "missing" | "downloading" | "stopped";
           typical_ms?: [number, number];
         };
         cleanup: { provider: "none" | "local" | "groq"; model?: string };
@@ -299,6 +299,12 @@ export function createTauriBridge(): Bridge {
 
     async startVaak() {
       await invoke("start_vaak");
+    },
+
+    async stopVaak() {
+      await invoke("stop_vaak");
+      await new Promise((r) => setTimeout(r, 300));
+      notify();
     },
 
     async downloadModel() {

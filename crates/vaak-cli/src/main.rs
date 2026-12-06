@@ -704,13 +704,40 @@ async fn run_daemon(
                         }
                     }
                     IpcRequest::RecordSample { duration_ms } => {
-                        let ms = duration_ms.clamp(1200, 4500);
-                        if let Err(e) = audio.start_recording(Box::new(|_| {})) {
+                        use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+                        last_activity = Instant::now();
+                        let max_ms = duration_ms.clamp(1500, 4500);
+                        let heard_speech = Arc::new(AtomicBool::new(false));
+                        let last_speech_ms = Arc::new(AtomicU64::new(0));
+                        let started = Instant::now();
+                        let vad_thresh = cfg.audio.vad_threshold.clamp(0.008, 0.03);
+                        let hs = Arc::clone(&heard_speech);
+                        let ls = Arc::clone(&last_speech_ms);
+                        if let Err(e) = audio.start_recording(Box::new(move |rms| {
+                            if rms >= vad_thresh {
+                                hs.store(true, Ordering::Relaxed);
+                                ls.store(started.elapsed().as_millis() as u64, Ordering::Relaxed);
+                            }
+                        })) {
                             IpcMessage::Error {
                                 message: format!("mic start failed: {e}"),
                             }
                         } else {
-                            tokio::time::sleep(Duration::from_millis(ms)).await;
+                            // Smart VAD endpointing: auto-stop ~550 ms after speech ends, or at max_ms.
+                            loop {
+                                tokio::time::sleep(Duration::from_millis(40)).await;
+                                let elapsed = started.elapsed().as_millis() as u64;
+                                if elapsed >= max_ms {
+                                    break;
+                                }
+                                if heard_speech.load(Ordering::Relaxed) && elapsed >= 850 {
+                                    let since = elapsed
+                                        .saturating_sub(last_speech_ms.load(Ordering::Relaxed));
+                                    if since >= 550 {
+                                        break;
+                                    }
+                                }
+                            }
                             match audio.stop_recording() {
                                 Ok(raw_pcm) => {
                                     let trimmed = trim_silence(&raw_pcm, TARGET_SAMPLE_RATE, 0.002);
@@ -735,7 +762,96 @@ async fn run_daemon(
                                                     .trim_end_matches(|c: char| matches!(c, '.' | ',' | '?' | '!'))
                                                     .trim()
                                                     .to_string();
-                                                IpcMessage::SampleHeard { heard }
+                                                if vaak_core::tier0::is_whisper_hallucination(&heard) {
+                                                    IpcMessage::Error {
+                                                        message: "No speech heard — try saying the word a little clearer".into(),
+                                                    }
+                                                } else {
+                                                    IpcMessage::SampleHeard { heard }
+                                                }
+                                            }
+                                            Err(e) => IpcMessage::Error {
+                                                message: format!("STT failed: {e}"),
+                                            },
+                                        }
+                                    }
+                                }
+                                Err(e) => IpcMessage::Error {
+                                    message: format!("mic stop failed: {e}"),
+                                },
+                            }
+                        }
+                    }
+                    IpcRequest::TestDictionary { duration_ms } => {
+                        use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+                        last_activity = Instant::now();
+                        let max_ms = duration_ms.clamp(2000, 6000);
+                        let heard_speech = Arc::new(AtomicBool::new(false));
+                        let last_speech_ms = Arc::new(AtomicU64::new(0));
+                        let started = Instant::now();
+                        let vad_thresh = cfg.audio.vad_threshold.clamp(0.008, 0.03);
+                        let hs = Arc::clone(&heard_speech);
+                        let ls = Arc::clone(&last_speech_ms);
+                        if let Err(e) = audio.start_recording(Box::new(move |rms| {
+                            if rms >= vad_thresh {
+                                hs.store(true, Ordering::Relaxed);
+                                ls.store(started.elapsed().as_millis() as u64, Ordering::Relaxed);
+                            }
+                        })) {
+                            IpcMessage::Error {
+                                message: format!("mic start failed: {e}"),
+                            }
+                        } else {
+                            loop {
+                                tokio::time::sleep(Duration::from_millis(40)).await;
+                                let elapsed = started.elapsed().as_millis() as u64;
+                                if elapsed >= max_ms {
+                                    break;
+                                }
+                                if heard_speech.load(Ordering::Relaxed) && elapsed >= 1100 {
+                                    let since = elapsed
+                                        .saturating_sub(last_speech_ms.load(Ordering::Relaxed));
+                                    if since >= 700 {
+                                        break;
+                                    }
+                                }
+                            }
+                            match audio.stop_recording() {
+                                Ok(raw_pcm) => {
+                                    let trimmed = trim_silence(&raw_pcm, TARGET_SAMPLE_RATE, 0.002);
+                                    if trimmed.len() < (TARGET_SAMPLE_RATE as usize / 8) {
+                                        IpcMessage::Error {
+                                            message: "No speech heard — try speaking a short sentence".into(),
+                                        }
+                                    } else {
+                                        let wav = encode_wav_16khz(&trimmed);
+                                        let prime = dict.build_whisper_prompt(&[]);
+                                        let stt_res = if cfg.byok.groq.enabled && cfg.stt.provider == "groq" {
+                                            sidecars.transcribe_groq(&cfg, wav, &prime).await
+                                        } else {
+                                            let _ = sidecars.ensure_started(&cfg, root);
+                                            let _ = sidecars.wait_ready(Duration::from_secs(30)).await;
+                                            sidecars.transcribe_wav(wav, &prime).await
+                                        };
+                                        match stt_res {
+                                            Ok(raw) => {
+                                                let raw_clean = raw.trim().to_string();
+                                                if vaak_core::tier0::is_whisper_hallucination(&raw_clean) {
+                                                    IpcMessage::Error {
+                                                        message: "No speech heard — try speaking a short sentence".into(),
+                                                    }
+                                                } else {
+                                                    let t0 = vaak_core::tier0::run_tier0(
+                                                        &raw_clean,
+                                                        &dict.phonetic_map,
+                                                        cfg.llm.bypass_max_words,
+                                                        true,
+                                                    );
+                                                    IpcMessage::DictionaryTest {
+                                                        raw: raw_clean,
+                                                        corrected: t0.text,
+                                                    }
+                                                }
                                             }
                                             Err(e) => IpcMessage::Error {
                                                 message: format!("STT failed: {e}"),

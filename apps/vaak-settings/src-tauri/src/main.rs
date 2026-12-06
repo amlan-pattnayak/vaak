@@ -49,7 +49,10 @@ fn load_cfg(root: &Path) -> Result<VaakConfig, String> {
 }
 
 #[cfg(windows)]
-async fn ipc_call(req: IpcRequest) -> Result<IpcMessage, String> {
+async fn ipc_call_with_timeout(
+    req: IpcRequest,
+    read_timeout: std::time::Duration,
+) -> Result<IpcMessage, String> {
     use std::time::Duration;
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     use tokio::net::windows::named_pipe::ClientOptions;
@@ -83,7 +86,7 @@ async fn ipc_call(req: IpcRequest) -> Result<IpcMessage, String> {
 
     let mut reader = BufReader::new(read_half);
     let mut resp_line = String::new();
-    let n = tokio::time::timeout(Duration::from_secs(3), reader.read_line(&mut resp_line))
+    let n = tokio::time::timeout(read_timeout, reader.read_line(&mut resp_line))
         .await
         .map_err(|_| "daemon IPC read timed out".to_string())?
         .map_err(|e| e.to_string())?;
@@ -91,6 +94,19 @@ async fn ipc_call(req: IpcRequest) -> Result<IpcMessage, String> {
         return Err("daemon closed IPC pipe".into());
     }
     serde_json::from_str(resp_line.trim()).map_err(|e| e.to_string())
+}
+
+#[cfg(windows)]
+async fn ipc_call(req: IpcRequest) -> Result<IpcMessage, String> {
+    ipc_call_with_timeout(req, std::time::Duration::from_secs(3)).await
+}
+
+#[cfg(not(windows))]
+async fn ipc_call_with_timeout(
+    _req: IpcRequest,
+    _read_timeout: std::time::Duration,
+) -> Result<IpcMessage, String> {
+    Err("named pipe IPC is Windows-only".into())
 }
 
 #[cfg(not(windows))]
@@ -431,8 +447,33 @@ async fn restart_speech() -> Result<(), String> {
 
 #[tauri::command]
 async fn record_pronunciation_sample(duration_ms: u64) -> Result<String, String> {
-    match ipc_call(IpcRequest::RecordSample { duration_ms }).await? {
+    match ipc_call_with_timeout(
+        IpcRequest::RecordSample { duration_ms },
+        std::time::Duration::from_secs(20),
+    )
+    .await?
+    {
         IpcMessage::SampleHeard { heard } => Ok(heard),
+        IpcMessage::Error { message } => Err(message),
+        _ => Err("unexpected daemon response".into()),
+    }
+}
+
+#[derive(Serialize)]
+struct DictionaryTestResult {
+    raw: String,
+    corrected: String,
+}
+
+#[tauri::command]
+async fn test_dictionary_sentence(duration_ms: u64) -> Result<DictionaryTestResult, String> {
+    match ipc_call_with_timeout(
+        IpcRequest::TestDictionary { duration_ms },
+        std::time::Duration::from_secs(20),
+    )
+    .await?
+    {
+        IpcMessage::DictionaryTest { raw, corrected } => Ok(DictionaryTestResult { raw, corrected }),
         IpcMessage::Error { message } => Err(message),
         _ => Err("unexpected daemon response".into()),
     }
@@ -708,6 +749,7 @@ fn main() {
             paste_again,
             restart_speech,
             record_pronunciation_sample,
+            test_dictionary_sentence,
             get_about,
             get_checks,
             start_level_stream,

@@ -305,6 +305,13 @@ export function createMockBridge(s: Scenario): Bridge {
       if (lower.includes("vaak")) return { heard: "varc" };
       return { heard: word.length > 5 ? `${word.slice(0, 4)} ${word.slice(4)}` : word };
     },
+    testDictionarySentence: async () => {
+      await new Promise((r) => setTimeout(r, 1200));
+      return {
+        raw: "Let's meet in Kora Mangala and check herder in tea mux.",
+        corrected: "Let's meet in Koramangala and check herdr in tmux.",
+      };
+    },
     whisperPrompt: (terms) => (terms.length ? `Developer dictating notes and coding instructions mentioning ${terms.join(", ")}.` : ""),
     models: () => wait(d.models),
     setModels: async (v) => { d.models = structuredClone(v); changed(); },

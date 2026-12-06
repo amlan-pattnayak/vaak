@@ -212,6 +212,8 @@ export interface Bridge {
   setDictionary(v: DictionarySettings): Promise<void>;
   /** Records a short voice sample and transcribes it unprimed so Dictionary can auto-map mishearings. */
   recordPronunciationSample(word: string): Promise<{ heard: string }>;
+  /** Records a short test sentence and returns Whisper's raw text + the Dictionary-corrected output. */
+  testDictionarySentence(): Promise<{ raw: string; corrected: string }>;
   /** The sentence Whisper is given before each dictation, built from the terms (vaak's build_whisper_prompt). */
   whisperPrompt(terms: string[]): string;
   models(): Promise<ModelSettings>;

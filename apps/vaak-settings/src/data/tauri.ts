@@ -425,8 +425,14 @@ export function createTauriBridge(): Bridge {
     },
 
     async recordPronunciationSample(): Promise<{ heard: string }> {
-      const heard = await invoke<string>("record_pronunciation_sample", { durationMs: 2400 });
+      const heard = await invoke<string>("record_pronunciation_sample", { durationMs: 3200 });
       return { heard };
+    },
+
+    async testDictionarySentence(): Promise<{ raw: string; corrected: string }> {
+      return await invoke<{ raw: string; corrected: string }>("test_dictionary_sentence", {
+        durationMs: 4500,
+      });
     },
 
     whisperPrompt(terms: string[]): string {

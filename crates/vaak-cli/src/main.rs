@@ -5,7 +5,9 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use vaak_core::config::{load_modes, resolve_mode, DictionaryConfig, VaakConfig};
-use vaak_core::pipeline::{effective_auto_send, format_target_badge, prepare_cleanup_stage};
+use vaak_core::pipeline::{
+    effective_auto_send, format_target_badge, is_windows_shell_title, prepare_cleanup_stage,
+};
 use vaak_core::plugins::{ensure_default_plugins, PluginRegistry};
 use vaak_core::sidecar::SidecarManager;
 use vaak_core::wav::{encode_wav_16khz, trim_silence, TARGET_SAMPLE_RATE};
@@ -893,7 +895,9 @@ async fn run_daemon(
                         }
                         last_activity = Instant::now();
                         active_ctx = ctx_detector.detect().unwrap_or_default();
-                        if active_ctx.kind == vaak_core::ports::TargetKind::TerminalWsl {
+                        if active_ctx.kind == vaak_core::ports::TargetKind::TerminalWsl
+                            && !is_windows_shell_title(&active_ctx.window_title)
+                        {
                             active_ctx.wsl = wsl_bridge.get_context();
                         }
                         active_structured = structured_override;
@@ -917,8 +921,8 @@ async fn run_daemon(
                         let cloud_active = mode.map(|m| cfg.is_cloud_active(m)).unwrap_or(false);
 
                         println!(
-                            "[REC]  {badge} (editable={}) · {mode_label} ...",
-                            active_ctx.focus_editable
+                            "[REC]  {badge} (editable={}, title={:?}) · {mode_label} ...",
+                            active_ctx.focus_editable, active_ctx.window_title
                         );
                         hud.set_state(HudState::Listening {
                             target_badge: badge.clone(),

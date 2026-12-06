@@ -21,6 +21,35 @@ pub fn effective_auto_send(requested_auto_send: bool, mode: &ModeProfile) -> boo
     }
 }
 
+/// Returns true when a terminal emulator's active window title clearly belongs to a native
+/// Windows shell (PowerShell, pwsh, cmd.exe, or a Windows backslash path like `C:\` or `~\`)
+/// rather than a WSL2 / Linux pane. Used to avoid falsely attributing a split Windows pane
+/// (e.g. PowerShell inside Rex / WezTerm / Windows Terminal) to a background WSL multiplexer.
+pub fn is_windows_shell_title(title: &str) -> bool {
+    let lower = title.to_ascii_lowercase();
+    if lower.is_empty() {
+        return false;
+    }
+    // Explicit Linux / WSL markers win if present.
+    if lower.contains("wsl")
+        || lower.contains("/home/")
+        || lower.contains("/mnt/")
+        || lower.contains("ubuntu")
+        || lower.contains("debian")
+        || lower.contains("herdr")
+        || lower.contains("tmux")
+        || lower.contains("zellij")
+    {
+        return false;
+    }
+    lower.contains("powershell")
+        || lower.contains("pwsh")
+        || lower.contains("cmd.exe")
+        || lower.contains("command prompt")
+        || title.contains(":\\")
+        || title.contains("~\\")
+}
+
 /// Formats the short target badge displayed on the floating pill.
 pub fn format_target_badge(ctx: &TargetContext) -> String {
     let clean_proc = ctx
@@ -204,5 +233,16 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(format_target_badge(&direct_ctx), "rex · herdr");
+    }
+
+    #[test]
+    fn detects_windows_shell_titles_inside_multiplexed_terminals() {
+        assert!(is_windows_shell_title("vaak-settings ~\\vaak-alpha"));
+        assert!(is_windows_shell_title("Windows PowerShell"));
+        assert!(is_windows_shell_title("pwsh - C:\\Users\\apatt"));
+        assert!(is_windows_shell_title("Command Prompt"));
+        assert!(!is_windows_shell_title("wsl /home/apatt/projects/Research_Project"));
+        assert!(!is_windows_shell_title("agy --conversation=123"));
+        assert!(!is_windows_shell_title("Rex"));
     }
 }

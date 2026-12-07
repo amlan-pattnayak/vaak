@@ -60,6 +60,9 @@ pub struct CapturedKey {
 pub enum InjectOutcome {
     Injected { method: String },
     BlockedByUipiFallbackClipboard,
+    /// A different window was in front at paste time than when dictation started; the text
+    /// was copied to the clipboard instead of being pasted into the wrong app.
+    ForegroundChangedFallbackClipboard,
 }
 
 /// Visual state rendered by the non-focus-stealing floating pill.

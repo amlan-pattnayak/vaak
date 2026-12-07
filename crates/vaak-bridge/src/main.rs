@@ -91,7 +91,16 @@ fn get_context() -> Result<WslContext> {
     Ok(WslContext::default())
 }
 
-fn parse_herdr_pane_json(raw: &str) -> Option<(String, Option<String>, String)> {
+/// Parsed `herdr pane current`: pane id, the agent herdr reports (if any), a program name
+/// guessed from the terminal title, and the cwd.
+struct HerdrPane {
+    pane_id: String,
+    agent: Option<String>,
+    title_guess: Option<String>,
+    cwd: String,
+}
+
+fn parse_herdr_pane_json(raw: &str) -> Option<HerdrPane> {
     let val: serde_json::Value = serde_json::from_str(raw.trim()).ok()?;
     let pane = val.get("result")?.get("pane")?;
     let pane_id = pane.get("pane_id")?.as_str()?.to_string();
@@ -100,20 +109,76 @@ fn parse_herdr_pane_json(raw: &str) -> Option<(String, Option<String>, String)> 
         .and_then(|v| v.as_str())
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .map(String::from)
-        .or_else(|| {
-            pane.get("terminal_title_stripped")
-                .and_then(|v| v.as_str())
-                .and_then(|t| t.split_whitespace().next())
-                .and_then(classify_script_arg)
-        });
+        .map(String::from);
+    // Only a guess: at a shell prompt the title is `user@host:~/dir`, which this reads as `dir`.
+    let title_guess = pane
+        .get("terminal_title_stripped")
+        .and_then(|v| v.as_str())
+        .and_then(|t| t.split_whitespace().next())
+        .and_then(classify_script_arg);
     let cwd = pane
         .get("foreground_cwd")
         .and_then(|v| v.as_str())
         .or_else(|| pane.get("cwd").and_then(|v| v.as_str()))
         .unwrap_or("")
         .to_string();
-    Some((pane_id, agent, cwd))
+    Some(HerdrPane {
+        pane_id,
+        agent,
+        title_guess,
+        cwd,
+    })
+}
+
+/// From `herdr pane process-info --pane <id>`: the foreground process group id, and the name
+/// herdr gives the first foreground process (e.g. `zsh` at a bare prompt, `nvim`, `sleep`).
+fn parse_herdr_process_info(raw: &str) -> Option<(Option<u32>, Option<String>)> {
+    let val: serde_json::Value = serde_json::from_str(raw.trim()).ok()?;
+    let info = val.get("result")?.get("process_info")?;
+    let pgid = info
+        .get("foreground_process_group_id")
+        .and_then(|v| v.as_u64())
+        .and_then(|n| u32::try_from(n).ok());
+    let name = info
+        .get("foreground_processes")
+        .and_then(|v| v.as_array())
+        .and_then(|a| a.first())
+        .and_then(|p| p.get("name"))
+        .and_then(|v| v.as_str())
+        .map(normalize_command_name)
+        .filter(|s| !s.is_empty());
+    Some((pgid, name))
+}
+
+/// `-zsh` (a login shell's argv[0]) → `zsh`.
+fn normalize_command_name(name: &str) -> String {
+    name.trim().trim_start_matches('-').to_string()
+}
+
+/// The program in the foreground of a herdr pane, for panes where herdr reports no agent.
+fn herdr_foreground_command(bin: &str, pane_id: &str) -> Option<String> {
+    let out = Command::new(bin)
+        .args(["pane", "process-info", "--pane", pane_id])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let (pgid, name) = parse_herdr_process_info(&String::from_utf8_lossy(&out.stdout))?;
+    // /proc names agents run through node/python (`node …/claude` → `claude`); herdr's name
+    // is the kernel's 15-character `comm`.
+    #[cfg(unix)]
+    {
+        if let Some(cmd) = pgid.and_then(read_proc_command) {
+            let cmd = normalize_command_name(&cmd);
+            if !cmd.is_empty() {
+                return Some(cmd);
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = pgid;
+    name
 }
 
 fn get_herdr_context() -> Option<WslContext> {
@@ -132,9 +197,17 @@ fn get_herdr_context() -> Option<WslContext> {
         return None;
     }
 
-    let (pane_id, agent, cwd) = parse_herdr_pane_json(&String::from_utf8_lossy(&out.stdout))?;
+    let HerdrPane {
+        pane_id,
+        agent,
+        title_guess,
+        cwd,
+    } = parse_herdr_pane_json(&String::from_utf8_lossy(&out.stdout))?;
     let (git_branch, repo_terms) = harvest_git_context(&cwd);
-    let leaf = agent.unwrap_or_else(|| "herdr".to_string());
+    let leaf = agent
+        .or_else(|| herdr_foreground_command(&bin, &pane_id))
+        .or(title_guess)
+        .unwrap_or_else(|| "herdr".to_string());
     let (nvim_socket, nvim_mode) = detect_nvim_for_process(0, &leaf, "");
 
     Some(WslContext {
@@ -713,10 +786,36 @@ mod tests {
     #[test]
     fn parses_herdr_pane_current_json() {
         let raw = r#"{"id":"cli:pane:current","result":{"pane":{"agent":"agy","cwd":"/home/user/vaak","foreground_cwd":"/home/user/vaak","pane_id":"w5:pAN","terminal_title_stripped":"agy --conversation=123"},"type":"pane_current"}}"#;
-        let (pane_id, agent, cwd) = parse_herdr_pane_json(raw).expect("valid herdr pane json");
-        assert_eq!(pane_id, "w5:pAN");
-        assert_eq!(agent.as_deref(), Some("agy"));
-        assert_eq!(cwd, "/home/user/vaak");
+        let pane = parse_herdr_pane_json(raw).expect("valid herdr pane json");
+        assert_eq!(pane.pane_id, "w5:pAN");
+        assert_eq!(pane.agent.as_deref(), Some("agy"));
+        assert_eq!(pane.cwd, "/home/user/vaak");
+    }
+
+    #[test]
+    fn bare_shell_pane_title_is_only_a_guess() {
+        // herdr 0.9.5, a zsh prompt: no agent, and the title's first word is `user@host:~/dir`.
+        let raw = r#"{"id":"cli:pane:current","result":{"pane":{"agent":null,"cwd":"/home/user/projects/vaak","pane_id":"w5:pAQ","terminal_title_stripped":"user@laptop:~/projects/vaak"},"type":"pane_current"}}"#;
+        let pane = parse_herdr_pane_json(raw).expect("valid herdr pane json");
+        assert_eq!(pane.agent, None);
+        // The old code used this as the running program, so the badge read `herdr · vaak`.
+        assert_eq!(pane.title_guess.as_deref(), Some("vaak"));
+    }
+
+    #[test]
+    fn parses_herdr_process_info_for_a_bare_shell() {
+        // `herdr pane process-info --pane w5:pAQ` on herdr 0.9.5.
+        let raw = r#"{"id":"cli:pane:process_info","result":{"process_info":{"foreground_process_group_id":12855,"foreground_processes":[{"argv":["/usr/bin/zsh"],"cmdline":"/usr/bin/zsh","cwd":"/home/user/projects/vaak","name":"zsh","pid":12855}],"pane_id":"w5:pAQ","shell_pid":12855},"type":"pane_process_info"}}"#;
+        assert_eq!(
+            parse_herdr_process_info(raw),
+            Some((Some(12855), Some("zsh".to_string())))
+        );
+        let login = r#"{"result":{"process_info":{"foreground_process_group_id":7,"foreground_processes":[{"name":"-bash","pid":7}]}}}"#;
+        assert_eq!(
+            parse_herdr_process_info(login),
+            Some((Some(7), Some("bash".to_string())))
+        );
+        assert_eq!(parse_herdr_process_info("not json"), None);
     }
 
     #[test]

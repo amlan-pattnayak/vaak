@@ -1538,12 +1538,16 @@ async fn run_daemon(
                             match inject_res {
                                 Ok(Ok(Ok(method))) => Ok(InjectOutcome::Injected { method }),
                                 Ok(Ok(Err(e))) => {
+                                    // The bridge reports errors before its own Enter step, so
+                                    // this pane hasn't had Enter yet: the paste below may send it.
                                     eprintln!("[WARN] WSL bridge inject failed ({e}); falling back to clipboard");
                                     injector.inject_into_start_window(&final_text, &active_ctx, auto_send)
                                 }
                                 _ => {
+                                    // The bridge call isn't cancelled by the timeout and may still
+                                    // paste and press Enter, so the fallback never adds a second Enter.
                                     eprintln!("[WARN] WSL bridge inject timed out; falling back to clipboard");
-                                    injector.inject_into_start_window(&final_text, &active_ctx, auto_send)
+                                    injector.inject_into_start_window(&final_text, &active_ctx, false)
                                 }
                             }
                         } else {

@@ -281,34 +281,70 @@ fn write_file_atomic(path: &Path, content: &str) -> Result<()> {
 #[derive(Debug, Clone, Default)]
 pub struct PluginRegistry {
     plugins: Vec<PluginSpec>,
+    load_errors: Vec<String>,
+}
+
+/// Reads and parses one pack file, remembering where it came from.
+fn load_plugin_file(path: &Path) -> Result<PluginSpec> {
+    let raw = fs::read_to_string(path)
+        .with_context(|| format!("failed to read plugin {}", path.display()))?;
+    let mut spec: PluginSpec = toml::from_str(&raw)
+        .with_context(|| format!("invalid plugin TOML in {}", path.display()))?;
+    spec.source_path = Some(path.to_path_buf());
+    Ok(spec)
 }
 
 impl PluginRegistry {
     pub fn from_specs(mut plugins: Vec<PluginSpec>) -> Self {
         plugins.sort_by(|a, b| a.id.cmp(&b.id));
-        Self { plugins }
+        Self {
+            plugins,
+            load_errors: Vec::new(),
+        }
     }
 
     /// Loads all `*.toml` plugins from `dir`. Missing directory returns an empty registry.
+    ///
+    /// A file that can't be read or parsed is skipped, so one broken pack never disables the
+    /// others; its error is kept in [`load_errors`](Self::load_errors) for the caller to show
+    /// or log. Only failing to list `dir` itself returns `Err`.
     pub fn load_dir(dir: &Path) -> Result<Self> {
         if !dir.exists() {
             return Ok(Self::default());
         }
         let mut plugins = Vec::new();
+        let mut load_errors = Vec::new();
         for entry in fs::read_dir(dir)
             .with_context(|| format!("failed to read plugins dir {}", dir.display()))?
         {
-            let path = entry?.path();
-            if path.extension().and_then(|e| e.to_str()) == Some("toml") {
-                let raw = fs::read_to_string(&path)
-                    .with_context(|| format!("failed to read plugin {}", path.display()))?;
-                let mut spec: PluginSpec = toml::from_str(&raw)
-                    .with_context(|| format!("invalid plugin TOML in {}", path.display()))?;
-                spec.source_path = Some(path);
-                plugins.push(spec);
+            let path = match entry {
+                Ok(entry) => entry.path(),
+                Err(e) => {
+                    load_errors.push(format!(
+                        "failed to read an entry of plugins dir {}: {e}",
+                        dir.display()
+                    ));
+                    continue;
+                }
+            };
+            if path.extension().and_then(|e| e.to_str()) != Some("toml") {
+                continue;
+            }
+            match load_plugin_file(&path) {
+                Ok(spec) => plugins.push(spec),
+                Err(e) => load_errors.push(format!("{e:#}")),
             }
         }
-        Ok(Self::from_specs(plugins))
+        load_errors.sort();
+        let mut reg = Self::from_specs(plugins);
+        reg.load_errors = load_errors;
+        Ok(reg)
+    }
+
+    /// One message per pack file that `load_dir` skipped because it couldn't be read or parsed
+    /// (each names the file). Empty when every pack loaded.
+    pub fn load_errors(&self) -> &[String] {
+        &self.load_errors
     }
 
     pub fn plugins(&self) -> &[PluginSpec] {
@@ -802,5 +838,44 @@ steps = [{ kind = "send_keys", keys = "Ctrl+L" }]
             file_names(dir.path()),
             vec!["fresh.toml".to_string(), "my-tube.toml".to_string()]
         );
+    }
+
+    #[test]
+    fn a_broken_pack_is_skipped_and_reported_without_disabling_the_others() {
+        let dir = TestDir::new("broken_pack");
+        fs::write(dir.path().join("youtube.toml"), YOUTUBE_TOML).expect("write youtube");
+        // Not valid TOML.
+        fs::write(dir.path().join("broken.toml"), "id = \"broken\"\nlabel = [unclosed\n")
+            .expect("write broken");
+        // Valid TOML, but missing the required `label`.
+        fs::write(dir.path().join("no-label.toml"), "id = \"no-label\"\n").expect("write no-label");
+        // Not UTF-8.
+        fs::write(dir.path().join("binary.toml"), [0xffu8, 0xfe, 0x00]).expect("write binary");
+
+        let reg = PluginRegistry::load_dir(dir.path()).expect("a broken pack is not a load failure");
+        let ids: Vec<&str> = reg.plugins().iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(ids, vec!["youtube"]);
+        assert_eq!(reg.load_errors().len(), 3, "{:?}", reg.load_errors());
+        for name in ["broken.toml", "no-label.toml", "binary.toml"] {
+            assert!(
+                reg.load_errors().iter().any(|e| e.contains(name)),
+                "no error names {name}: {:?}",
+                reg.load_errors()
+            );
+        }
+        // The good pack still works.
+        assert!(reg.match_intent("search rust", &yt_ctx(false)).is_some());
+
+        // Fixing the files clears the errors.
+        for name in ["broken.toml", "no-label.toml", "binary.toml"] {
+            fs::remove_file(dir.path().join(name)).expect("remove bad pack");
+        }
+        let reg = PluginRegistry::load_dir(dir.path()).expect("reload");
+        assert!(reg.load_errors().is_empty());
+        assert_eq!(reg.plugins().len(), 1);
+
+        // A missing directory is still an empty registry with no errors.
+        let missing = PluginRegistry::load_dir(&dir.path().join("missing")).expect("missing dir");
+        assert!(missing.plugins().is_empty() && missing.load_errors().is_empty());
     }
 }

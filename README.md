@@ -38,7 +38,7 @@ Developer-first, local-first voice dictation, voice editing, and contextual comm
 
 ## Building (GitHub Actions CI)
 
-Pushing to `main` triggers `.github/workflows/build.yml`, which runs all Rust/TS tests and builds all three binaries as downloadable artifacts:
+Pushing to `main` triggers `.github/workflows/build.yml`, which runs the Rust unit tests of `vaak-core`, `vaak-bridge-proto` and `vaak-win32` (Windows) and of `vaak-core`, `vaak-bridge-proto` and `vaak-bridge` (Linux), typechecks the settings app (`tsc -b`), and builds all three binaries as downloadable artifacts. `vaak-cli`, `vaak-hud-rune` and the TypeScript app have no tests.
 - `vaak-windows-x64/vaak.exe`
 - `vaak-settings-windows-x64/vaak-settings.exe`
 - `vaak-bridge-linux-x64/vaak-bridge`

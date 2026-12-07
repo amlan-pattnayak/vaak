@@ -182,6 +182,7 @@ Context discovery runs in 4 tiers:
 ## 7. Build, Verification & CI
 
 GitHub Actions (`.github/workflows/build.yml`) runs on every push to `main`:
-- **Windows Daemon Job:** Runs `cargo test --workspace` (unit tests for Tier-0, pipeline, plugins, modes, config, history, WAV) and builds `vaak.exe` (`release-small`).
-- **Linux Bridge Job:** Runs `vaak-core` and `vaak-bridge` tests and builds the static `x86_64-unknown-linux-musl` `vaak-bridge` binary.
-- **Windows Settings Job:** Runs `tsc -b && vite build` and compiles the Tauri v2 `vaak-settings.exe` with embedded frontend assets.
+- **Windows Daemon Job:** Runs `cargo test -p vaak-core -p vaak-bridge-proto -p vaak-win32` (unit tests for Tier-0, pipeline, plugins, modes, config, history, WAV, plus `vaak-win32`'s process-classification, resampler and chord-parser tests) and builds `vaak.exe` (`release-small`).
+- **Linux Bridge Job:** Runs `cargo test -p vaak-core -p vaak-bridge-proto -p vaak-bridge` and builds the static `x86_64-unknown-linux-musl` `vaak-bridge` binary.
+- **Windows Settings Job:** Runs `tsc -b && vite build` (typecheck + bundle) and compiles the Tauri v2 `vaak-settings.exe` with embedded frontend assets.
+- **Not covered by tests:** CI never runs `cargo test --workspace`. `vaak-cli` and `vaak-hud-rune` have no tests and are only compiled (as part of `vaak.exe`); `apps/vaak-settings/src-tauri` has no tests; the TypeScript/React app has no test suite.

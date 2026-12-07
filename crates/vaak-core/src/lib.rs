@@ -4,7 +4,6 @@ pub mod ipc;
 pub mod pipeline;
 pub mod plugins;
 pub mod ports;
-pub mod ring_buffer;
 pub mod sidecar;
 pub mod tier0;
 pub mod wav;

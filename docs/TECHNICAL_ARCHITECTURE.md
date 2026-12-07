@@ -176,7 +176,7 @@ Context discovery runs in 4 tiers:
 - **Config Persistence:** Atomic write-via-temp-rename (`*.toml.tmp` → `*.toml`) in `%APPDATA%\vaak\`: `config.toml`, `dictionary.toml`, `modes/*.toml`, `plugins/*.toml`, `history.json`, `audio/*.wav`.
 - **Named Pipe IPC (`\\.\pipe\vaak-ipc`):** Newline-delimited JSON (`GetStatus`, `ReloadConfig`, `Replay`, `PasteAgain`, `RestartSpeech`, `SetPaused`, `RecordSample`, `TestDictionary`, `SubscribeLevels`, `SubscribeKeys`).
 - **Voice-Calibrated Dictionary Flow:** `RecordSample` uses smart VAD endpointing (auto-stopping ~550 ms after speech ends) and unprimed Whisper inference to discover raw mishearings; `TestDictionary` runs primed Whisper + Tier-0 on a spoken sentence to verify rules live (auto-stopping ~700 ms after speech ends).
-  - "Speech" here means a capture block whose linear RMS level (16 kHz mono `f32`, 0.0–1.0) reaches `audio.vad_threshold`, which `vaak-cli` clamps to `0.008`–`0.03` (default `0.03`). The ~550 / ~700 ms silence windows are hard-coded; `audio.vad_min_silence_ms` is not read yet. Ordinary hotkey dictation uses neither setting.
+  - "Speech" here means a capture block whose linear RMS level (mono `f32` at the device rate, before resampling; 0.0–1.0) reaches `audio.vad_threshold`, which `vaak-cli` clamps to `0.008`–`0.03` (default `0.03`). The ~550 / ~700 ms silence windows are hard-coded; `audio.vad_min_silence_ms` is not read yet. Ordinary hotkey dictation uses neither setting.
 - **UI Design System:** Documented in [`apps/vaak-settings/DESIGN.md`](../apps/vaak-settings/DESIGN.md) (Tally direction, vendored Gesso primitives, ink accent + 3 reserved semantic hues: red `--vaak-live`, green `--vaak-level`, amber `--vaak-cloud`, critically damped `--spring` motion).
 
 ---

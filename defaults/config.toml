@@ -26,7 +26,7 @@ cancel_key = "Escape"
 [audio]
 device = "default"
 lazy_open = true
-# Speech level (linear RMS of the 16 kHz mono samples, 0.0-1.0) that counts as
+# Speech level (linear RMS of each mono capture block, 0.0-1.0) that counts as
 # "talking" when recording Dictionary voice samples and "Test sentence".
 # Clamped to 0.008-0.03 (main.rs); lower = more sensitive. Not used by
 # ordinary dictation, which records until you release or tap the hotkey.

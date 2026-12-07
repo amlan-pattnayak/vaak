@@ -235,7 +235,35 @@ pub fn save_plugin(dir: &Path, spec: &PluginSpec) -> Result<()> {
     fs::create_dir_all(dir)?;
     let path = dir.join(format!("{}.toml", spec.id));
     let raw = toml::to_string_pretty(spec)?;
-    fs::write(&path, raw).with_context(|| format!("failed to write plugin {}", path.display()))?;
+    write_file_atomic(&path, &raw)
+}
+
+/// Writes `content` to a sibling `<name>.tmp` file, flushes it to disk, then renames it over
+/// `path`, so a crash or power loss leaves either the old file or the new one, never half of one.
+/// The temp name does not end in `.toml`, so a leftover is never loaded as a pack.
+/// (`std::fs::rename` replaces an existing file on Windows as well as Unix.)
+fn write_file_atomic(path: &Path, content: &str) -> Result<()> {
+    let file_name = path
+        .file_name()
+        .with_context(|| format!("invalid plugin path {}", path.display()))?;
+    let mut tmp_name = file_name.to_os_string();
+    tmp_name.push(".tmp");
+    let tmp = path.with_file_name(tmp_name);
+
+    let written = (|| -> std::io::Result<()> {
+        use std::io::Write;
+        let mut f = fs::File::create(&tmp)?;
+        f.write_all(content.as_bytes())?;
+        f.sync_all()
+    })();
+    if let Err(e) = written {
+        let _ = fs::remove_file(&tmp);
+        return Err(e).with_context(|| format!("failed to write temp file {}", tmp.display()));
+    }
+    if let Err(e) = fs::rename(&tmp, path) {
+        let _ = fs::remove_file(&tmp);
+        return Err(e).with_context(|| format!("failed to replace plugin {}", path.display()));
+    }
     Ok(())
 }
 
@@ -675,5 +703,58 @@ steps = [{ kind = "send_keys", keys = "Ctrl+L" }]
             .match_intent("clear", &terminal_ctx())
             .expect("an app-specific pack chose its one-word trigger on purpose");
         assert_eq!(plan.action_id, "clear");
+    }
+
+    /// A fresh, empty temp dir unique to this process and test; removed again when dropped.
+    struct TestDir(std::path::PathBuf);
+
+    impl TestDir {
+        fn new(name: &str) -> Self {
+            let dir = std::env::temp_dir()
+                .join(format!("vaak_plugins_test_{}_{name}", std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).expect("create test dir");
+            Self(dir)
+        }
+
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TestDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn file_names(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(dir)
+            .expect("read test dir")
+            .map(|e| e.expect("dir entry").file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn save_plugin_replaces_the_file_and_leaves_no_temp_file() {
+        let dir = TestDir::new("atomic_save");
+        let mut spec: PluginSpec = toml::from_str(YOUTUBE_TOML).expect("valid youtube.toml");
+        save_plugin(dir.path(), &spec).expect("first save");
+        spec.label = "YouTube (edited)".into();
+        save_plugin(dir.path(), &spec).expect("save over an existing file");
+        assert_eq!(file_names(dir.path()), vec!["youtube.toml".to_string()]);
+
+        let reg = PluginRegistry::load_dir(dir.path()).expect("load");
+        assert_eq!(reg.plugins().len(), 1);
+        assert_eq!(reg.plugins()[0].label, "YouTube (edited)");
+
+        // A temp file left by an interrupted save is never loaded as a pack.
+        fs::write(dir.path().join("youtube.toml.tmp"), "id = \"youtube\"\nlabel = \"half")
+            .expect("write leftover temp file");
+        let reg = PluginRegistry::load_dir(dir.path()).expect("load with leftover");
+        assert_eq!(reg.plugins().len(), 1);
+        assert_eq!(reg.plugins()[0].label, "YouTube (edited)");
     }
 }

@@ -1104,6 +1104,7 @@ async fn run_daemon(
                             hud.set_state(HudState::Warning {
                                 message: "Mic error — check default input".to_string(),
                             });
+                            hide_hud_after(&hud, 2400);
                             continue;
                         }
                         rec_started = Instant::now();
@@ -1214,6 +1215,7 @@ async fn run_daemon(
                                     hud.set_state(HudState::Warning {
                                         message: "Speech engine failed to start".to_string(),
                                     });
+                                    hide_hud_after(&hud, 2400);
                                     continue;
                                 }
                                 sidecars_sleeping = false;
@@ -1222,6 +1224,7 @@ async fn run_daemon(
                                     hud.set_state(HudState::Warning {
                                         message: "Speech engine timed out".to_string(),
                                     });
+                                    hide_hud_after(&hud, 2400);
                                     continue;
                                 }
                                 hud.set_state(HudState::Processing {
@@ -1240,6 +1243,7 @@ async fn run_daemon(
                                 hud.set_state(HudState::Warning {
                                     message: "Speech recognition error".to_string(),
                                 });
+                                hide_hud_after(&hud, 2400);
                                 continue;
                             }
                         };
@@ -1335,6 +1339,7 @@ async fn run_daemon(
                                         hud.set_state(HudState::Warning {
                                             message: "Clean-up model failed to start".to_string(),
                                         });
+                                        hide_hud_after(&hud, 2400);
                                         continue;
                                     }
                                     if let Err(e) = sidecars.wait_ready(Duration::from_secs(45)).await {
@@ -1342,6 +1347,7 @@ async fn run_daemon(
                                         hud.set_state(HudState::Warning {
                                             message: "Clean-up model timed out".to_string(),
                                         });
+                                        hide_hud_after(&hud, 2400);
                                         continue;
                                     }
                                     hud.set_state(HudState::Processing {
@@ -1368,6 +1374,7 @@ async fn run_daemon(
                                         hud.set_state(HudState::Warning {
                                             message: "LLM returned empty result".to_string(),
                                         });
+                                        hide_hud_after(&hud, 2400);
                                         continue;
                                     }
                                     Err(e) => {
@@ -1375,6 +1382,7 @@ async fn run_daemon(
                                         hud.set_state(HudState::Warning {
                                             message: "Edit failed — check Clean-up model".to_string(),
                                         });
+                                        hide_hud_after(&hud, 2400);
                                         continue;
                                     }
                                 };

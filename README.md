@@ -1,6 +1,6 @@
 # vaak
 
-Developer-first, local-first voice dictation, voice editing, and contextual command layer built for **Windows 11 + WSL2** (`Rex`, `Ghostty`, `WezTerm`, `Windows Terminal`, `herdr`, `tmux`, `Zellij`, `Neovim`, CLI coding agents) alongside everyday Windows apps — with an OS-agnostic Rust core ready for Linux and macOS.
+Developer-first, local-first voice dictation, voice editing, and contextual command layer built for **Windows 11 + WSL2** (`Rex`, `Ghostty`, `WezTerm`, `Windows Terminal`, `herdr`, `tmux`, `Zellij`, `Neovim`, CLI coding agents) alongside everyday Windows apps. The core logic (`vaak-core`) is OS-agnostic and tested on Linux, but the daemon that drives it is Windows-only today; Linux and macOS would need new adapters and a port of that orchestration.
 
 ## Documentation
 

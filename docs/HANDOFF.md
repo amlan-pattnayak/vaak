@@ -6,7 +6,7 @@ Read this file first when starting a new coding session on **`vaak`**. It gives 
 
 ## 1. What `vaak` Is
 
-**`vaak`** is a local-first, developer-focused voice dictation, selection voice-editing, and contextual voice-action app. It is currently shipped and live-verified on **Windows 11 + WSL2** (`Rex`, `Ghostty`, `WezTerm`, `Windows Terminal`, `herdr`, `tmux`, `Zellij`, `Neovim`, CLI coding agents + everyday Windows apps), with an OS-agnostic Rust core (`crates/vaak-core`) designed for future bare Linux and macOS adapters.
+**`vaak`** is a local-first, developer-focused voice dictation, selection voice-editing, and contextual voice-action app. It is currently shipped and live-verified on **Windows 11 + WSL2** (`Rex`, `Ghostty`, `WezTerm`, `Windows Terminal`, `herdr`, `tmux`, `Zellij`, `Neovim`, CLI coding agents + everyday Windows apps), with an OS-agnostic Rust core (`crates/vaak-core`: config, Tier-0, plugin matching, pipeline policies). The orchestration that drives it (`run_daemon` in `crates/vaak-cli/src/main.rs`) is `#[cfg(windows)]` and built on concrete Win32 types, so bare Linux or macOS support needs new adapters **and** a port of that loop.
 
 ### Three-Binary Topology
 1. **`vaak.exe`** (always-on Windows daemon): `WH_KEYBOARD_LL` hotkey hook (`Right Alt`; keys hard-coded in `vaak-win32/src/hotkey.rs`, only `hotkeys.double_tap_ms` is read from config), warm WASAPI capture, local `whisper-server.exe` (CUDA) + on-demand `llama-server.exe` (Vulkan) or Groq BYOK, single-pass Tier-0 Dictionary, 8 declarative TOML plugin packs, CPU-only **Rune** Tally floating pill (0 VRAM) + tray, named-pipe IPC (`\\.\pipe\vaak-ipc`), and `WslBridgeClient`.

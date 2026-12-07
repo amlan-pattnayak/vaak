@@ -14,10 +14,11 @@
    - The always-on dictation daemon (`vaak.exe`) never loads a WebView or browser engine. Its floating pill HUD is rendered natively on CPU via **Rune** (`vaak-hud-rune`), consuming **0 MiB VRAM** and avoiding WebView memory overhead.
    - The configuration UI (`vaak-settings.exe`) is a standalone **Tauri v2** window launched on demand from the system tray (or for the frameless `--answer` popup) and exits cleanly on close.
    - Cross-OS Linux/WSL2 awareness is isolated in a tiny (~1 MB) statically linked `x86_64-unknown-linux-musl` binary (`vaak-bridge`) communicating over newline-delimited JSON-RPC via `stdin`/`stdout`.
-2. **Hexagonal Architecture (Ports & Adapters):**
-   - `vaak-core` is **100% OS-agnostic** — zero `windows`, `winapi`, or platform-specific dependencies.
-   - All OS integrations sit behind five traits in `crates/vaak-core/src/ports.rs`: `AudioCapture`, `HotkeyProvider`, `ContextDetector`, `TextInjector`, and `HudOverlay`.
-   - Windows 11 + WSL2 (`vaak-win32` + `vaak-hud-rune` + `vaak-bridge`) is the first shipped adapter set; bare Linux (Wayland/X11) and macOS can drop in behind the same traits without touching pipeline logic.
+2. **Portable Logic, Windows-Only Orchestration (Ports & Adapters in Progress):**
+   - `vaak-core` holds the OS-agnostic logic (config & mode routing, Tier-0, plugin matching, pipeline policies, WAV, history, IPC types, sidecar/Groq clients). It has no `windows` / `winapi` dependency and is compiled and unit-tested on Linux in CI; its only `#[cfg(windows)]` code is the `CREATE_NO_WINDOW` flag in `sidecar.rs`, though some values are Windows-shaped (the `\\.\pipe\vaak-ipc` name in `ipc.rs`, `.exe` sidecar paths in the default config).
+   - `crates/vaak-core/src/ports.rs` defines five traits: `AudioCapture`, `HotkeyProvider`, `ContextDetector`, `TextInjector`, and `HudOverlay`.
+   - **The orchestration is Windows-only.** The daemon loop is `run_daemon` in `crates/vaak-cli/src/main.rs`, which is `#[cfg(windows)]` and works on concrete Win32 types (`WasapiAudioCapture`, `Win32HotkeyProvider`, `Win32ContextDetector`, `Win32ClipboardInjector`, `Win32ActionExecutor`, `WslBridgeClient`, the named-pipe IPC server, and the Rune tray). Only the HUD is passed in as a trait object. Plugin action execution and selection capture have no port trait at all.
+   - Windows 11 + WSL2 (`vaak-win32` + `vaak-hud-rune` + `vaak-bridge`) is the only shipped platform. A bare Linux (Wayland/X11) or macOS build would reuse `vaak-core` as is, but would also need new adapters **and** a portable version of the `run_daemon` orchestration (or a per-OS equivalent); it is not a drop-in today.
 3. **Decoupled Everyday Dictation vs. On-Demand AI:**
    - Everyday dictation (`prose`, `agent-light`) runs **pure Whisper + deterministic Tier-0 Dictionary** by default (`llm.apply_to_dictation = false`), delivering ~450 ms latency with zero LLM paraphrasing or word drift.
    - Local/BYOK LLMs are reserved for **explicit on-demand transformations**: selection voice editing (`zz-edit.toml`), `Right Alt + Shift` Structured Prompt (`agent-structured`), and terminal `shell-translate`.

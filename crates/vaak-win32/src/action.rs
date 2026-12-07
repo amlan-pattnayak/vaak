@@ -139,6 +139,9 @@ impl Win32ActionExecutor {
                             InjectOutcome::BlockedByUipiFallbackClipboard => {
                                 return Ok(ActionOutcome::BlockedByUipiFallbackClipboard);
                             }
+                            InjectOutcome::ForegroundChangedFallbackClipboard => {
+                                return Ok(ActionOutcome::ForegroundChangedFallbackClipboard);
+                            }
                         }
                         thread::sleep(Duration::from_millis(35));
                     }
@@ -159,6 +162,9 @@ impl Win32ActionExecutor {
                             InjectOutcome::Injected { .. } => {}
                             InjectOutcome::BlockedByUipiFallbackClipboard => {
                                 return Ok(ActionOutcome::BlockedByUipiFallbackClipboard);
+                            }
+                            InjectOutcome::ForegroundChangedFallbackClipboard => {
+                                return Ok(ActionOutcome::ForegroundChangedFallbackClipboard);
                             }
                         }
                         thread::sleep(Duration::from_millis(35));

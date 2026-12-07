@@ -1,7 +1,7 @@
 # Contextual Action Plugins & First Plugin (YouTube Search) — Design Spec
 
 **Date:** 2026-12-05  
-**Status:** Approved Design — Ready for Implementation Plan  
+**Status:** Approved Design — implemented. As-built corrections (2026-12-07) are marked **As built** below; the code in `crates/vaak-core/src/plugins.rs` and `crates/vaak-win32/src/context.rs` wins where this spec differs.  
 **Related:** `docs/06-plugin-seam-adr.md`, `docs/ARCHITECTURE.md`
 
 ---
@@ -13,7 +13,7 @@ Enable `vaak` to execute local-first, zero-extension **contextual voice actions*
 ### In Scope (v1)
 - Declarative plugin registry in `vaak-core` loaded from `%APPDATA%\vaak\plugins\*.toml` (hot-reloaded on `ReloadConfig`, seeded from `defaults/plugins/`).
 - Windows UI Automation (`IUIAutomation::GetFocusedElement`) focus-safety check on PTT key-down so plugin triggers never hijack normal dictation inside comment boxes or forms.
-- Reusable Win32 `ActionExecutor` supporting `send_keys`, `wait_ms`, `paste_payload`, and `press_enter` with foreground-window verification and UIPI fallback.
+- Reusable Win32 `ActionExecutor` supporting `send_keys`, `wait_ms`, `paste_payload`, and `press_enter` with foreground-window verification and UIPI fallback. (**As built:** later slices added `paste_template`, `open_url`, `read_selection` and `llm_transform`; see "Step kinds" in §3.)
 - First shipped plugin: `defaults/plugins/youtube.toml` (`search` action).
 - Pill HUD `Done` preview and `HistoryStore` recording (`method = "plugin:<plugin_id>:<action_id>"`).
 
@@ -55,7 +55,8 @@ PTT up → Audio → Whisper STT → Tier 0 (filler strip + dictionary phonetic_
 3. **`vaak-win32/src/context.rs`**:
    - Captures `hwnd.0 as isize` on `TargetContext`.
    - Calls `is_focus_editable()` using `windows::Win32::UI::Accessibility` (`CoInitializeEx`, `CUIAutomation`, `GetFocusedElement`).
-   - Returns `true` when the focused element's `CurrentControlType` is `UIA_EditControlTypeId` or `UIA_DocumentControlTypeId`, or when `UIA_IsValuePatternAvailablePropertyId` is `true` and `UIA_ValueIsReadOnlyPropertyId` is `false`.
+   - **As built:** returns `true` when the focused element's `CurrentControlType` is `UIA_EditControlTypeId`, or when it exposes a `ValuePattern` (`GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)`) whose `CurrentIsReadOnly` is `false`. `UIA_DocumentControlTypeId` does **not** count as editable: Chromium reports ordinary web pages (e.g. a YouTube watch page) as Document, so counting it would block every browser plugin. (The original design also listed Document.)
+   - Terminals (Rex, Windows Terminal, WezTerm, …) report not-editable in practice (227 of 230 terminal dictations in `daemon.log`), so `focus_editable` gives terminals no protection; see the terminal rules in §3.
    - Fails open to `false` on any COM/UIA error so dictation is never blocked.
 4. **`vaak-win32/src/action.rs`** *(new, `#[cfg(windows)]`)*:
    - `Win32ActionExecutor::execute(plan: &ExecutionPlan, ctx: &TargetContext) -> Result<InjectOutcome>`.
@@ -98,9 +99,27 @@ steps = [
 ]
 ```
 
+### Step kinds (**As built**, `ActionStep` in `plugins.rs`)
+The original v1 design had four steps (`send_keys`, `wait_ms`, `paste_payload`, `press_enter`). The engine now has eight, all tagged by `kind`:
+
+| `kind` | Fields | What it does |
+| :--- | :--- | :--- |
+| `send_keys` | `keys` | Sends a chord (grammar in §4, plus media keys). |
+| `wait_ms` | `ms` | Sleeps, clamped to `0..=1000` ms. |
+| `paste_payload` | — | Pastes the spoken payload via the clean clipboard. |
+| `paste_template` | `template` | Pastes a snippet with `{{payload}}`, `{{clipboard}}`, `{{date}}`, `{{time}}` expanded. |
+| `open_url` | `template` | Opens a URL with `{{query}}` / `{{payload}}` percent-encoded; only `http(s)://` is allowed. Plans made only of `open_url` / `wait_ms` skip the foreground-window check. |
+| `read_selection` | — | Marks the action as acting on the current selection; the daemon copies it (`Ctrl+C`, clipboard restored) before running. |
+| `llm_transform` | `system_prompt`, `output` (`replace` \| `clipboard`, default `replace`) | Runs the selection through the clean-up LLM and replaces it, or copies the answer and opens the Explain popup. Handled by the daemon, not `ActionExecutor`. |
+| `press_enter` | — | Presses Enter only when `effective_auto_submit` is true. |
+
 ### Matching & Safety Rules
 - **Context match:** `plugin.enabled == true`, `ctx.process_name` matches `plugin.match.processes` (case-insensitive, or matches all processes if empty), AND at least one entry in `window_title_contains` appears in `ctx.window_title` (case-insensitive, or matches all titles if empty).
 - **Focus-safety gate:** If `ctx.focus_editable == true` and `action.allow_in_editable == false`, the action is skipped and normal dictation proceeds.
+- **Terminal rules (As built, commit `1c633a5`):** because terminals report `focus_editable == false`, `allow_in_editable` does not protect them. Instead, whenever the focused window may be a terminal (`ctx.kind != WindowsNative`, which also covers unidentified windows such as an elevated terminal that hides its process name), `match_intent`:
+  - skips every action with a `read_selection` step (its `Ctrl+C` would interrupt the program running in the terminal), and
+  - ignores one-word triggers in **global** packs (no `processes` and no `window_title_contains`, e.g. `zz-global`, `zz-edit`), so *"google …"* or *"youtube …"* at the start of a sentence is dictated, while *"search google …"* still fires. App-specific packs keep their one-word triggers.
+- **AI actions with nothing to act on (As built, daemon side):** a matched selection action with nothing selected (or an `llm_transform` action without `read_selection` while clean-up is off) is pasted as ordinary dictation rather than dropped.
 - **Trigger match:** Triggers are sorted longest-first before matching. Match is case-insensitive at the start of `tier0_text` on a word boundary (followed by whitespace, punctuation like `,` / `:`, or end of string). Any leading whitespace/comma/colon after the trigger is trimmed to form `payload`.
 - **Payload normalization:** If `strip_trailing_punctuation == true`, strip trailing `.`, `,`, `?`, `!` from `payload`. If `require_payload == true` and `payload.is_empty()`, do not match.
 - **Safety invariant:**

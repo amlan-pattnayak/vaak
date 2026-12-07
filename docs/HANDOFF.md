@@ -41,9 +41,11 @@ Read this file first when starting a new coding session on **`vaak`**. It gives 
 ## 3. GitHub Actions CI & Deployment Flow
 
 Every `git push origin main` triggers `.github/workflows/build.yml`, which runs 3 parallel jobs (~6–8 min warm-cached):
-1. **Windows daemon (`vaak.exe`)** — runs `cargo test --workspace` + builds `vaak-windows-x64/vaak.exe` (~30.9 MB).
-2. **Windows settings app (`vaak-settings.exe`)** — runs `pnpm build` + Tauri v2 release build → `vaak-settings-windows-x64/vaak-settings.exe` (~15.5 MB).
-3. **Linux WSL2 bridge (`vaak-bridge`)** — tests `vaak-core` & `vaak-bridge` + builds static musl `vaak-bridge-linux-x64/vaak-bridge` (~1.05 MB).
+1. **Windows daemon (`vaak.exe`)** — runs `cargo test -p vaak-core -p vaak-bridge-proto -p vaak-win32` + builds `vaak-windows-x64/vaak.exe` (~30.9 MB).
+2. **Windows settings app (`vaak-settings.exe`)** — runs `pnpm build` (`tsc -b && vite build`: typecheck + bundle, no tests) + Tauri v2 release build → `vaak-settings-windows-x64/vaak-settings.exe` (~15.5 MB).
+3. **Linux WSL2 bridge (`vaak-bridge`)** — runs `cargo test -p vaak-core -p vaak-bridge-proto -p vaak-bridge` + builds static musl `vaak-bridge-linux-x64/vaak-bridge` (~1.05 MB).
+
+There is no `cargo test --workspace` run. Not tested in CI: `vaak-cli` and `vaak-hud-rune` (no tests; only compiled as part of `vaak.exe`), the settings app's Tauri crate (`apps/vaak-settings/src-tauri`, no tests), and the TypeScript/React app (no test suite; `pnpm build` only typechecks).
 
 ### Standard Build → Download → Verify Commands (WSL bash)
 ```bash

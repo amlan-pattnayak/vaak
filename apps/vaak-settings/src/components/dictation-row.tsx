@@ -1,7 +1,7 @@
 // One dictation: when, the outcome mark, where it went, the mode, the first line, and a play chip while the audio
 // is still kept. Opens in place (the row's colour changes across its full width; no card) to show the whole text,
 // why it fell back if it did, and what can be done with it.
-import { AppWindow, ChevronDown, Copy, Globe, MessageSquare, Play, RotateCw, SquarePen, SquareTerminal } from "lucide-react";
+import { AppWindow, ChevronDown, Copy, Globe, MessageSquare, Play, SquarePen, SquareTerminal } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { MODE_LABEL, useBridge, type Dictation } from "@/data";
 import { cn } from "@/lib/utils";
@@ -11,7 +11,7 @@ const KIND = { terminal: SquareTerminal, editor: SquarePen, browser: Globe, chat
 const OUTCOME = { pasted: "Pasted", clipboard: "On the clipboard", failed: "Not pasted" } as const;
 
 export const time = (iso: string) => new Date(iso).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
-/** "Paste elsewhere" and "Play" copy the text rather than paste it: the window in front is this one. */
+/** "Play" copies its result rather than pasting it: the window in front is this one. */
 const COPIED = "Copied — press Ctrl+V where you want it";
 
 const secs = (ms: number) => { const t = Math.round(ms / 1000); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`; };
@@ -32,7 +32,7 @@ export function DictationRow({ d, open, onToggle }: { d: Dictation; open: boolea
   const [fullHeight, setFullHeight] = useState<number>(CLAMP_PX);
   const long = d.words > LONG_WORDS;
   const Icon = KIND[d.kind] ?? AppWindow;
-  // A short line in place of the row's meta, after Paste elsewhere / Play.
+  // A short line in place of the row's meta, after Play.
   const [flash, setFlash] = useState<string | null>(null);
   const flashTimer = useRef<number | undefined>(undefined);
   const say = (msg: string, ms: number | null = 2800) => {
@@ -42,16 +42,13 @@ export function DictationRow({ d, open, onToggle }: { d: Dictation; open: boolea
   };
   useEffect(() => () => window.clearTimeout(flashTimer.current), []);
 
-  const pasteAgain = () => {
-    bridge.pasteAgain(d.id).then(() => say(COPIED), () => say("Couldn't copy it — use Copy instead"));
-  };
   // Replay transcribes the audio again, which can outlast the Settings→vaak request timeout;
   // vaak still copies it then, and its pill says so.
   const replay = () => {
     say("Transcribing again…", null);
     bridge.replay(d.id).then(
       () => say(COPIED),
-      (e) => say(String(e).includes("timed out") ? "Still working — vaak's pill says when it's copied" : "Couldn't transcribe it again — Paste elsewhere copies the saved text"),
+      (e) => say(String(e).includes("timed out") ? "Still working — vaak's pill says when it's copied" : "Couldn't transcribe it again — Copy takes the saved text"),
     );
   };
 
@@ -100,7 +97,6 @@ export function DictationRow({ d, open, onToggle }: { d: Dictation; open: boolea
             <span className="drow-meta" aria-live="polite">{flash ?? <>{d.words} words · {MODE_LABEL[d.mode]} · {d.totalMs ? `${(d.totalMs / 1000).toFixed(2)} s` : "—"}</>}</span>
             {d.audioMs && <button type="button" className="text-btn" title="Transcribe the audio again in its mode and copy the result" onClick={replay}><Play className="size-3.5" strokeWidth={2} />Play</button>}
             <button type="button" className="text-btn" onClick={() => navigator.clipboard?.writeText(d.text)}><Copy className="size-3.5" strokeWidth={1.9} />Copy</button>
-            <button type="button" className="text-btn" title="Copy it, then press Ctrl+V where you want it" onClick={pasteAgain}><RotateCw className="size-3.5" strokeWidth={1.9} />Paste elsewhere</button>
           </div>
         </div>
       </Collapse>

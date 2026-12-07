@@ -21,7 +21,7 @@ pnpm build          # dist/ with relative asset paths, ready for Tauri's custom 
 - Unhappy-states sheet: `?view=states` (12 whole windows at half size). Meter sheet: `?view=meter`.
 - `src/lib/issues.ts` turns vaak's status into issues; Home, the sidebar status line, the pill and Input all read from it.
 - Hold **Right Alt** anywhere in the window (or "Hold to try" on Home) for a pretend dictation: the pill and the sidebar lamp go Getting ready → Listening → Writing → Pasted.
-- Input → click a hotkey to change it; it listens in place, saves on release, Esc cancels, clashes are refused.
+- Input → click a hotkey to change it; it listens in place, saves on release, Esc cancels, clashes are refused. The real vaak doesn't read the new key yet: it always uses Right Alt, Shift and Esc (only the double-tap window is honored).
 
 ## Structure
 

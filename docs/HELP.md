@@ -165,7 +165,7 @@ Teach `vaak` local place names (e.g. *Koramangala*), personal names, or technica
 
 ### Where `vaak` Stores Files
 - **Windows Config, Models, Plugins & Logs:** `%APPDATA%\vaak\` (`C:\Users\<you>\AppData\Roaming\vaak\`)
-  - `config.toml` — General, hotkey, audio, STT, LLM, and HUD settings
+  - `config.toml` — General, hotkey, audio, STT, LLM, and HUD settings (of the `[hotkeys]` keys, only `double_tap_ms` takes effect today; `Right Alt`, `Shift` and `Esc` are fixed and `primary`, `structured_modifier` and `cancel_key` are ignored)
   - `dictionary.toml` — `[whisper_prime]` terms and `[phonetic_map]` rules
   - `modes/*.toml` — Mode profiles
   - `plugins/*.toml` — Declarative voice action packs

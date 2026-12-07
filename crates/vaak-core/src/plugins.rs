@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -93,6 +93,10 @@ pub struct PluginSpec {
     pub matcher: PluginMatch,
     #[serde(default)]
     pub actions: Vec<PluginAction>,
+    /// The file this pack was loaded from, so a save goes back to it even when its name is
+    /// not `<id>.toml`. Never read from or written to TOML; `None` for a brand-new pack.
+    #[serde(skip)]
+    pub source_path: Option<PathBuf>,
 }
 
 /// Concrete, OS-agnostic execution plan emitted by `PluginRegistry::match_intent`.
@@ -230,10 +234,16 @@ pub fn ensure_default_plugins(root: &Path) {
     }
 }
 
-/// Persists a single `PluginSpec` back to `<dir>/<id>.toml`.
+/// Persists a single `PluginSpec` back to the file it was loaded from
+/// (`spec.source_path`), or to `<dir>/<id>.toml` for a pack that has no file yet.
 pub fn save_plugin(dir: &Path, spec: &PluginSpec) -> Result<()> {
-    fs::create_dir_all(dir)?;
-    let path = dir.join(format!("{}.toml", spec.id));
+    let path = match &spec.source_path {
+        Some(p) => p.clone(),
+        None => dir.join(format!("{}.toml", spec.id)),
+    };
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
     let raw = toml::to_string_pretty(spec)?;
     write_file_atomic(&path, &raw)
 }
@@ -292,8 +302,9 @@ impl PluginRegistry {
             if path.extension().and_then(|e| e.to_str()) == Some("toml") {
                 let raw = fs::read_to_string(&path)
                     .with_context(|| format!("failed to read plugin {}", path.display()))?;
-                let spec: PluginSpec = toml::from_str(&raw)
+                let mut spec: PluginSpec = toml::from_str(&raw)
                     .with_context(|| format!("invalid plugin TOML in {}", path.display()))?;
+                spec.source_path = Some(path);
                 plugins.push(spec);
             }
         }
@@ -756,5 +767,40 @@ steps = [{ kind = "send_keys", keys = "Ctrl+L" }]
         let reg = PluginRegistry::load_dir(dir.path()).expect("load with leftover");
         assert_eq!(reg.plugins().len(), 1);
         assert_eq!(reg.plugins()[0].label, "YouTube (edited)");
+    }
+
+    #[test]
+    fn saving_a_pack_writes_back_to_the_file_it_was_loaded_from() {
+        let dir = TestDir::new("source_path");
+        // The file name differs from the pack id.
+        fs::write(dir.path().join("my-tube.toml"), YOUTUBE_TOML).expect("write pack");
+
+        let reg = PluginRegistry::load_dir(dir.path()).expect("load");
+        let mut spec = reg.plugins()[0].clone();
+        assert_eq!(spec.id, "youtube");
+        assert_eq!(spec.source_path.as_deref(), Some(dir.path().join("my-tube.toml").as_path()));
+        spec.enabled = false;
+        save_plugin(dir.path(), &spec).expect("save");
+
+        // No duplicate youtube.toml; the original file holds the change.
+        assert_eq!(file_names(dir.path()), vec!["my-tube.toml".to_string()]);
+        let reg = PluginRegistry::load_dir(dir.path()).expect("reload");
+        assert_eq!(reg.plugins().len(), 1);
+        assert!(!reg.plugins()[0].enabled);
+
+        // The source path never leaks into the TOML (or the JSON sent to Settings).
+        let raw = fs::read_to_string(dir.path().join("my-tube.toml")).expect("read back");
+        assert!(!raw.contains("source_path"));
+        assert!(!serde_json::to_string(&reg.plugins()[0]).unwrap().contains("source_path"));
+
+        // A brand-new pack (no source file) still goes to <id>.toml.
+        let mut fresh: PluginSpec = toml::from_str(YOUTUBE_TOML).expect("valid youtube.toml");
+        fresh.id = "fresh".into();
+        assert!(fresh.source_path.is_none());
+        save_plugin(dir.path(), &fresh).expect("save new pack");
+        assert_eq!(
+            file_names(dir.path()),
+            vec!["fresh.toml".to_string(), "my-tube.toml".to_string()]
+        );
     }
 }

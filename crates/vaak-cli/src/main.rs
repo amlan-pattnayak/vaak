@@ -253,6 +253,22 @@ fn paste_failed_messages(history_on: bool) -> (String, String) {
     )
 }
 
+/// Pill shown when a past dictation is copied for the user to paste (History → Paste elsewhere /
+/// Play, tray → Replay). Those requests come from Settings or the tray, so the window in front
+/// is not where the text belongs, and vaak copies instead of pasting.
+#[cfg(windows)]
+const COPIED_FOR_PASTE: &str = "Copied — press Ctrl+V where you want it";
+
+/// Hides the pill after `ms`, for messages that should only show briefly.
+#[cfg(windows)]
+fn hide_hud_after(hud: &std::sync::Arc<dyn vaak_core::ports::HudOverlay>, ms: u64) {
+    let hud = std::sync::Arc::clone(hud);
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(ms)).await;
+        hud.set_state(vaak_core::ports::HudState::Hidden);
+    });
+}
+
 #[cfg(windows)]
 fn friendly_app_name(ctx: &vaak_core::ports::TargetContext) -> (String, String) {
     let lower = ctx.process_name.to_ascii_lowercase();
@@ -371,7 +387,7 @@ async fn run_daemon(
     };
     use vaak_core::ports::{
         AudioCapture, ContextDetector, HotkeyEvent, HotkeyProvider, HudState, InjectOutcome,
-        TargetContext, TextInjector,
+        TargetContext,
     };
     use vaak_hud_rune::TrayAction;
     use vaak_win32::action::{ActionOutcome, Win32ActionExecutor};
@@ -491,12 +507,22 @@ async fn run_daemon(
                         println!("[TRAY] paused={next}");
                     }
                     TrayAction::ReplayLast => {
+                        // Clicking the tray puts the taskbar in front, not the app the user
+                        // dictated into, so the new transcript is copied rather than pasted.
                         if let Some(last) = history.latest().cloned() {
                             if let Ok(wav) = history.read_audio(&last.id) {
                                 let prime = dict.build_whisper_prompt(&[]);
                                 if let Ok(raw_text) = sidecars.transcribe_wav(wav, &prime).await {
-                                    let ctx = ctx_detector.detect().unwrap_or_default();
-                                    let _ = injector.inject(&raw_text, &ctx, false);
+                                    let text = raw_text.trim();
+                                    if !text.is_empty()
+                                        && vaak_win32::clipboard::write_clipboard_only(text).is_ok()
+                                    {
+                                        println!("[TRAY] replayed last dictation; copied\n       -> {text}");
+                                        hud.set_state(HudState::Done {
+                                            preview: COPIED_FOR_PASTE.to_string(),
+                                        });
+                                        hide_hud_after(&hud, 1800);
+                                    }
                                 }
                             }
                         }
@@ -671,13 +697,27 @@ async fn run_daemon(
                         }
                     }
                     IpcRequest::PasteAgain { id } => {
-                        if let Some(rec) = history.get(&id).cloned() {
-                            let ctx = ctx_detector.detect().unwrap_or_default();
-                            match injector.inject(&rec.text, &ctx, false) {
-                                Ok(_) => IpcMessage::Ok,
-                                Err(e) => IpcMessage::Error {
-                                    message: format!("paste failed: {e}"),
-                                },
+                        // Sent from Settings → History, so Settings is the window in front:
+                        // copy the text for the user to paste where they want it.
+                        if let Some(rec) = history.get(&id) {
+                            if rec.text.trim().is_empty() {
+                                IpcMessage::Error {
+                                    message: "this dictation has no text to copy".to_string(),
+                                }
+                            } else {
+                                match vaak_win32::clipboard::write_clipboard_only(&rec.text) {
+                                    Ok(()) => {
+                                        println!("[IPC]  copied dictation {id} to the clipboard");
+                                        hud.set_state(HudState::Done {
+                                            preview: COPIED_FOR_PASTE.to_string(),
+                                        });
+                                        hide_hud_after(&hud, 1800);
+                                        IpcMessage::Ok
+                                    }
+                                    Err(e) => IpcMessage::Error {
+                                        message: format!("copy failed: {e}"),
+                                    },
+                                }
                             }
                         } else {
                             IpcMessage::Error {
@@ -686,6 +726,11 @@ async fn run_daemon(
                         }
                     }
                     IpcRequest::Replay { id } => {
+                        // Sent from Settings → History. Transcribes the kept audio again and
+                        // processes it in the dictation's own mode (the default mode if that
+                        // mode no longer exists). Settings is the window in front, so the result
+                        // is copied for the user to paste, not pasted.
+                        let orig_mode_id = history.get(&id).map(|r| r.mode.clone());
                         match history.read_audio(&id) {
                             Ok(wav) => {
                                 let prime = dict.build_whisper_prompt(&[]);
@@ -700,18 +745,32 @@ async fn run_daemon(
                                 };
                                 match stt_res {
                                     Ok(raw_text) => {
-                                        let ctx = ctx_detector.detect().unwrap_or_default();
-                                        let mode = resolve_mode(
-                                            &modes,
-                                            &cfg.general.default_mode,
-                                            &ctx,
-                                            true,
-                                        );
+                                        let mode = orig_mode_id
+                                            .as_deref()
+                                            .and_then(|mid| modes.iter().find(|m| m.id == mid))
+                                            .or_else(|| {
+                                                resolve_mode(
+                                                    &modes,
+                                                    &cfg.general.default_mode,
+                                                    &TargetContext::default(),
+                                                    false,
+                                                )
+                                            });
+                                        let mode_label = mode
+                                            .map(|m| m.label.clone())
+                                            .unwrap_or_else(|| "DEFAULT".to_string());
                                         let final_text = if let Some(m) = mode {
                                             let (t0, run_llm) =
                                                 prepare_cleanup_stage(&raw_text, &cfg, &dict, m)
                                                     .unwrap_or((raw_text.clone(), false));
                                             if run_llm && !t0.is_empty() {
+                                                // Same as a live dictation: wake an idle-unloaded
+                                                // llama-server so the mode's clean-up actually runs.
+                                                if cfg.llm.provider == "local" && !sidecars.is_llama_running() {
+                                                    if sidecars.ensure_started(&cfg, root).is_ok() {
+                                                        let _ = sidecars.wait_ready(Duration::from_secs(45)).await;
+                                                    }
+                                                }
                                                 if cfg.byok.groq.enabled && cfg.llm.provider == "groq" {
                                                     sidecars
                                                         .cleanup_groq(
@@ -748,12 +807,50 @@ async fn run_daemon(
                                         } else {
                                             raw_text
                                         };
-                                        let _ = injector.inject(&final_text, &ctx, false);
-                                        IpcMessage::Ok
+                                        let final_text = final_text.trim();
+                                        if final_text.is_empty() {
+                                            hud.set_state(HudState::Warning {
+                                                message: "Replay heard no words".to_string(),
+                                            });
+                                            hide_hud_after(&hud, 2400);
+                                            IpcMessage::Error {
+                                                message: "replay heard no words".to_string(),
+                                            }
+                                        } else {
+                                            match vaak_win32::clipboard::write_clipboard_only(final_text) {
+                                                Ok(()) => {
+                                                    println!(
+                                                        "[IPC]  replayed dictation {id} · {mode_label}; copied\n       -> {final_text}"
+                                                    );
+                                                    hud.set_state(HudState::Done {
+                                                        preview: COPIED_FOR_PASTE.to_string(),
+                                                    });
+                                                    hide_hud_after(&hud, 1800);
+                                                    IpcMessage::Ok
+                                                }
+                                                Err(e) => {
+                                                    hud.set_state(HudState::Warning {
+                                                        message: "Replay done but couldn't copy it".to_string(),
+                                                    });
+                                                    hide_hud_after(&hud, 2400);
+                                                    IpcMessage::Error {
+                                                        message: format!("copy failed: {e}"),
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
-                                    Err(e) => IpcMessage::Error {
-                                        message: format!("replay STT failed: {e}"),
-                                    },
+                                    Err(e) => {
+                                        // Settings may have stopped waiting (its request times
+                                        // out after 3 s), so the pill reports the failure too.
+                                        hud.set_state(HudState::Warning {
+                                            message: "Replay failed — speech recognition error".to_string(),
+                                        });
+                                        hide_hud_after(&hud, 2400);
+                                        IpcMessage::Error {
+                                            message: format!("replay STT failed: {e}"),
+                                        }
+                                    }
                                 }
                             }
                             Err(e) => IpcMessage::Error {

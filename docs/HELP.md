@@ -6,7 +6,7 @@ Welcome to **`vaak`** — your local-first voice dictation, voice-editing, and c
 
 ## 1. Quick Start & Core Controls
 
-### Hotkeys (Default — customizable in **Settings → Input**)
+### Hotkeys (fixed for now — only the double-tap window can be changed)
 
 | Action | Default Hotkey | What It Does |
 | :--- | :--- | :--- |
@@ -16,6 +16,8 @@ Welcome to **`vaak`** — your local-first voice dictation, voice-editing, and c
 | **Cancel recording** | Press **`Esc`** | Immediately discards the current recording without pasting anything. |
 | **Quick Jump (in Settings)** | **`Ctrl + K`** | Opens the command palette inside `vaak-settings` to jump to any page or setting. |
 | **Toggle Sidebar (in Settings)** | **`Ctrl + B`** | Collapses or expands the Settings sidebar into a compact icon rail. |
+
+> **Right Alt and pausing:** while vaak is running, Right Alt is reserved for dictation, so it never opens app menus. **Pause vaak** (tray or Settings → Home) to give Right Alt back to Windows — needed for AltGr characters (`@`, `{`, `€`) on German, Polish and similar keyboard layouts. Idle sleep is not a pause: Right Alt still wakes vaak.
 
 ### Understanding the Floating Pill
 The floating pill never steals focus from your active window. From left to right:
@@ -150,10 +152,10 @@ Teach `vaak` local place names (e.g. *Koramangala*), personal names, or technica
 | Page | What You Can Do |
 | :--- | :--- |
 | **Home** | Live dictation test box with sample prompts, active pipeline strip (`Speech · Clean-up · Dictionary`), quick start/pause, and any setup issues. |
-| **History** | Searchable log of recent dictations with app/mode filters, expandable full text, **Copy**, **Paste again**, and **Replay audio** (re-runs dictation on the saved WAV clip). |
+| **History** | Searchable log of recent dictations with app/mode filters, expandable full text, **Copy**, **Paste elsewhere** (copies it so you can press `Ctrl+V` where you want it), and **Play** (transcribes the saved clip again in its original mode and copies the result). Neither pastes into Settings itself; the pill says *"Copied — press Ctrl+V where you want it"*. |
 | **Modes** | Inspect and edit built-in modes, create custom modes, configure app/terminal routing, and toggle **Voice actions (Plugins)**. |
 | **Dictionary** | Unified **Your words** list with 1–3 sample voice calibration, inline mishearing chips, and live **Test sentence** verification. |
-| **Input** | Choose microphone with live level meter, rebind hotkeys in place (`WH_KEYBOARD_LL`), adjust double-tap window, toggle **Dictate and send** (blocked in `SHELL` mode for safety). |
+| **Input** | Choose microphone with live level meter, adjust the double-tap window, toggle **Dictate and send** — presses Enter after every successful paste, in any app or terminal (never in `SHELL` mode). The hotkey rebind controls are not wired up yet: vaak always uses Right Alt, Shift and Esc. |
 | **Models** | View active stack & GPU memory usage, switch Speech/Clean-up providers, toggle **Also rewrite everyday dictation**, and tune idle GPU unload timeout. |
 | **Privacy & cloud** | Switch between 100% local and opt-in Groq BYOK (API key stored securely in **Windows Credential Manager**, never in `config.toml`), configure history & audio ring-buffer retention, or clear history. |
 | **Appearance** | Preview the live Tally pill, choose top/bottom edge placement, toggle app/mode badges, and switch Light / Dark / Auto theme. |
@@ -175,6 +177,7 @@ Teach `vaak` local place names (e.g. *Koramangala*), personal names, or technica
 ### Common Troubleshooting
 - **Pill shows `Not ready` or takes a moment on first dictation after being idle:** `vaak` automatically unloads GPU sidecars after `idle_unload_minutes` (default 15 min) to free VRAM; your next dictation wakes `whisper-server` automatically (~1–2 s), then subsequent dictations return to ~450 ms.
 - **Selection editing (*"make this concise"*, *"explain this"*) pasted the words instead of editing:** Nothing was selected, or a terminal was focused; select the text in a normal app and try again.
+- **A plugin pack stopped working after you edited its file:** the file probably has a TOML error. vaak skips that one file and keeps the other packs; `vaak doctor` and `daemon.log` name it (`[Plugin] skipped: …`).
 - **Pill says *"Window changed — copied to clipboard"*:** You switched to another window while vaak was still listening or transcribing, so it didn't paste into the wrong app. Go back where you meant to type and press `Ctrl+V` (`Ctrl+Shift+V` in a terminal). The text is also in History.
 - **Pill says *"Couldn't transform — pasted your words"*:** Structured Prompt or Shell Translation output failed vaak's sanity check (e.g. it dropped most of what you said or added things you didn't say), or the model was unavailable, so your words were pasted as spoken. The reason is in History and `daemon.log` (`[LLM] … output rejected (…)`). Shell Translation is marked as needing a strong model (`model_tier = "strong"`); with the bundled local model, check each command before you run it.
 - **Selection editing says clean-up is off:** Enable **Local** or **Groq** under **Settings → Models → Clean-up** (everyday dictation still stays pure Whisper unless you also enable *Also rewrite everyday dictation*).

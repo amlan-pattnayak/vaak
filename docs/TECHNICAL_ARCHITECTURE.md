@@ -101,7 +101,7 @@ The root Cargo workspace (`vaak/Cargo.toml`) contains 6 crates. `apps/vaak-setti
 ## 4. End-to-End Dictation & On-Demand AI Pipeline
 
 ### 4.1 Hotkey Capture & Context Resolution (< 10 ms)
-1. `WH_KEYBOARD_LL` intercepts the primary hotkey (`Right Alt`, swallowed so Windows menu accelerators never fire).
+1. `WH_KEYBOARD_LL` intercepts the primary hotkey (`Right Alt`, hard-coded). While vaak is active it is swallowed so Windows menu accelerators and keytips never fire; while paused it passes through untouched (AltGr layouts, Alt menus). The swallow/pass decision is fixed per press, so a pause toggled mid-press never leaves Alt stuck. Idle sleep is not pause.
    - **Hold-to-talk:** Press to start, release to transcribe.
    - **Double-tap:** Hands-free toggle mode (window from `hotkeys.double_tap_ms`, default `300 ms`, applied live on config reload).
    - **`Right Alt + Shift`:** Structured Prompt override (`agent-structured`).
@@ -155,7 +155,7 @@ When an on-demand AI transform (or opt-in dictation cleanup) invokes local `llam
 ### 4.6 Surgical Text Injection
 1. **Neovim RPC (via `vaak-bridge`):** Connects to `$XDG_RUNTIME_DIR/nvim.<pid>.0` over MessagePack-RPC; calls `nvim_paste` in Insert/Replace/Terminal mode, or atomic `nvim_put` (single `u` undo block) in Normal mode.
 2. **tmux / Zellij (via `vaak-bridge`):** Injects via `tmux load-buffer -b vaak` + `paste-buffer -p -d` (bracketed paste) or `zellij action write-chars`.
-3. **Windows / Terminal Fallback (`vaak-win32/src/clipboard.rs`):** Stages text to the Win32 clipboard with `Win+V` & Cloud Clipboard exclusion flags, verifies `HWND` hasn't changed, sends `Ctrl+Shift+V` for terminals or `Ctrl+V` for native apps, and restores the user's prior clipboard text if the clipboard sequence number hasn't changed.
+3. **Windows / Terminal Fallback (`vaak-win32/src/clipboard.rs`):** Stages text to the Win32 clipboard with `Win+V` & Cloud Clipboard exclusion flags, verifies `HWND` hasn't changed, sends `Ctrl+Shift+V` for terminals or `Ctrl+V` for native apps — then, if Dictate and send is on and the mode allows it (`effective_auto_send`), `Enter` after a 60 ms (native) / 120 ms (terminal) settle, only if the same window is still in front — and restores the user's prior clipboard text if the clipboard sequence number hasn't changed.
 
 ---
 

@@ -152,7 +152,7 @@ Teach `vaak` local place names (e.g. *Koramangala*), personal names, or technica
 | Page | What You Can Do |
 | :--- | :--- |
 | **Home** | Live dictation test box with sample prompts, active pipeline strip (`Speech · Clean-up · Dictionary`), quick start/pause, and any setup issues. |
-| **History** | Searchable log of recent dictations with app/mode filters, expandable full text, **Copy**, **Paste elsewhere** (copies it so you can press `Ctrl+V` where you want it), and **Play** (transcribes the saved clip again in its original mode and copies the result). Neither pastes into Settings itself; the pill says *"Copied — press Ctrl+V where you want it"*. |
+| **History** | Searchable log of recent dictations with app/mode filters, expandable full text, **Copy**, and **Play** (transcribes the saved clip again in its original mode and copies the result, without pasting into Settings itself; the pill says *"Copied — press Ctrl+V where you want it"*). |
 | **Modes** | Inspect and edit built-in modes, create custom modes, configure app/terminal routing, and toggle **Voice actions (Plugins)**. |
 | **Dictionary** | Unified **Your words** list with 1–3 sample voice calibration, inline mishearing chips, and live **Test sentence** verification. |
 | **Input** | Choose microphone with live level meter, adjust the double-tap window, toggle **Dictate and send** — presses Enter after every successful paste, in any app or terminal (never in `SHELL` mode). The hotkey rebind controls are not wired up yet: vaak always uses Right Alt, Shift and Esc. |

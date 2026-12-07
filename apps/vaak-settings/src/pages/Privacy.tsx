@@ -79,7 +79,7 @@ export function Privacy({ go }: { go: (p: PageId) => void }) {
         )}
       </Group>
 
-      <Group label="History" note="History stays on this PC. It lets you read, replay and paste a dictation again.">
+      <Group label="History" note="History stays on this PC. It lets you read, replay and copy a dictation.">
         <Row icon={HistoryIcon} title="Keep dictations" sub={p.keepText ? `The last ${p.keepText}. Older ones are deleted as new ones arrive.` : "Off. Nothing you dictate is kept after it's pasted."}
           control={<Choice label="Keep dictations" width={150} value={String(p.keepText)}
             items={[{ value: "0", label: "Off" }, { value: "5", label: "Last 5" }, { value: "10", label: "Last 10" }, { value: "25", label: "Last 25" }, { value: "50", label: "Last 50" }]}

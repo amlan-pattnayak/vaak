@@ -60,7 +60,7 @@ export function History({ go, initialOpen = "d8" }: { go: (p: PageId) => void; i
         <div className="empty">
           <HistoryIcon className="size-6 text-subtle-foreground" strokeWidth={1.6} />
           <h2 className="empty-title">History is off</h2>
-          <p className="empty-sub">vaak doesn't keep anything you dictate, so there's nothing to replay or paste again. You can turn it on in Privacy &amp; cloud.</p>
+          <p className="empty-sub">vaak doesn't keep anything you dictate, so there's nothing to replay or copy. You can turn it on in Privacy &amp; cloud.</p>
           <Button variant="outline" size="sm" onClick={() => go("privacy")}>Open Privacy &amp; cloud</Button>
         </div>
       </>
@@ -111,7 +111,7 @@ export function History({ go, initialOpen = "d8" }: { go: (p: PageId) => void; i
           <h2 className="empty-title">Nothing here yet</h2>
           <p className="empty-sub">
             Hold {input ? <KeyChips keys={input.dictate.keys} /> : "Right Alt"} in any app and speak. Each dictation shows up here, newest first,
-            so you can read it again, replay it or paste it again.
+            so you can read it again, replay it or copy it.
           </p>
         </div>
       )}

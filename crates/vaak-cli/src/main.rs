@@ -155,6 +155,9 @@ fn run_doctor(root: &Path) -> Result<()> {
                     names.join(", ")
                 }
             );
+            for e in reg.load_errors() {
+                println!("[Plugin] WARN  skipped {e}");
+            }
         }
         Err(e) => println!("[Plugin] WARN  {e}"),
     }
@@ -403,6 +406,10 @@ async fn run_daemon(
     let mut dict = DictionaryConfig::load(&root.join("dictionary.toml")).unwrap_or_default();
     let mut modes = load_modes(&root.join("modes"))?;
     let mut plugins = PluginRegistry::load_dir(&root.join("plugins")).unwrap_or_default();
+    // A broken pack file is skipped (the others still load); say which one.
+    for e in plugins.load_errors() {
+        println!("[Plugin] skipped: {e}");
+    }
 
     hud.set_state(HudState::WarmingGpu);
 
@@ -649,6 +656,9 @@ async fn run_daemon(
                                 dict = new_dict;
                                 modes = new_modes;
                                 if let Ok(new_plugins) = PluginRegistry::load_dir(&root.join("plugins")) {
+                                    for e in new_plugins.load_errors() {
+                                        println!("[Plugin] skipped: {e}");
+                                    }
                                     plugins = new_plugins;
                                 }
                                 // Keep llama-server lifecycle aligned with live Settings changes.

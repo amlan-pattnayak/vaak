@@ -91,25 +91,39 @@ pub fn format_target_badge(ctx: &TargetContext) -> String {
 /// Everyday dictation (e.g. `prose`, `agent-light`) stays pure Whisper + Tier-0 unless
 /// `cfg.llm.apply_to_dictation` is explicitly enabled; explicit transform modes
 /// (`agent-structured`, `shell-translate`, `Strong`, `Byok`) always use the configured LLM.
+///
+/// The short-utterance bypass (`bypass_max_words`) applies to clean-up only: a transform mode
+/// must reach the LLM however short the request ("show disk usage" is 3 words).
 pub fn prepare_cleanup_stage(
     raw_transcript: &str,
     cfg: &VaakConfig,
     dict: &DictionaryConfig,
     mode: &ModeProfile,
 ) -> Result<(String, bool)> {
-    let explicit_transform_mode = mode.model_tier == ModelTier::Strong
-        || mode.model_tier == ModelTier::Byok
-        || matches!(mode.id.as_str(), "agent-structured" | "shell-translate");
+    let explicit_transform_mode = is_transform_mode(mode);
     let llm_disabled = cfg.llm.provider == "none"
         || mode.model_tier == ModelTier::None
         || (!cfg.llm.apply_to_dictation && !explicit_transform_mode);
+    let bypass_max_words = if explicit_transform_mode {
+        0 // only an empty transcript skips the LLM
+    } else {
+        cfg.llm.bypass_max_words
+    };
     let out = run_tier0(
         raw_transcript,
         &dict.phonetic_map,
-        cfg.llm.bypass_max_words,
+        bypass_max_words,
         llm_disabled,
     );
     Ok((out.text, !out.skip_llm))
+}
+
+/// A mode whose LLM output is meant to differ from the spoken words (a structured agent prompt,
+/// a shell command), as opposed to clean-up, which keeps the words and fixes them.
+pub fn is_transform_mode(mode: &ModeProfile) -> bool {
+    mode.model_tier == ModelTier::Strong
+        || mode.model_tier == ModelTier::Byok
+        || matches!(mode.id.as_str(), "agent-structured" | "shell-translate")
 }
 
 pub fn listening_hud(cfg: &VaakConfig, ctx: &TargetContext, mode: &ModeProfile, rms: f32) -> HudState {
@@ -180,6 +194,48 @@ mod tests {
         )
         .unwrap();
         assert!(run_structured);
+    }
+
+    #[test]
+    fn short_requests_reach_the_llm_in_transform_modes_only() {
+        let mut cfg: VaakConfig =
+            toml::from_str(include_str!("../../../defaults/config.toml")).expect("default config");
+        cfg.llm.provider = "local".into();
+        cfg.llm.apply_to_dictation = true;
+        cfg.llm.bypass_max_words = 5;
+        let dict = DictionaryConfig::default();
+        let mode = |id: &str, tier: ModelTier| ModeProfile {
+            id: id.into(),
+            label: id.to_ascii_uppercase(),
+            model_tier: tier,
+            never_auto_execute: false,
+            matcher: ModeMatch::default(),
+            prompt: ModePrompt { system: String::new() },
+        };
+
+        // 3 words: clean-up skips the LLM, but shell-translate must still translate it.
+        let (_, run) =
+            prepare_cleanup_stage("Show disk usage.", &cfg, &dict, &mode("prose", ModelTier::Default))
+                .unwrap();
+        assert!(!run, "short prose keeps the bypass");
+        for (id, tier) in [
+            ("shell-translate", ModelTier::Strong),
+            ("agent-structured", ModelTier::Default),
+        ] {
+            let (_, run) =
+                prepare_cleanup_stage("Show disk usage.", &cfg, &dict, &mode(id, tier)).unwrap();
+            assert!(run, "{id} must reach the LLM for a 3-word request");
+        }
+
+        // An empty transcript (e.g. a Whisper hallucination) still skips it.
+        let (text, run) = prepare_cleanup_stage(
+            "",
+            &cfg,
+            &dict,
+            &mode("shell-translate", ModelTier::Strong),
+        )
+        .unwrap();
+        assert!(text.is_empty() && !run);
     }
 
     #[test]

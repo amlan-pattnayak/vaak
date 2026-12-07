@@ -6,10 +6,11 @@ use std::time::{Duration, Instant};
 use anyhow::Result;
 use vaak_core::config::{load_modes, resolve_mode, DictionaryConfig, VaakConfig};
 use vaak_core::pipeline::{
-    effective_auto_send, format_target_badge, is_windows_shell_title, prepare_cleanup_stage,
+    effective_auto_send, format_target_badge, is_transform_mode, is_windows_shell_title,
+    prepare_cleanup_stage,
 };
 use vaak_core::plugins::{ensure_default_plugins, PluginRegistry};
-use vaak_core::sidecar::SidecarManager;
+use vaak_core::sidecar::{CleanupVerdict, SidecarManager};
 use vaak_core::wav::{encode_wav_16khz, trim_silence, TARGET_SAMPLE_RATE};
 
 fn config_root() -> PathBuf {
@@ -722,14 +723,24 @@ async fn run_daemon(
                                                         .await
                                                         .unwrap_or(t0)
                                                 } else {
-                                                    sidecars
-                                                        .cleanup_text(
+                                                    match sidecars
+                                                        .cleanup_text_checked(
                                                             &m.prompt.system,
                                                             &dict.whisper_prime.terms,
                                                             &t0,
                                                         )
                                                         .await
-                                                        .unwrap_or(t0)
+                                                    {
+                                                        Ok(CleanupVerdict::Accepted(text)) => text,
+                                                        Ok(CleanupVerdict::Rejected { reason }) => {
+                                                            println!(
+                                                                "[LLM]  replay {} output rejected ({reason}); using the spoken words",
+                                                                m.label
+                                                            );
+                                                            t0
+                                                        }
+                                                        Err(_) => t0,
+                                                    }
                                                 }
                                             } else {
                                                 t0
@@ -1438,6 +1449,9 @@ async fn run_daemon(
                         }
 
                         let t_llm = Instant::now();
+                        // Set when a transform mode (structured prompt, shell command) fell back
+                        // to the spoken words, so the pill can say so instead of a silent paste.
+                        let mut transform_failed: Option<String> = None;
                         let final_text = if run_llm {
                             if cfg.llm.provider == "local" && !sidecars.is_llama_running() {
                                 if sidecars.ensure_started(&cfg, root).is_ok() {
@@ -1453,9 +1467,10 @@ async fn run_daemon(
                                         &tier0_text,
                                     )
                                     .await
+                                    .map(CleanupVerdict::Accepted)
                             } else {
                                 sidecars
-                                    .cleanup_text(
+                                    .cleanup_text_checked(
                                         &mode.prompt.system,
                                         &dict.whisper_prime.terms,
                                         &tier0_text,
@@ -1463,10 +1478,23 @@ async fn run_daemon(
                                     .await
                             };
                             match llm_res {
-                                Ok(cleaned) if !cleaned.is_empty() => cleaned,
-                                Ok(_) => tier0_text,
+                                Ok(CleanupVerdict::Accepted(cleaned)) if !cleaned.is_empty() => cleaned,
+                                Ok(CleanupVerdict::Accepted(_)) => tier0_text,
+                                Ok(CleanupVerdict::Rejected { reason }) => {
+                                    println!(
+                                        "[LLM]  {} output rejected ({reason}); using the spoken words",
+                                        mode.label
+                                    );
+                                    if is_transform_mode(mode) {
+                                        transform_failed = Some(reason.to_string());
+                                    }
+                                    tier0_text
+                                }
                                 Err(e) => {
                                     eprintln!("[WARN] llm cleanup failed ({e}); falling back to Tier 0");
+                                    if is_transform_mode(mode) {
+                                        transform_failed = Some("model unavailable".to_string());
+                                    }
                                     tier0_text
                                 }
                             }
@@ -1522,10 +1550,24 @@ async fn run_daemon(
                                     "[DONE] {badge} · {} | {total_ms}ms (stt {stt_ms}ms, llm {llm_ms}ms) via {method}\n       -> {final_text}",
                                     mode.label
                                 );
-                                hud.set_state(HudState::Done {
-                                    preview: final_text.clone(),
-                                });
-                                ("pasted".to_string(), method.clone(), None)
+                                if let Some(reason) = &transform_failed {
+                                    hud.set_state(HudState::Warning {
+                                        message: "Couldn't transform — pasted your words".to_string(),
+                                    });
+                                    (
+                                        "pasted".to_string(),
+                                        method.clone(),
+                                        Some(format!(
+                                            "{} couldn't transform this ({reason}), so your words were pasted as spoken.",
+                                            mode.label
+                                        )),
+                                    )
+                                } else {
+                                    hud.set_state(HudState::Done {
+                                        preview: final_text.clone(),
+                                    });
+                                    ("pasted".to_string(), method.clone(), None)
+                                }
                             }
                             Ok(InjectOutcome::BlockedByUipiFallbackClipboard) => {
                                 println!(

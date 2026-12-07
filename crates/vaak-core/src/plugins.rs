@@ -236,6 +236,10 @@ pub fn ensure_default_plugins(root: &Path) {
 
 /// Persists a single `PluginSpec` back to the file it was loaded from
 /// (`spec.source_path`), or to `<dir>/<id>.toml` for a pack that has no file yet.
+///
+/// When the file on disk differs from `spec` only in `enabled` (the Settings on/off toggle),
+/// just that value is changed in place, keeping the user's comments and layout. Any other
+/// change rewrites the whole file from `spec`.
 pub fn save_plugin(dir: &Path, spec: &PluginSpec) -> Result<()> {
     let path = match &spec.source_path {
         Some(p) => p.clone(),
@@ -244,8 +248,107 @@ pub fn save_plugin(dir: &Path, spec: &PluginSpec) -> Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
+    if let Ok(existing) = fs::read_to_string(&path) {
+        if let Some(patched) = set_enabled_in_place(&existing, spec) {
+            return write_file_atomic(&path, &patched);
+        }
+    }
     let raw = toml::to_string_pretty(spec)?;
     write_file_atomic(&path, &raw)
+}
+
+/// If `existing` describes the same pack as `spec` apart from `enabled`, returns `existing` with
+/// only its top-level `enabled` value set to `spec.enabled`: comments, key order, spacing and
+/// line endings are kept. Returns `None` whenever that can't be done unambiguously, and the
+/// caller rewrites the whole file instead.
+fn set_enabled_in_place(existing: &str, spec: &PluginSpec) -> Option<String> {
+    let target = toml::to_string(spec).ok()?;
+    let mut on_disk: PluginSpec = toml::from_str(existing).ok()?;
+    on_disk.enabled = spec.enabled;
+    if toml::to_string(&on_disk).ok()? != target {
+        return None;
+    }
+    let patched = patch_top_level_enabled(existing, spec.enabled)?;
+    // Trust the text edit only if it parses back to exactly the spec being saved.
+    let check: PluginSpec = toml::from_str(&patched).ok()?;
+    (toml::to_string(&check).ok()? == target).then_some(patched)
+}
+
+/// Line-based edit of the top-level `enabled = true|false` key (the lines before the first
+/// `[table]` header). Replaces just the value when there is exactly one such line; inserts
+/// `enabled = …` after a one-line `label = …` when there is none. The result must still be
+/// checked by parsing it: this doesn't understand multi-line strings.
+fn patch_top_level_enabled(text: &str, enabled: bool) -> Option<String> {
+    let new_value = if enabled { "true" } else { "false" };
+    let mut offset = 0;
+    let mut value_range: Option<(usize, usize)> = None;
+    // Byte offset just past the `label = …` line, and that line's ending.
+    let mut after_label: Option<(usize, &str)> = None;
+
+    for line in text.split_inclusive('\n') {
+        let line_start = offset;
+        offset += line.len();
+        let trimmed = line.trim_start();
+        if trimmed.starts_with('[') {
+            break;
+        }
+        if let Some(rest) = trimmed.strip_prefix("label") {
+            if rest.trim_start_matches([' ', '\t']).starts_with('=') {
+                let ending = if line.ends_with("\r\n") {
+                    "\r\n"
+                } else {
+                    "\n"
+                };
+                after_label = Some((offset, ending));
+            }
+            continue;
+        }
+        let Some(rest) = trimmed.strip_prefix("enabled") else {
+            continue;
+        };
+        let Some(after_eq) = rest.trim_start_matches([' ', '\t']).strip_prefix('=') else {
+            continue; // another key that starts with "enabled"
+        };
+        let value = after_eq.trim_start_matches([' ', '\t']);
+        let old_len = if value.starts_with("true") {
+            4
+        } else if value.starts_with("false") {
+            5
+        } else {
+            return None;
+        };
+        let after_value = value[old_len..].trim();
+        if !(after_value.is_empty() || after_value.starts_with('#')) {
+            return None;
+        }
+        if value_range.is_some() {
+            return None; // more than one candidate: ambiguous
+        }
+        // `value` is a suffix of `line`, so this is its byte offset in `text`.
+        let start = line_start + (line.len() - value.len());
+        value_range = Some((start, start + old_len));
+    }
+
+    let mut out = String::with_capacity(text.len() + 20);
+    match (value_range, after_label) {
+        (Some((start, end)), _) => {
+            out.push_str(&text[..start]);
+            out.push_str(new_value);
+            out.push_str(&text[end..]);
+        }
+        (None, Some((at, ending))) => {
+            out.push_str(&text[..at]);
+            if !text[..at].ends_with('\n') {
+                out.push_str(ending); // `label` was the last line, with no newline
+            }
+            out.push_str("enabled = ");
+            out.push_str(new_value);
+            out.push_str(ending);
+            out.push_str(&text[at..]);
+        }
+        (None, None) => return None,
+    }
+    Some(out)
 }
 
 /// Writes `content` to a sibling `<name>.tmp` file, flushes it to disk, then renames it over
@@ -877,5 +980,103 @@ steps = [{ kind = "send_keys", keys = "Ctrl+L" }]
         // A missing directory is still an empty registry with no errors.
         let missing = PluginRegistry::load_dir(&dir.path().join("missing")).expect("missing dir");
         assert!(missing.plugins().is_empty() && missing.load_errors().is_empty());
+    }
+
+    /// Loads the only pack in `dir`, flips `enabled` the way Settings does, and saves it.
+    fn toggle_only_pack(dir: &Path, enabled: bool) {
+        let reg = PluginRegistry::load_dir(dir).expect("load");
+        assert!(reg.load_errors().is_empty(), "{:?}", reg.load_errors());
+        let mut spec = reg.plugins()[0].clone();
+        spec.enabled = enabled;
+        save_plugin(dir, &spec).expect("save");
+    }
+
+    #[test]
+    fn toggling_a_pack_keeps_comments_layout_and_line_endings() {
+        let dir = TestDir::new("toggle_in_place");
+        let original = [
+            "# My notes pack — keep this comment",
+            "id = \"notes\"",
+            "label   = \"Notes\"",
+            "enabled=true   # flipped from Settings",
+            "",
+            "[match]",
+            "processes = [\"notepad.exe\"]  # just Notepad",
+            "",
+            "[[actions]]",
+            "id = \"todo\"",
+            "label = \"Todo\"",
+            "enabled = true",
+            "triggers = [\"todo\"]",
+            "# Paste what was said",
+            "steps = [{ kind = \"paste_payload\" }]",
+            "",
+        ]
+        .join("\r\n");
+        let path = dir.path().join("notes.toml");
+        fs::write(&path, &original).expect("write pack");
+
+        toggle_only_pack(dir.path(), false);
+        let expected = original.replacen("enabled=true   #", "enabled=false   #", 1);
+        assert_eq!(fs::read_to_string(&path).expect("read back"), expected);
+        assert!(!PluginRegistry::load_dir(dir.path()).expect("reload").plugins()[0].enabled);
+
+        toggle_only_pack(dir.path(), true);
+        assert_eq!(fs::read_to_string(&path).expect("read back"), original);
+
+        // A bundled pack changes by exactly one value, too.
+        fs::remove_file(&path).expect("remove notes");
+        let yt_path = dir.path().join("youtube.toml");
+        fs::write(&yt_path, YOUTUBE_TOML).expect("write youtube");
+        toggle_only_pack(dir.path(), false);
+        assert_eq!(
+            fs::read_to_string(&yt_path).expect("read back"),
+            YOUTUBE_TOML.replacen("enabled = true", "enabled = false", 1)
+        );
+    }
+
+    #[test]
+    fn toggling_a_pack_without_an_enabled_line_adds_one_after_label() {
+        let dir = TestDir::new("toggle_insert");
+        let original = "# hand-written\nid = \"notes\"\nlabel = \"Notes\" # shown in Settings\n\n[match]\nprocesses = [\"notepad.exe\"]\n";
+        let path = dir.path().join("notes.toml");
+        fs::write(&path, original).expect("write pack");
+
+        toggle_only_pack(dir.path(), false);
+        assert_eq!(
+            fs::read_to_string(&path).expect("read back"),
+            "# hand-written\nid = \"notes\"\nlabel = \"Notes\" # shown in Settings\nenabled = false\n\n[match]\nprocesses = [\"notepad.exe\"]\n"
+        );
+        assert!(!PluginRegistry::load_dir(dir.path()).expect("reload").plugins()[0].enabled);
+    }
+
+    #[test]
+    fn saves_that_cannot_be_patched_safely_rewrite_the_whole_file() {
+        let dir = TestDir::new("toggle_fallback");
+
+        // An `enabled = …` line inside a multi-line label makes the text edit ambiguous.
+        let tricky = "id = \"tricky\"\nlabel = \"\"\"\nenabled = true\n\"\"\"\nenabled = true\n";
+        let path = dir.path().join("tricky.toml");
+        fs::write(&path, tricky).expect("write tricky");
+        toggle_only_pack(dir.path(), false);
+        let reg = PluginRegistry::load_dir(dir.path()).expect("reload tricky");
+        assert!(reg.load_errors().is_empty(), "{:?}", reg.load_errors());
+        assert!(!reg.plugins()[0].enabled);
+        assert_eq!(reg.plugins()[0].label, "enabled = true\n");
+        fs::remove_file(&path).expect("remove tricky");
+
+        // A change to anything but `enabled` re-serialises the pack (comments are lost).
+        let path = dir.path().join("notes.toml");
+        fs::write(&path, "# comment\nid = \"notes\"\nlabel = \"Notes\"\nenabled = true\n")
+            .expect("write notes");
+        let mut spec = PluginRegistry::load_dir(dir.path()).expect("load").plugins()[0].clone();
+        spec.label = "Renamed".into();
+        spec.enabled = false;
+        save_plugin(dir.path(), &spec).expect("save");
+        assert!(!fs::read_to_string(&path).expect("read back").contains("# comment"));
+        let reg = PluginRegistry::load_dir(dir.path()).expect("reload notes");
+        assert_eq!(reg.plugins()[0].label, "Renamed");
+        assert!(!reg.plugins()[0].enabled);
+        assert_eq!(file_names(dir.path()), vec!["notes.toml".to_string()]);
     }
 }

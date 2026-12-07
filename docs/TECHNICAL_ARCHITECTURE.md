@@ -100,11 +100,12 @@ The root Cargo workspace (`vaak/Cargo.toml`) contains 6 crates. `apps/vaak-setti
 ## 4. End-to-End Dictation & On-Demand AI Pipeline
 
 ### 4.1 Hotkey Capture & Context Resolution (< 10 ms)
-1. `WH_KEYBOARD_LL` intercepts the primary hotkey (`Right Alt` by default, swallowed so Windows menu accelerators never fire).
+1. `WH_KEYBOARD_LL` intercepts the primary hotkey (`Right Alt`, swallowed so Windows menu accelerators never fire).
    - **Hold-to-talk:** Press to start, release to transcribe.
-   - **Double-tap:** Hands-free toggle mode (configurable window, default `300 ms`).
+   - **Double-tap:** Hands-free toggle mode (window from `hotkeys.double_tap_ms`, default `300 ms`, applied live on config reload).
    - **`Right Alt + Shift`:** Structured Prompt override (`agent-structured`).
    - **`Esc`:** Cancels recording immediately without injecting.
+   - **Keys are not configurable yet:** `Right Alt`, `Shift` (left or right) and `Esc` are hard-coded in `vaak-win32/src/hotkey.rs`. `hotkeys.primary`, `hotkeys.structured_modifier` and `hotkeys.cancel_key` exist in `config.toml` (and Settings → Input writes `primary` / `cancel_key`), but the daemon never reads them; only `hotkeys.double_tap_ms` is honored.
 2. On key-down, `Win32ContextDetector` captures `process_name`, `window_title`, `hwnd`, and UIA `focus_editable`.
 3. If `process_name` is in `TERMINAL_PROCESSES` (`rex.exe`, `wezterm-gui.exe`, `windowsterminal.exe`, `wt.exe`, `ghostty.exe`, `alacritty.exe`, `kitty.exe`, `rio.exe`, `warp.exe`, `tabby.exe`, etc.) **and** `!is_windows_shell_title(&window_title)`:
    - `vaak` queries `WslBridgeClient::get_context()` over the persistent `wsl.exe --stdio` pipe.

@@ -14,7 +14,11 @@ show_app = true
 show_mode = true
 
 [hotkeys]
+# Not configurable yet: the daemon hard-codes Right Alt (dictate), either
+# Shift (structured) and Esc (cancel) in vaak-win32/src/hotkey.rs and
+# ignores primary, structured_modifier and cancel_key.
 primary = "RightAlt"
+# Honored, and applied live on config reload.
 double_tap_ms = 300
 structured_modifier = "Shift"
 cancel_key = "Escape"

@@ -121,9 +121,10 @@ The root Cargo workspace (`vaak/Cargo.toml`) contains 6 crates. `apps/vaak-setti
 - Audio is sent to local `whisper-server.exe` (CUDA `ggml-large-v3-turbo-q5_0.bin`, ~350–650 ms) or opt-in Groq Whisper (`whisper-large-v3-turbo`).
 
 ### 4.3 Declarative Plugin Matching vs. Dictation
-Before pasting text, `PluginRegistry::match_utterance()` evaluates enabled TOML packs in `%APPDATA%\vaak\plugins\`:
+Before pasting text, `PluginRegistry::match_intent()` evaluates enabled TOML packs in `%APPDATA%\vaak\plugins\`:
 - Matches by process name + window title substrings (app-specific packs run before global `zz-*.toml` packs).
-- Uses **longest-prefix trigger matching** (punctuation-tolerant) and enforces `allow_in_editable` against UIA `focus_editable`.
+- Uses **longest-prefix trigger matching** (punctuation-tolerant) and enforces `allow_in_editable` against UIA `focus_editable` (true only for a UIA Edit control or a writable `ValuePattern`; Chromium's Document pages don't count).
+- Terminals report `focus_editable = false`, so `allow_in_editable` doesn't protect them. While a terminal or unidentified window is focused (`kind != WindowsNative`), `match_intent` skips actions with a `read_selection` step and ignores one-word triggers in global packs (`zz-global`, `zz-edit`); such utterances are pasted as dictation.
 - Supported `ActionStep` primitives:
   - `send_keys` (arbitrary chords, arrows, media keys `MediaPlayPause` / `MediaNext` / `MediaPrev` / `VolumeMute`)
   - `wait_ms`

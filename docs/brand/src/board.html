@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>vaak brand concepts</title>
+<meta name="claude:search" content="A brand concept board for vaak, a voice dictation app: three app-icon directions built from Devanagari letterforms and the bindu dot, tested at 16 to 64 pixels on light and dark taskbars, plus wordmark typefaces and a side-by-side comparison of icon libraries to replace Lucide. Reads like a type foundry's specimen sheet in graphite and one red dot.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Anek+Latin:wght@500;600&family=Anek+Devanagari:wght@500;600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a type foundry presenting a mark to its client; calm, exact, every claim shown.
+   IDEA: a specimen sheet: the mark at real sizes on real grounds, with the reasoning set beside it.
+   PICTURE: the व. tile, large, with its bilingual lockup on paper and on graphite.
+   COLOUR and TYPE: vaak's own: paper, graphite ink, and one red bindu (the tally lamp). Anek Latin titles, Inter text.
+   LAYOUT: specimen band first, then why, sizes, directions, wordmark, icon library, decisions, sources. */
+:root{color-scheme:light dark;--bg:light-dark(#fbfbfc,#111214);--panel:light-dark(#f3f4f6,#18191c);--ink:light-dark(#16171a,#ecedef);
+  --muted:light-dark(#5b5e66,#a8aab1);--line:light-dark(#e3e4e8,#2a2c31);--live:#d9342a;--tile:#16171a}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip;-webkit-font-smoothing:antialiased}
+.band{padding:clamp(28px,4vw,64px) max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+h1,h2,h3{font-family:"Anek Latin",Inter,sans-serif;font-weight:600;line-height:1.05;text-wrap:balance;margin:0}
+h1{font-size:clamp(34px,5vw,52px);letter-spacing:-.015em}
+h2{font-size:clamp(26px,3vw,34px);letter-spacing:-.01em;margin-bottom:10px}
+h3{font-size:20px;line-height:1.2}
+p{margin:0 0 12px;max-width:68ch}
+.muted{color:var(--muted)}
+.lede{font-size:17px;color:var(--muted);margin-top:14px}
+.tag{display:inline-block;font:500 12.5px/1 Inter,sans-serif;padding:5px 8px;border-radius:6px;background:var(--panel);color:var(--muted);vertical-align:3px;margin-left:6px}
+.pick .tag{background:var(--ink);color:var(--bg)}
+.bindu{display:inline-block;width:.42em;height:.42em;border-radius:50%;background:var(--live);margin-left:.06em}
+nav.scroll{display:flex;gap:6px;padding:12px max(5vw,16px);border-bottom:1px solid var(--line);overflow-x:auto;white-space:nowrap}
+nav a{flex:none;color:var(--muted);text-decoration:none;font-size:14px;padding:8px 10px;border-radius:8px}
+nav a:hover,nav a:focus-visible{background:var(--panel);color:var(--ink);outline:none}
+@media(min-width:900px){nav.scroll{position:sticky;top:0;background:var(--bg);z-index:5}}
+html{scroll-padding-top:72px}
+section{border-bottom:1px solid var(--line)}
+
+/* hero specimen */
+.hero{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:clamp(24px,4vw,56px);align-items:center}
+.stage{display:grid;grid-template-rows:auto auto;gap:14px}
+.stage-top{display:grid;place-items:center;background:var(--panel);border-radius:20px;padding:clamp(28px,5vw,56px)}
+.hero-tile{color:#fbfbfc;filter:drop-shadow(0 18px 30px rgb(0 0 0/.18)) drop-shadow(0 2px 4px rgb(0 0 0/.12));width:clamp(150px,22vw,232px);height:auto;aspect-ratio:1}
+.locks{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);border-radius:16px;overflow:hidden}
+.lockup{display:flex;align-items:center;gap:14px;padding:22px 18px}
+.lockup>svg:first-child{flex:none;width:clamp(48px,6vw,72px);height:auto;aspect-ratio:1}
+.lk-words{display:flex;flex-direction:column;gap:4px}
+.lk-words svg{display:block;max-width:100%;height:auto}
+.on-light{background:#fbfbfc;color:#16171a;box-shadow:inset 0 0 0 1px #e3e4e8;--tile:#16171a}
+.on-light>svg:first-child{color:#fbfbfc}
+.on-dark{background:#111214;color:#ecedef;--tile:#ecedef}
+.on-dark>svg:first-child{color:#16171a}
+.lk-deva{opacity:.6}
+
+/* why */
+.why{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;margin-top:22px}
+.why article{background:var(--panel);border-radius:16px;padding:22px}
+.why .pic{display:flex;align-items:center;gap:12px;height:84px;margin-bottom:12px;color:var(--ink)}
+.gly{color:var(--ink)}
+.arrow{color:var(--muted);font-size:20px}
+.dev{font-family:"Anek Devanagari","Nirmala UI",sans-serif}
+
+/* ladders */
+.ladder{display:flex;flex-wrap:wrap;gap:10px 22px;align-items:flex-end;padding:14px 16px;border-radius:12px;margin-top:10px}
+.ladder.dark{background:#202020;color:#fff;--tile:#16171a}
+.ladder.dark .tray{color:#fff}
+.ladder.light{background:#eeeeee;color:#1b1b1b;--tile:#16171a}
+.ladder.light .tray{color:#1b1b1b}
+.ladder.dark svg:not(.tray),.ladder.light svg:not(.tray){color:#fbfbfc}
+.ladder.dark .tile-edge,.ladder.dark svg:not(.tray){filter:drop-shadow(0 0 .5px rgb(255 255 255/.25))}
+.lad-set{display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap}
+.ladder figure{margin:0;display:flex;flex-direction:column;align-items:center;gap:5px}
+.ladder figcaption{font-size:11.5px;opacity:.62;white-space:nowrap}
+.ladder svg{shape-rendering:geometricPrecision}
+
+/* directions */
+.dirs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;margin-top:22px}
+.dir{border:1px solid var(--line);border-radius:18px;padding:20px;display:flex;flex-direction:column}
+.dir.pick{border-color:var(--ink);box-shadow:0 0 0 1px var(--ink)}
+.dir-art{display:grid;place-items:center;background:var(--panel);border-radius:12px;padding:22px;margin-bottom:14px;color:#fbfbfc}
+.dir h3{margin-bottom:8px}
+.dir p{font-size:15px;color:var(--muted)}
+.drops{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin-top:14px}
+.drop{margin:0;display:flex;gap:12px;align-items:center;font-size:14px;color:var(--muted);--tile:#3a3c42}
+.drop svg{flex:none;color:#fbfbfc;opacity:.85}
+.drop b{color:var(--ink);font-weight:600}
+
+/* wordmark */
+.words{display:grid;gap:4px;margin-top:20px}
+.wrow{display:grid;grid-template-columns:minmax(0,300px) minmax(0,1fr);gap:24px;align-items:center;padding:14px 16px;border-radius:12px}
+.wrow.pick{background:var(--panel)}
+.wm{display:block;max-width:100%;height:auto;color:var(--ink)}
+.wrow div{font-size:15px}
+
+/* icon libraries */
+table{border-collapse:collapse;width:100%;font-size:14.5px;margin-top:18px}
+th,td{text-align:left;vertical-align:top;padding:11px 12px;border-bottom:1px solid var(--line)}
+th{font-weight:600;font-size:13px;color:var(--muted)}
+tbody tr:first-child{background:var(--panel)}
+.libs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;margin-top:22px}
+.lib{border:1px solid var(--line);border-radius:16px;padding:18px}
+.lib-h{margin:0 0 12px}.lib-h span{color:var(--muted);font-size:14px;margin-left:4px}
+.ic-row{display:flex;flex-wrap:wrap;gap:12px 14px;color:var(--ink)}
+.ic-row.big{gap:14px 16px;padding-bottom:16px;margin-bottom:16px;border-bottom:1px solid var(--line)}
+.pillrow{display:inline-flex;align-items:center;gap:10px;background:#1d1e22;color:#ecedef;border-radius:99px;padding:8px 14px;margin:6px 0 4px}
+.pill-sep{width:1px;height:12px;background:#4a4c52}
+
+/* decisions */
+.decide{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:28px;margin-top:18px}
+.decide ol{margin:0;padding-left:20px}.decide li{margin-bottom:9px;max-width:62ch}
+.sources a{color:var(--ink)}.sources li{margin-bottom:5px;font-size:15px}
+footer{padding:22px max(5vw,16px);font-size:13px;color:var(--muted)}
+
+@media(max-width:980px){.dirs,.why{grid-template-columns:minmax(0,1fr)}.drops{grid-template-columns:repeat(2,minmax(0,1fr))}.libs{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:760px){.hero,.decide{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){.locks{grid-template-columns:minmax(0,1fr)}.drops{grid-template-columns:minmax(0,1fr)}.wrow{grid-template-columns:minmax(0,1fr);gap:8px}
+  table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--muted)}.stack td:empty{display:none}}
+@media(prefers-reduced-motion:no-preference){.hero-tile{animation:rise .7s cubic-bezier(.2,.8,.2,1) both}@keyframes rise{from{opacity:0;transform:translateY(10px) scale(.97)}}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>{{SYMBOLS}}</defs></svg>
+
+<nav class="scroll" aria-label="Sections">
+  <a href="#mark">The mark</a><a href="#why">Why it is Indian</a><a href="#directions">Three directions</a>
+  <a href="#wordmark">Wordmark</a><a href="#icons">Icon library</a><a href="#decide">What you decide</a><a href="#sources">Sources</a>
+</nav>
+
+<section id="mark" class="band"><div class="wrap hero">
+  <div>
+    <h1>व<span class="bindu"></span> — vaak’s tally lamp becomes its bindu</h1>
+    <p class="lede">The recommended mark is the Devanagari letter <span class="dev">व</span> (va), followed by the red dot vaak already uses for “live”. In one strand of Indian thought speech begins as a <i>bindu</i>, a point, before it becomes sound and then words. vaak’s lamp can be that point.</p>
+    <p class="muted">Every Devanagari shape on this page is a real outline from an open-licence Indian typeface, shaped with HarfBuzz. None is drawn freehand. The dot stays red only for “live”, as <code>DESIGN.md</code> requires; no new colour enters.</p>
+  </div>
+  <div class="stage">
+    <div class="stage-top">{{HERO_TILE}}</div>
+    <div class="locks">{{LOCK_LIGHT}}{{LOCK_DARK}}</div>
+  </div>
+</div></section>
+
+<section id="why" class="band"><div class="wrap">
+  <h2>Why it is Indian, and why it is vaak’s</h2>
+  <p class="muted">The inspiration comes from the name itself, not from ornament (no paisley, mandala or saffron).</p>
+  <div class="why">
+    <article><div class="pic">{{G_BINDU}}<span class="arrow">→</span>{{G_CHANDRA}}<span class="arrow">→</span>{{G_VA}}</div>
+      <h3>Bindu, nāda, vāk</h3><p class="muted">Bhartṛhari described speech (<i>vāk</i>) at three levels, from inner vision to spoken words (<i>vaikharī</i>). Later Kashmir Śaiva teachers added a fourth, <i>parā</i>, and some readings place the bindu, the still point, there, with resonance (<i>nāda</i>) between. Dictation runs a similar path: from a thought to a voice to text.</p></article>
+    <article><div class="pic">{{CUR_ICON}}<span class="arrow">→</span>{{NEW_ICON}}</div>
+      <h3>The dot was already there</h3><p class="muted">Today’s app icon and wordmark use a red tally lamp. The tray draws the same graphite badge with a green dot, set once at startup (<code>make_tray_icon</code> has one caller). The new mark keeps the lamp and gives it a letter. Letting the tray’s dot follow state is a new proposal.</p></article>
+    <article><div class="pic"><span class="dev" style="font-size:52px;font-weight:600">प्र.</span><span class="arrow">·</span><span class="dev" style="font-size:52px;font-weight:600">व<span class="bindu" style="width:.2em;height:.2em"></span></span></div>
+      <h3>How a Hindi reader may see it</h3><p class="muted">This is my reading, for you to confirm. A trailing dot marks an abbreviation, as in प्र. for प्रश्न, so व. can read as va., short for वाक्. But व alone is also the formal written “and” (श्री व श्रीमती), borrowed from Persian and Arabic <i>wa</i>. With the dot, the abbreviation should win, but a native reader should judge.</p></article>
+  </div>
+</div></section>
+
+<section id="directions" class="band"><div class="wrap">
+  <h2>Three directions, tested at real sizes</h2>
+  <p class="muted">Each ladder is drawn at actual CSS pixels on a dark and a light Windows 11 taskbar colour. On the left, the app tile at 16–64 px, using a hand-tuned small master up to 32 px with a bigger glyph and dot. On the right is a <b>proposed</b> tray: the glyph without a tile, with its dot in three states. Today the tray is a fixed green dot on a badge. A bare glyph must also follow the taskbar’s light or dark theme, which today’s self-contained badge avoids.</p>
+  <div class="dirs">{{DIRS}}</div>
+  <p class="muted" style="margin-top:18px">Collision check: a search found no app or brand using a lone व tile. The best-known Devanagari app mark, PhonePe’s, is a stylised पे.</p>
+  <h3 style="margin-top:26px">Dropped on the way</h3>
+  <div class="drops">{{DROPPED}}</div>
+</div></section>
+
+<section id="wordmark" class="band"><div class="wrap">
+  <h2>Wordmark: vaak<span class="bindu"></span> ends where व<span class="bindu"></span> ends</h2>
+  <p class="muted">The name is set in five faces, with kerning from HarfBuzz and the tracking tightened by hand. Every option ends in the bindu, so the icon and the name share one grammar. Today’s wordmark puts the dot before the name; this moves it after.</p>
+  <div class="words">{{WORDS}}</div>
+  <p class="muted" style="margin-top:16px">Why Anek: Ek Type drew Anek Latin and Anek Devanagari as one family, so the icon’s <span class="dev">व</span>, the subtitle <span class="dev">वाक्</span> and “vaak” share stroke logic. Its <i>v</i> has a notch where the strokes meet, much as Devanagari strokes join. The wordmark ships as outlines, so neither app needs to load Anek.</p>
+</div></section>
+
+<section id="icons" class="band"><div class="wrap">
+  <h2>Icon library: Phosphor, regular in rows and bold in the pill</h2>
+  <p class="muted">I mapped all 54 Lucide icons vaak imports (16 files in settings, 2 on the web) and checked every name against each library. Tabler looks almost the same as Lucide, so it isn’t the change you asked for. Phosphor is the one with its own character, and its weights fix a real problem: at 12 px the regular stroke goes grey, while bold stays crisp.</p>
+  <div class="pillrow" aria-label="Pill badges at 12 px: Phosphor regular, then bold">{{PILL12}}</div>
+  <p class="muted" style="font-size:13.5px">Pill badges at 12 px: regular (left), bold (right).</p>
+  <div class="scroll"><table class="stack">
+    <thead><tr><th>Library</th><th>Icons</th><th>Covers vaak’s 54</th><th>Caveat</th><th>Styles</th><th>Licence</th><th>Last release</th></tr></thead>
+    <tbody>{{LIB_TABLE}}</tbody>
+  </table></div>
+  <p class="muted" style="font-size:13.5px;margin-top:8px">All four accept React 19. Phosphor hasn’t published since May 2025. That suggests a finished set rather than an abandoned one, but it is worth knowing. Rune needs plain SVG paths for the pill’s two glyphs, and every candidate provides them.</p>
+  <div class="libs">{{LIB_SPEC}}</div>
+</div></section>
+
+<section id="decide" class="band"><div class="wrap">
+  <h2>What you decide</h2>
+  <div class="decide">
+    <div><h3 style="margin-bottom:10px">Choices</h3><ol>
+      <li><b>Mark:</b> A (व. Anek, recommended), B (व. Rozha) or C (chandrabindu).</li>
+      <li><b>Wordmark face:</b> Anek Latin 600 (recommended), or another from the list. This adds an exception to <code>DESIGN.md</code>’s “Inter for everything”: the wordmark only, as outlines.</li>
+      <li><b>Dot position:</b> after the name (“vaak.”, matching व.) or before it, as today.</li>
+      <li><b>Devanagari in the lockup:</b> <code>DESIGN.md</code> records the “Headline” direction, वाक् beside “vaak”, as dropped. The वाक् subtitle in the lockup comes close to it, and a Devanagari letter mark is in the same territory. Keep the subtitle or drop it (the व mark carries the script on its own).</li>
+      <li><b>Icon library:</b> Phosphor (recommended) or Hugeicons.</li>
+    </ol></div>
+    <div><h3 style="margin-bottom:10px">Then, in the code</h3><ol>
+      <li>Export the icon’s masters: <code>icon.ico</code> with 16, 24, 32, 48 and 256 px frames (the small master at 32 px and below), plus Tauri’s PNG set.</li>
+      <li>Rune’s tray: replace the code-drawn badge with a rasterised व glyph plus its dot at 32 px. Decide whether the dot follows state, which is new behaviour, and how the bare glyph tracks the taskbar theme, or keep a badge behind it.</li>
+      <li>Swap <code>lucide-react</code> for <code>@phosphor-icons/react</code> through one icon module, so each of the 18 files changes one import line. Read the Phosphor docs first.</li>
+      <li>Update <code>DESIGN.md</code> in the same commit: the wordmark, the icon, and the icon library.</li>
+    </ol></div>
+  </div>
+</div></section>
+
+<section id="sources" class="band sources"><div class="wrap">
+  <h2>Sources</h2>
+  <ul>
+    <li><a href="https://saketposwal.com/blog/vak-the-four-levels-of-speech-from-silence-to-sound/">Vāk: the four levels of speech</a> and <a href="https://hridaya-yoga.com/knowledge/concepts/vak-the-eternal-word/">Vāk, the eternal word</a>: parā, paśyantī, madhyamā, vaikharī</li>
+    <li><a href="https://sreenivasaraos.com/tag/vak/">Sreenivasarao on vāk</a>: bindu and nāda as the subtle stages of sound</li>
+    <li><a href="https://www.dsource.in/resource/logo-design/logos/logos-representing-india">D’source, Logos representing India</a>: Devanagari letterform marks (FTII, Kotak)</li>
+    <li><a href="https://www.sarvam.ai/brand">Sarvam AI brand</a> and <a href="https://www.sneakpeek.design/p/sarvam-ais-brand-design-process">its design process</a>: Indian identity without literal ornament</li>
+    <li><a href="https://ektype.in/anek-family.html">Ek Type, Anek</a>; Rozha One (Indian Type Foundry) and Tiro Devanagari Sanskrit (Tiro Typeworks) from Google Fonts, all OFL</li>
+    <li><a href="https://www.wiktionary.com/wiki/%E0%A4%B5">Wiktionary, व</a>: the conjunction “and”, from Arabic <i>wa</i></li>
+    <li><a href="https://hugeicons.com/docs/license-summary">Hugeicons licence summary</a>: the free stroke-rounded set is MIT; other styles are Pro</li>
+    <li><a href="https://wisprflow.ai/media-kit">Wispr Flow media kit</a>: an equaliser-bar mark, which vaak avoids</li>
+    <li><a href="https://iconstash.io/articles/best-open-source-icon-libraries-2026/">Open-source icon libraries in 2026</a> and <a href="https://hugeicons.com/blog/design/8-lucide-icons-alternatives-that-offer-better-icons">Lucide alternatives</a>; names and glyphs from the <a href="https://icon-sets.iconify.design/">Iconify</a> API; versions and peer ranges from npm</li>
+    <li>Mobbin voice onboarding screens (<a href="https://mobbin.com/screens/570f9d39-7a19-4232-95d2-bdb1611e87d3">ElevenLabs</a>, <a href="https://mobbin.com/screens/878a2d30-daee-4133-869b-82176dbd80d9">Unify</a>, <a href="https://mobbin.com/screens/f4a93e92-e225-4595-9d33-a54ee545eab7">Heidi</a>): voice-AI apps use one-glyph monochrome tiles</li>
+  </ul>
+</div></section>
+<footer>Built by <code>docs/brand/src/build_board.py</code> from the font outlines in <code>docs/brand/fonts</code>.</footer>
+</body>
+</html>

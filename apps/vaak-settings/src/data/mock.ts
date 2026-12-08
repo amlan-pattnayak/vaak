@@ -1,7 +1,8 @@
 // Browser stand-in for vaak: one mock per scenario, so every unhappy state can be looked at on every page.
 // "ok" follows the real defaults (defaults/config.toml) and the owner's setup: clean-up off, Whisper large-v3 turbo on
 // the RTX 4050, 10 dictations kept and audio for the last 5.
-import type { About, Bridge, Check, Device, Dictation, DictionarySettings, InputSettings, Key, KeyEvent, ModelSettings, ModesSettings, PillSettings, PrivacySettings, Status } from "./bridge";
+import { HOTKEYS } from "./bridge";
+import type { About, Bridge, Check, Device, Dictation, DictionarySettings, InputSettings, ModelSettings, ModesSettings, PillSettings, PrivacySettings, Status } from "./bridge";
 
 export const SCENARIOS = {
   ok: "Everything working",
@@ -17,13 +18,8 @@ export const SCENARIOS = {
 } as const;
 export type Scenario = keyof typeof SCENARIOS;
 
-const RIGHT_ALT: Key = { code: "AltRight", label: "Right Alt" };
-
 const INPUT: InputSettings = {
-  dictate: { keys: [RIGHT_ALT], gesture: "hold" },
-  handsFree: { keys: [RIGHT_ALT], gesture: "double-tap" },
-  structured: { keys: [RIGHT_ALT, { code: "ShiftLeft", label: "Shift" }], gesture: "hold" },
-  cancel: { keys: [{ code: "Escape", label: "Esc" }], gesture: "press" },
+  ...HOTKEYS,
   doubleTapMs: 300,
   device: "default",
   lazyOpen: true,
@@ -188,11 +184,6 @@ function checksOf(st: Status, m: ModelSettings, dict: DictionarySettings, modes:
   ];
 }
 
-const LABELS: Record<string, string> = {
-  AltRight: "Right Alt", AltLeft: "Left Alt", ControlRight: "Right Ctrl", ControlLeft: "Ctrl", ShiftLeft: "Shift", ShiftRight: "Right Shift",
-  MetaLeft: "Win", MetaRight: "Win", Escape: "Esc", Space: "Space", CapsLock: "Caps Lock", Enter: "Enter", Tab: "Tab",
-};
-const keyOf = (e: KeyboardEvent): Key => ({ code: e.code, label: LABELS[e.code] ?? (e.key.length === 1 ? e.key.toUpperCase() : e.key) });
 const wait = <T,>(v: T) => new Promise<T>((r) => setTimeout(() => r(structuredClone(v)), 60));
 
 function scenarioData(s: Scenario) {
@@ -277,14 +268,6 @@ export function createMockBridge(s: Scenario): Bridge {
         cb(Math.min(1, phrase * syll * (0.75 + Math.random() * 0.25)));
       }, 1000 / 30);
       return () => clearInterval(id);
-    },
-    listenKeys(cb) {
-      // In the browser the page's own key events stand in for vaak's keyboard hook.
-      const on = (down: boolean) => (e: KeyboardEvent) => { if (e.repeat) return; e.preventDefault(); cb({ key: keyOf(e), down } satisfies KeyEvent); };
-      const dn = on(true), up = on(false);
-      window.addEventListener("keydown", dn, true);
-      window.addEventListener("keyup", up, true);
-      return () => { window.removeEventListener("keydown", dn, true); window.removeEventListener("keyup", up, true); };
     },
     replay: async () => {},
     pasteAgain: async () => {},

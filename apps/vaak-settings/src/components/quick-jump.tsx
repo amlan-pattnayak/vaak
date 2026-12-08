@@ -35,7 +35,7 @@ const ITEMS: JumpItem[] = [
   { id: "privacy", title: "Privacy & cloud", sub: "Local-only default, Groq API key, history retention", page: "privacy", icon: ShieldCheck, keywords: "byok key credential manager clipboard retention" },
   { id: "appearance", title: "Appearance", sub: "Theme, pill position (top/bottom), app & mode badges", page: "appearance", icon: Palette, keywords: "dark light auto theme pill badges" },
   { id: "diagnostics", title: "Diagnostics", sub: "Health checks, WSL bridge status, logs, reset", page: "diagnostics", icon: Stethoscope, keywords: "doctor check bridge wsl reset clear" },
-  { id: "act-hotkey", title: "Change dictate hotkey", sub: "Input · Hotkeys", page: "input", icon: Keyboard, keywords: "shortcut keybind right alt" },
+  { id: "act-hotkey", title: "See your hotkeys", sub: "Input · Hotkeys", page: "input", icon: Keyboard, keywords: "shortcut keybind change right alt shift esc" },
   { id: "act-teach", title: "Teach a word by voice", sub: "Dictionary · Pronunciation calibration", page: "dictionary", icon: BookA, keywords: "record accent name place calibration" },
   { id: "act-custom-mode", title: "Create a custom mode", sub: "Modes · Custom prompt & clean-up", page: "modes", icon: WandSparkles, keywords: "new mode prompt custom" },
   { id: "act-groq", title: "Configure Groq API key", sub: "Privacy & cloud · Optional cloud tier", page: "privacy", icon: ShieldCheck, keywords: "cloud api key groq" },

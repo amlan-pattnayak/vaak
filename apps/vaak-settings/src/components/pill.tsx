@@ -28,7 +28,7 @@ export type PillProps = {
 };
 
 const STATE_WORD: Record<PillProps["phase"], string> = {
-  ready: "Ready", warming: "Getting ready", listening: "Listening", processing: "Writing", done: "Pasted", warning: "",
+  ready: "Ready", warming: "Loading models", listening: "Listening", processing: "Writing", done: "Pasted", warning: "",
 };
 
 /** Tracks the inner content's width so the outer shell can spring to it. */

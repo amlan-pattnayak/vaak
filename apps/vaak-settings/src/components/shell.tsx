@@ -91,7 +91,7 @@ function StatusLine() {
     : phase === "processing"
       ? "Writing"
       : phase === "warming"
-        ? "Getting ready"
+        ? "Loading models"
         : sleeping
           ? "Sleeping"
           : "Ready";

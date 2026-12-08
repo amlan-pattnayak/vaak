@@ -3,7 +3,7 @@
 import { Pill, type PillProps } from "@/components/pill";
 
 const STATES: { name: string; p: Partial<PillProps> }[] = [
-  { name: "Getting ready", p: { phase: "warming", target: "claude", mode: "AGENT" } },
+  { name: "Loading models", p: { phase: "warming", target: "claude", mode: "AGENT" } },
   { name: "Listening", p: { phase: "listening", level: 0.62, target: "claude", mode: "AGENT" } },
   { name: "Listening · cloud", p: { phase: "listening", level: 0.48, target: "Slack", mode: "PROSE", cloud: true } },
   { name: "Writing", p: { phase: "processing", target: "claude", mode: "AGENT" } },

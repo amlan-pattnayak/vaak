@@ -1,6 +1,7 @@
 // Dictionary: one unified list of your custom words. Each word row holds its Whisper priming entry,
 // 1–3 voice calibration samples, and auto-learned or manual mishearings — all in one place.
 import { useMemo, useState } from "react";
+import { Confirm } from "@/components/confirm";
 import { ArrowRight, Check, ChevronDown, Mic, Play, Plus, Search, X } from "@/components/icons";
 import { useBridge, type DictionarySettings } from "@/data";
 import { useLoad } from "@/lib/use";
@@ -286,7 +287,7 @@ export function Dictionary() {
         note="Click any word to record voice samples or manage the mishearings vaak automatically fixes."
       >
         {entries.length > 6 && (
-          <div className="px-3 pt-2.5 pb-1">
+          <div className="px-3 py-2.5">
             <div className="relative">
               <Search
                 className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-subtle-foreground" weight="bold" />
@@ -357,14 +358,14 @@ export function Dictionary() {
                         <Mic className="size-3.5" weight="bold" />
                         {isRecording ? "Listening…" : "Teach"}
                       </Button>
-                      <button
-                        type="button"
-                        className="icon-btn"
-                        aria-label={`Remove ${entry.word}`}
-                        onClick={() => removeWord(entry)}
+                      <Confirm
+                        trigger={<button type="button" className="icon-btn" aria-label={`Remove ${entry.word}`} />}
+                        action="Remove" title={`Remove “${entry.word}”?`}
+                        body="vaak stops priming speech to text with it, and its fixes are deleted. This can't be undone."
+                        onConfirm={() => removeWord(entry)}
                       >
                         <X className="size-3.5" weight="bold" />
-                      </button>
+                      </Confirm>
                       <button
                         type="button"
                         className="icon-btn"

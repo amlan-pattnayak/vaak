@@ -240,6 +240,8 @@ export interface Bridge {
   checks(): Promise<Check[]>;
   about(): Promise<About>;
   clearHistory(): Promise<void>;
+  /** Deletes one dictation and its audio. */
+  deleteDictation(id: string): Promise<void>;
   resetSettings(): Promise<void>;
   /** Called after any setting changes, so every view that shows it reloads (Home, the sidebar). */
   onChange(cb: () => void): () => void;

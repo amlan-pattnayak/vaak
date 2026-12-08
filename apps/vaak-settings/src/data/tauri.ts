@@ -530,6 +530,11 @@ export function createTauriBridge(): Bridge {
       notify();
     },
 
+    async deleteDictation(id) {
+      await invoke("delete_dictation", { id });
+      notify();
+    },
+
     async resetSettings() {
       const cfg = await loadConfig();
       cfg.general.default_mode = "prose";

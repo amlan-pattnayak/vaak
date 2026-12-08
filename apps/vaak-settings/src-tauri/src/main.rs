@@ -258,6 +258,18 @@ async fn clear_history() -> Result<(), String> {
 }
 
 #[tauri::command]
+async fn delete_dictation(id: String) -> Result<(), String> {
+    let root = config_root();
+    let cfg = load_cfg(&root)?;
+    let mut store =
+        HistoryStore::open(&root, cfg.general.history_limit, cfg.general.audio_ring_buffer)
+            .map_err(|e| e.to_string())?;
+    store.remove(&id).map_err(|e| e.to_string())?;
+    notify_reload().await;
+    Ok(())
+}
+
+#[tauri::command]
 fn get_dictionary() -> Result<DictionaryConfig, String> {
     let root = config_root();
     Ok(DictionaryConfig::load(&root.join("dictionary.toml")).unwrap_or_default())
@@ -774,6 +786,7 @@ fn main() {
             get_devices,
             get_history,
             clear_history,
+            delete_dictation,
             get_dictionary,
             save_dictionary,
             get_modes,

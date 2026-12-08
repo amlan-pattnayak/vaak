@@ -10,10 +10,7 @@ import { Group, PageHeader, Row } from "@/components/rows";
 import { PageSkeleton } from "@/components/skeleton";
 import { Button } from "@/components/ui/button";
 import { Collapse } from "@/components/collapse";
-import {
-  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter,
-  AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
-} from "@/components/ui/alert-dialog";
+import { Confirm } from "@/components/confirm";
 
 const ICON = { pass: CheckIcon, warn: TriangleAlert, fail: TriangleAlert, skip: Minus } as const;
 
@@ -93,9 +90,9 @@ export function Diagnostics() {
 
       <Group label="Start over" className="group-apart">
         <Row title="Clear history" sub="Deletes every kept dictation and its audio, now."
-          control={<Confirm action="Clear history" title="Clear your history?" body="Every kept dictation and its audio is deleted from this PC. This can't be undone." onConfirm={() => b.clearHistory()} />} />
+          control={<Confirm trigger={<Button variant="outline" size="sm" />} action="Clear history" title="Clear your history?" body="Every kept dictation and its audio is deleted from this PC. This can't be undone." onConfirm={() => b.clearHistory()}>Clear history</Confirm>} />
         <Row title="Reset settings" sub="Hotkeys, modes, dictionary and the pill go back to vaak's own. Your models, Groq key and history stay."
-          control={<Confirm action="Reset settings" title="Reset your settings?" body="Hotkeys, modes, the dictionary and the pill go back to how vaak first came. Your models, Groq key and history are kept." onConfirm={() => b.resetSettings()} />} />
+          control={<Confirm trigger={<Button variant="outline" size="sm" />} action="Reset settings" title="Reset your settings?" body="Hotkeys, modes, the dictionary and the pill go back to how vaak first came. Your models, Groq key and history are kept." onConfirm={() => b.resetSettings()}>Reset settings</Confirm>} />
       </Group>
     </>
   );
@@ -125,25 +122,6 @@ function CheckRow({ c, live }: { c: Check; live: LivePhase }) {
       </div>
       {live === "done" && c.log && <Collapse open={open}><pre className="log-lines">{c.log.join("\n")}</pre></Collapse>}
     </div>
-  );
-}
-
-function Confirm({ action, title, body, onConfirm }: { action: string; title: string; body: string; onConfirm: () => void }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <AlertDialog open={open} onOpenChange={setOpen}>
-      <AlertDialogTrigger render={<Button variant="outline" size="sm" />}>{action}</AlertDialogTrigger>
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>{title}</AlertDialogTitle>
-          <AlertDialogDescription>{body}</AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel>Keep it</AlertDialogCancel>
-          <AlertDialogAction onClick={() => { onConfirm(); setOpen(false); }}>{action}</AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
   );
 }
 

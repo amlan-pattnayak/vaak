@@ -1,6 +1,7 @@
 // Modes: first explain and manage the modes themselves (with concrete before → after examples and custom mode creation),
 // then configure where each mode runs (default, apps/terminals, and multiplexer/shell commands).
 import { useMemo, useState } from "react";
+import { Confirm } from "@/components/confirm";
 import {
   AppWindow,
   ArrowRight,
@@ -21,11 +22,13 @@ import {
   SquareTerminal,
   Terminal,
   Trash2,
+  WandSparkles,
   X,
   Zap,
   type LucideIcon,
 } from "@/components/icons";
 import {
+  HOTKEYS,
   modeLabel,
   useBridge,
   type Mode,
@@ -150,7 +153,10 @@ export function Modes() {
       />
 
       <Group label="How vaak picks a mode"
-        note="vaak checks these left to right, and the first match sets the mode. Holding Shift as you press Right Alt always picks Structured.">
+        note={<>
+          vaak checks these left to right, and the first match sets the mode. Holding <KeyChips keys={[HOTKEYS.structured.keys[1]]} /> as
+          you press <KeyChips keys={[HOTKEYS.structured.keys[0]]} /> always picks <ModeBadge label={modeLabel("agent-structured", s.modes)} />.
+        </>}>
         <div className="pipeline-strip" role="list" aria-label="Context to mode resolution order">
           <span className="pipeline-step">
             <SquareTerminal className="size-3.5 text-muted-foreground" weight="bold" />
@@ -687,9 +693,12 @@ function ModeRow({
                   </button>
                 )}
                 {onDelete && (
-                  <button type="button" className="text-btn" onClick={onDelete}>
+                  <Confirm trigger={<button type="button" className="text-btn" />} action="Delete mode"
+                    title={`Delete the ${label} mode?`}
+                    body="Its instructions are deleted, and apps and commands that used it switch to your fallback mode. This can't be undone."
+                    onConfirm={onDelete}>
                     <Trash2 className="size-3.5" weight="bold" />Delete mode
-                  </button>
+                  </Confirm>
                 )}
               </div>
             </>
@@ -698,4 +707,9 @@ function ModeRow({
       </Collapse>
     </div>
   );
+}
+
+/** A mode as the pill shows it: the wand glyph and the name in capitals (the pill's mode badge, on the page's ground). */
+function ModeBadge({ label }: { label: string }) {
+  return <span className="mode-badge"><WandSparkles className="size-3" weight="bold" aria-hidden />{label}</span>;
 }

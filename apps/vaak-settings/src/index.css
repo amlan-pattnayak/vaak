@@ -97,6 +97,11 @@
 .rows > * + * { border-top: 1px solid var(--gesso-line); }
 .rows-flush > * + * { border-top: 1px solid var(--gesso-line); }
 .group-note { padding-top: 8px; font-size: 12px; color: var(--gesso-text-3); }
+/* key chips and a mode badge inside a note's sentence: centred on the line, a touch smaller than in rows */
+.group-note .key-chip { height: 19px; font-size: 11px; vertical-align: middle; }
+.mode-badge { display: inline-flex; height: 19px; align-items: center; gap: 4px; padding: 0 6px; vertical-align: middle;
+  border-radius: max(3px, calc(var(--gesso-radius-control) - 3px)); background: var(--gesso-fill-2); color: var(--gesso-text-1);
+  font-family: "IBM Plex Mono", monospace; font-size: 11px; letter-spacing: 0.04em; text-transform: uppercase; }
 
 .row { display: flex; min-height: 58px; align-items: center; gap: 14px; padding: 11px 0; }
 .row-button { transition: background-color 120ms; }
@@ -496,7 +501,7 @@
 .qj-item-active { background: var(--vaak-select); }
 
 /* ── Hairline-bound pipeline / precedence strips (no cards-in-cards) ──────────────────────────── */
-.pipeline-strip { display: flex; flex-wrap: nowrap; align-items: center; gap: 4px; padding: 8px 12px; overflow-x: auto; }
+.pipeline-strip { display: flex; flex-wrap: nowrap; align-items: center; justify-content: safe center; gap: 4px; padding: 8px 12px; overflow-x: auto; }
 .pipeline-step { display: inline-flex; flex: 0 1 auto; min-width: 0; align-items: center; gap: 5px; padding: 4px 6px; border-radius: var(--gesso-radius-control);
   font-size: 12px; white-space: nowrap; color: var(--gesso-text-1); transition: background-color 120ms; }
 button.pipeline-step:hover { background: var(--gesso-fill); }
@@ -513,6 +518,8 @@ button.pipeline-step:hover { background: var(--gesso-fill); }
 
 /* ── Lightweight search & filter bar (History, Modes) ─────────────────────────────────────────── */
 .filter-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 18px; }
+/* inside a group the bar is a row of its own: the same 10 px above and below it as Dictionary's filter */
+.rows > .filter-bar { margin-bottom: 0; padding: 10px 12px; }
 .filter-search { position: relative; flex: 1; min-width: 190px; }
 .filter-search-icon { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); pointer-events: none; color: var(--gesso-text-3); }
 .filter-search input { padding-left: 32px; }

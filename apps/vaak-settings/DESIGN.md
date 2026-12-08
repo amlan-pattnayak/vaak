@@ -60,8 +60,10 @@ that were turned down are in `../../../docs/05-ui-stack-and-design-research.md` 
 
 - **Warnings and problems are ink**, with a TriangleAlert icon and a heavier title, never red or amber. Red already
   means live and amber means cloud.
-- **Destructive actions** (Clear history, Reset settings) use an outline button plus a confirm dialog, and the
-  dialog's confirm button is ink. Gesso's `danger` red is never used.
+- **Destructive actions** ask once, through `Confirm` (`src/components/confirm.tsx`), and the dialog's confirm button
+  is ink. Gesso's `danger` red is never used. That covers Clear history and Reset settings (outline buttons), deleting
+  one dictation, removing a dictionary word, and deleting a custom mode (owner's ask, 2026-12-09). Removing one
+  mishearing or one routing rule doesn't ask: each is one small item, quick to add back.
 - **No other colour enters.** Greys come from Gesso's text tiers and lines.
 
 ## 4. Type and words
@@ -130,6 +132,9 @@ that were turned down are in `../../../docs/05-ui-stack-and-design-research.md` 
   - A status dot goes on every step that can be ready or not, and only on those: green when ready, a hollow ring
     when not yet, amber when the step is Groq. A lone dot on one step read as a different kind of step.
   - Arrows join steps that happen in order. Something the steps share, such as graphics memory, sits after a divider.
+  - The strip is centred in its row. Keys in a note are key chips, and a mode named in a note is a mode badge, the
+    wand glyph and the name in capitals, as the pill shows it.
+- **A filter bar inside a group** is a row of its own, with the same 10 px above and below the field.
 - **Open or selected = a full-width tint.** Never an inset rounded highlight, and never a card inside a card.
 - **Expandable rows** open in place through `<Collapse>` (`src/components/collapse.tsx`). Long text is clamped, with
   "Show all N words".

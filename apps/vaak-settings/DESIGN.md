@@ -12,7 +12,9 @@ that were turned down are in `../../../docs/05-ui-stack-and-design-research.md` 
 
 - **The window:** `vaak-settings.exe` is a separate Tauri v2 window. It is built with React, and with Gesso
   components that are vendored, not linked. It opens from the tray and exits when closed. The vaak process keeps the
-  pill, the tray and the dictation pipeline.
+  pill, the tray and the dictation pipeline, so closing settings leaves the tray running; only "Stop vaak" removes it.
+  There is one settings window: "Open Settings…" while it's open brings it to the front (owner's ask, 2026-12-09;
+  `tauri-plugin-single-instance`, not for the `--answer` popup).
 - **The seam:** every page reads and writes through `Bridge` (`src/data/bridge.ts`). Today a mock implements it
   (`src/data/mock.ts`, one mock per scenario); the shipped app implements it over Tauri. Pages never fake their own
   data, and a page that needs new data adds it to `Bridge` first.

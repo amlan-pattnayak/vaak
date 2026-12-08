@@ -44,7 +44,7 @@ By default, `vaak` **decouples everyday dictation from AI rewriting** for maximu
 
 ## 3. Selection Voice Editing (Any App Except Terminals)
 
-Highlight any text in Notepad, Chrome, VS Code, Slack, Word, or your editor, hold **`Right Alt`**, and speak one of these commands:
+Highlight any text in Notepad, Chrome, VS Code, Slack, Word, or your editor, hold **`Right Alt`**, and speak one of these commands. Capitals and the punctuation Whisper adds don't matter. When said on its own, a command still works if Whisper writes *made* for *make* ("Made this concise."), *fixed* for *fix* or *summarise* for *summarize*.
 
 | Command | Spoken Triggers | Behavior |
 | :--- | :--- | :--- |
@@ -79,7 +79,7 @@ Highlight any text in Notepad, Chrome, VS Code, Slack, Word, or your editor, hol
 - `"pause music"` / `"resume music"` / `"play music"` — Media Play/Pause.
 - `"next track"` / `"skip track"` — Next media track.
 - `"mute audio"` / `"unmute audio"` — Toggles system audio mute.
-- `"insert todo <text>"` / `"add todo <text>"` — Pastes `TODO(YYYY-MM-DD): <text>` (works inside editors!).
+- `"insert todo <text>"` / `"add todo <text>"` — Pastes `TODO(YYYY-MM-DD): <text>` (works inside editors!). "to-do", "to do" and commas are fine: *"Insert, to do, test the card."*
 
 ### YouTube (`youtube.toml` — active when a browser tab title contains `YouTube`)
 - `"search <query>"` / `"search for <query>"` / `"find <query>"` — Focuses YouTube search, pastes query, and presses Enter.

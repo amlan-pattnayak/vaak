@@ -525,6 +525,9 @@ async fn run_daemon(
                     TrayAction::TogglePause => {
                         let next = !hotkeys.is_paused();
                         hotkeys.set_paused(next);
+                        if let Some(ref rh) = rune_hud {
+                            rh.set_paused(next);
+                        }
                         println!("[TRAY] paused={next}");
                     }
                     TrayAction::ReplayLast => {
@@ -695,6 +698,9 @@ async fn run_daemon(
                     }
                     IpcRequest::SetPaused { paused } => {
                         hotkeys.set_paused(paused);
+                        if let Some(ref rh) = rune_hud {
+                            rh.set_paused(paused);
+                        }
                         println!("[IPC]  paused={paused}");
                         IpcMessage::Ok
                     }

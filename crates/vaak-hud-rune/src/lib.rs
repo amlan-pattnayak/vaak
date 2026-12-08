@@ -4,7 +4,7 @@
 #[cfg(windows)]
 mod win {
     use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-    use std::sync::Arc;
+    use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
 
     use rune::{
@@ -198,32 +198,83 @@ mod win {
         el()
     }
 
-    /// Generates a crisp 32×32 RGBA Tally dot tray icon (dark graphite badge + coloured tally lamp).
-    fn make_tray_icon(dot_r: u8, dot_g: u8, dot_b: u8) -> TrayIcon {
-        let size = 32usize;
-        let mut rgba = vec![0u8; size * size * 4];
-        let c = (size as f32 - 1.0) / 2.0;
-        for y in 0..size {
-            for x in 0..size {
-                let dx = x as f32 - c;
-                let dy = y as f32 - c;
-                let dist = (dx * dx + dy * dy).sqrt();
-                let idx = (y * size + x) * 4;
-                if dist <= 13.5 {
-                    let (r, g, b) = if dist <= 5.5 {
-                        (dot_r, dot_g, dot_b)
-                    } else {
-                        (0x14, 0x15, 0x18)
-                    };
-                    let alpha = ((14.5 - dist).clamp(0.0, 1.0) * 255.0) as u8;
-                    rgba[idx] = r;
-                    rgba[idx + 1] = g;
-                    rgba[idx + 2] = b;
-                    rgba[idx + 3] = alpha;
-                }
+    /// What the tray's bindu shows. It mirrors the pill's lamp (`pill_view`), and stays after the pill hides:
+    /// green when ready, grey while warming or writing, red while listening, ink for a warning. While dictation is
+    /// paused, a ready lamp becomes a hollow grey ring, like the settings window's "off" lamp.
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    enum TrayLamp {
+        Ready,
+        Warming,
+        Live,
+        Writing,
+        Warning,
+        Paused,
+    }
+
+    impl TrayLamp {
+        fn of(state: &HudState) -> Self {
+            match state {
+                HudState::Hidden | HudState::Done { .. } => TrayLamp::Ready,
+                HudState::WarmingGpu => TrayLamp::Warming,
+                HudState::Listening { .. } => TrayLamp::Live,
+                HudState::Processing { .. } => TrayLamp::Writing,
+                HudState::Warning { .. } => TrayLamp::Warning,
             }
         }
-        TrayIcon::rgba(size as u32, size as u32, rgba)
+
+        /// sRGB of the pill tokens above (`pill_level`, `pill_muted`, `pill_live`, `pill_ink`).
+        fn rgb(self) -> [u8; 3] {
+            match self {
+                TrayLamp::Ready => [0x3c, 0xcb, 0x6b],
+                TrayLamp::Warming | TrayLamp::Writing | TrayLamp::Paused => [0x9a, 0x9c, 0xa3],
+                TrayLamp::Live => [0xf2, 0x46, 0x3a],
+                TrayLamp::Warning => [0xee, 0xef, 0xf1],
+            }
+        }
+    }
+
+    /// The tray and what it shows. `set_icon` runs only when the shown lamp changes, because `Listening`
+    /// arrives on every level update.
+    struct TrayLampState {
+        tray: Tray,
+        hud: TrayLamp,
+        paused: bool,
+        shown: TrayLamp,
+    }
+
+    /// The 32×32 tray icon: vaak's व. tile (graphite tile, paper व) with its bindu painted for `lamp`.
+    /// `tray-32.rgba` is the tile and व without the dot, as straight RGBA, exported with the dot's geometry below
+    /// by `docs/brand/src/export_assets.py` (the small master, made for 16–32 px). Re-export both together.
+    fn make_tray_icon(lamp: TrayLamp) -> TrayIcon {
+        const SIZE: usize = 32;
+        // A wrong-sized asset fails to compile here rather than drawing garbage.
+        static TILE: &[u8; SIZE * SIZE * 4] = include_bytes!("../assets/tray-32.rgba");
+        const DOT_CX: f32 = 24.837;
+        const DOT_CY: f32 = 20.831;
+        const DOT_R: f32 = 3.038;
+        const RING_W: f32 = 1.4;
+        let [dot_r, dot_g, dot_b] = lamp.rgb();
+        let mut rgba = TILE.to_vec();
+        for y in 0..SIZE {
+            for x in 0..SIZE {
+                // pixel (x, y) covers [x, x+1); measure from its centre, with a one-pixel antialiased edge
+                let dx = x as f32 + 0.5 - DOT_CX;
+                let dy = y as f32 + 0.5 - DOT_CY;
+                let d = (dx * dx + dy * dy).sqrt();
+                let disc = |r: f32| (r + 0.5 - d).clamp(0.0, 1.0);
+                let cover = if lamp == TrayLamp::Paused { disc(DOT_R) - disc(DOT_R - RING_W) } else { disc(DOT_R) };
+                if cover <= 0.0 {
+                    continue;
+                }
+                let idx = (y * SIZE + x) * 4;
+                for (k, c) in [dot_r, dot_g, dot_b].into_iter().enumerate() {
+                    let under = rgba[idx + k] as f32;
+                    rgba[idx + k] = (c as f32 * cover + under * (1.0 - cover)).round() as u8;
+                }
+                rgba[idx + 3] = rgba[idx + 3].max((cover * 255.0).round() as u8);
+            }
+        }
+        TrayIcon::rgba(SIZE as u32, SIZE as u32, rgba)
     }
 
     /// Thread-safe handle implementing `HudOverlay` over Rune's `OverlayHandle<PillModel>`.
@@ -235,6 +286,8 @@ mod win {
         show_app: AtomicBool,
         show_mode: AtomicBool,
         app_handle: AppHandle<Host>,
+        /// `None` when the tray could not be created; the pill still works.
+        tray: Option<Mutex<TrayLampState>>,
     }
 
     impl RunePillHud {
@@ -252,10 +305,26 @@ mod win {
         pub fn quit(&self) {
             self.app_handle.quit();
         }
+
+        /// Shows paused dictation in the tray (a hollow ring while nothing else is happening).
+        pub fn set_paused(&self, paused: bool) {
+            self.refresh_tray(|t| t.paused = paused);
+        }
+
+        fn refresh_tray(&self, change: impl FnOnce(&mut TrayLampState)) {
+            let Some(tray) = &self.tray else { return };
+            let mut t = tray.lock().unwrap_or_else(|e| e.into_inner());
+            change(&mut t);
+            let want = if t.paused && t.hud == TrayLamp::Ready { TrayLamp::Paused } else { t.hud };
+            if want != t.shown && t.tray.set_icon(make_tray_icon(want)).is_ok() {
+                t.shown = want;
+            }
+        }
     }
 
     impl HudOverlay for RunePillHud {
         fn set_state(&self, state: HudState) {
+            self.refresh_tray(|t| t.hud = TrayLamp::of(&state));
             let show_app = self.show_app.load(Ordering::Relaxed);
             let show_mode = self.show_mode.load(Ordering::Relaxed);
             match state {
@@ -422,7 +491,7 @@ mod win {
         let tray_quit = app.handle();
         let on_tray = Arc::new(on_tray);
         let tray_cb = Arc::clone(&on_tray);
-        let tray_spec = TraySpec::new("dev.vaak.daemon", "vaak", make_tray_icon(0x3c, 0xcb, 0x6b))
+        let tray_spec = TraySpec::new("dev.vaak.daemon", "vaak", make_tray_icon(TrayLamp::Ready))
             .tooltip("vaak — Hold Right Alt to dictate")
             .menu(vec![
                 TrayItem::action("settings", "Open Settings…"),
@@ -433,7 +502,7 @@ mod win {
                 TrayItem::action("quit", "Quit vaak"),
             ]);
 
-        let _tray = Tray::new(tray_spec, move |ev| match ev {
+        let tray = Tray::new(tray_spec, move |ev| match ev {
             TrayEvent::Activate { .. } => tray_cb(TrayAction::OpenSettings),
             TrayEvent::Menu(id) => match id.as_str() {
                 "settings" => tray_cb(TrayAction::OpenSettings),
@@ -506,6 +575,9 @@ mod win {
             show_app: AtomicBool::new(hud_cfg.show_app),
             show_mode: AtomicBool::new(hud_cfg.show_mode),
             app_handle,
+            tray: tray.map(|tray| {
+                Mutex::new(TrayLampState { tray, hud: TrayLamp::Ready, paused: false, shown: TrayLamp::Ready })
+            }),
         });
 
         std::thread::spawn(move || {

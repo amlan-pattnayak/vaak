@@ -105,7 +105,7 @@ Start-Process "C:\Users\apatt\vaak-alpha\vaak-settings.exe"
    - `never_auto_execute = true` on `shell-translate` (never auto-press Enter).
    - `llm.apply_to_dictation` defaults to `false` (everyday dictation stays pure Whisper + Tier-0).
    - `llama-server.exe` must run with `-np 1 --cache-reuse 0 --slot-prompt-similarity 0.0 --no-context-shift --flash-attn off` (prevents KV-cache bleed on `Qwen3-1.7B`).
-   - IPC read timeouts: 3 s default for status/reload, 20 s for `RecordSample` / `TestDictionary`.
+   - IPC read timeouts: 3 s default for status/reload, 20 s for `RecordSample` / `TestDictionary`, 90 s for `Replay` (it may wait for cold models).
 6. **Live logs for debugging:** Inspect `/mnt/c/Users/apatt/AppData/Roaming/vaak/logs/daemon.log` to see exact `[REC]` target badges, window titles, STT/LLM latencies, and injection methods.
 
 ---

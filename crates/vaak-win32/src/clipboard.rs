@@ -31,6 +31,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VIRTUAL_KEY, VK_C,
     VK_CONTROL, VK_SHIFT, VK_V,
 };
+#[cfg(windows)]
+use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
 
 #[cfg(windows)]
 use crate::{CF_CAN_INCLUDE_HISTORY, CF_CAN_UPLOAD_CLOUD, CF_EXCLUDE_MONITOR};
@@ -212,8 +214,19 @@ pub fn read_clipboard_text() -> Option<String> {
 /// Safely captures the currently highlighted text in the foreground window by snapshotting
 /// the clipboard, sending `Ctrl+C` (waiting up to 250ms for the clipboard sequence number to advance),
 /// reading the copied text, and immediately restoring the user's original clipboard with `Win+V` exclusions.
+///
+/// `expected_hwnd` is the window focused when dictation started (0 = don't check). If another
+/// window is in front now, nothing is sent and `None` is returned: Ctrl+C must only reach the
+/// app whose selection was meant (it interrupts the program in a terminal).
 #[cfg(windows)]
-pub fn capture_selection_text() -> Option<String> {
+pub fn capture_selection_text(expected_hwnd: isize) -> Option<String> {
+    if expected_hwnd != 0 {
+        let current = unsafe { GetForegroundWindow().0 as isize };
+        if current != expected_hwnd {
+            return None;
+        }
+    }
+
     let (prev_text, seq_before) = unsafe {
         if open_clipboard_retry().is_err() {
             return None;

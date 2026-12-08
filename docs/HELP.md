@@ -40,7 +40,7 @@ By default, `vaak` **decouples everyday dictation from AI rewriting** for maximu
 
 ---
 
-## 3. Selection Voice Editing (Works in Any App)
+## 3. Selection Voice Editing (Any App Except Terminals)
 
 Highlight any text in Notepad, Chrome, VS Code, Slack, Word, or your editor, hold **`Right Alt`**, and speak one of these commands:
 
@@ -54,6 +54,10 @@ Highlight any text in Notepad, Chrome, VS Code, Slack, Word, or your editor, hol
 | **Explain / Summarize** | `"explain this"`, `"what does this mean"`, `"summarize this"` | Copies the explanation to your clipboard **and** opens a frameless, draggable always-on-top **Explain popup** with a one-click **Copy** button (`Esc` to close). |
 
 > **Requirement:** Selection Voice Editing uses your Clean-up model. Make sure **Clean-up** is enabled (Local or Groq) under **Settings → Models**.
+>
+> **Only with a selection:** if nothing is selected, the words are pasted as ordinary dictation, so a sentence like *"Explain this function to me"* still lands where you're typing.
+>
+> **Not in terminals:** copying a selection means pressing `Ctrl+C`, which interrupts the program running in a terminal. While a terminal (Rex, Windows Terminal, WezTerm, …) is focused, these commands are pasted as ordinary dictation instead.
 
 ---
 
@@ -63,10 +67,11 @@ Highlight any text in Notepad, Chrome, VS Code, Slack, Word, or your editor, hol
 
 > **Focus safety:** App shortcuts (like YouTube's `k` or `/`) automatically **stay out of your way** whenever your cursor is inside a text box (like a YouTube comment or search field), so normal dictation always works safely.
 
-### Global Launcher, Media & Snippets (`zz-global.toml` — works anywhere)
+### Global Launcher, Media & Snippets (`zz-global.toml` — works anywhere; in terminals, use the two-word forms)
 - `"youtube <query>"` / `"search youtube <query>"` — Opens YouTube search in your browser.
 - `"google <query>"` / `"search google <query>"` — Opens Google search.
 - `"perplexity <query>"` / `"ask perplexity <query>"` — Asks Perplexity.
+- *In terminals*, the one-word starts (`"youtube …"`, `"google …"`, `"perplexity …"`) are pasted as ordinary dictation, because they begin normal sentences far more often than commands. Say `"search youtube …"`, `"search google …"` or `"ask perplexity …"` instead.
 - `"github search <query>"` — Searches GitHub.
 - `"docs rs <crate>"` / `"rust docs <crate>"` — Searches docs.rs.
 - `"pause music"` / `"resume music"` / `"play music"` — Media Play/Pause.
@@ -169,7 +174,8 @@ Teach `vaak` local place names (e.g. *Koramangala*), personal names, or technica
 
 ### Common Troubleshooting
 - **Pill shows `Not ready` or takes a moment on first dictation after being idle:** `vaak` automatically unloads GPU sidecars after `idle_unload_minutes` (default 15 min) to free VRAM; your next dictation wakes `whisper-server` automatically (~1–2 s), then subsequent dictations return to ~450 ms.
-- **Selection editing (*"make this concise"*, *"explain this"*) says clean-up is off:** Enable **Local** or **Groq** under **Settings → Models → Clean-up** (everyday dictation still stays pure Whisper unless you also enable *Also rewrite everyday dictation*).
+- **Selection editing (*"make this concise"*, *"explain this"*) pasted the words instead of editing:** Nothing was selected, or a terminal was focused; select the text in a normal app and try again.
+- **Selection editing says clean-up is off:** Enable **Local** or **Groq** under **Settings → Models → Clean-up** (everyday dictation still stays pure Whisper unless you also enable *Also rewrite everyday dictation*).
 - **WSL bridge shows `Not set up`:** Copy the `vaak-bridge` Linux binary to `~/.local/bin/vaak-bridge` inside your default WSL distro and `chmod +x ~/.local/bin/vaak-bridge`, then restart `vaak`.
 - **Voice action didn't fire on YouTube/GitHub:** Check whether your cursor was inside a text box (UI Automation blocks non-editable shortcuts when `focus_editable = true` so you can dictate normally).
 - **UIPI / Elevated Window Warning:** Windows blocks unprivileged apps from sending keystrokes into Administrator windows; when that happens, `vaak` keeps your text safely on the clipboard so you can press `Ctrl+V` manually.

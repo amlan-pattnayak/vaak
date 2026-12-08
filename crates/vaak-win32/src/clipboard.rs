@@ -16,7 +16,7 @@ use vaak_core::ports::{InjectOutcome, TargetContext, TargetKind, TextInjector};
 #[cfg(windows)]
 use windows::core::PCWSTR;
 #[cfg(windows)]
-use windows::Win32::Foundation::{HANDLE, HGLOBAL, HWND};
+use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL, HWND};
 #[cfg(windows)]
 use windows::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, GetClipboardData, GetClipboardSequenceNumber, OpenClipboard,
@@ -76,25 +76,45 @@ unsafe fn snapshot_clipboard_text() -> Option<String> {
     Some(text)
 }
 
+/// Copies `bytes` into a new moveable global memory block. The caller owns the block until
+/// `set_clipboard_global` hands it to the clipboard. If it can't be filled, it is freed here.
 #[cfg(windows)]
-unsafe fn write_global_bytes(bytes: &[u8]) -> Result<HANDLE> {
+unsafe fn write_global_bytes(bytes: &[u8]) -> Result<HGLOBAL> {
     let hmem = GlobalAlloc(GMEM_MOVEABLE, bytes.len())?;
     let dst = GlobalLock(hmem) as *mut u8;
     if dst.is_null() {
+        let _ = GlobalFree(hmem);
         return Err(anyhow!("GlobalLock returned null"));
     }
     ptr::copy_nonoverlapping(bytes.as_ptr(), dst, bytes.len());
     let _ = GlobalUnlock(hmem);
-    Ok(HANDLE(hmem.0))
+    Ok(hmem)
 }
 
+/// Hands `hmem` to the clipboard as `format`. Windows owns the block only if this succeeds,
+/// so it is freed here on failure (and must never be freed by the caller after success).
+#[cfg(windows)]
+unsafe fn set_clipboard_global(format: u32, hmem: HGLOBAL) -> Result<()> {
+    if let Err(e) = SetClipboardData(format, HANDLE(hmem.0)) {
+        let _ = GlobalFree(hmem);
+        return Err(e.into());
+    }
+    Ok(())
+}
+
+/// Replaces the clipboard's contents with `text`. The clipboard must already be open.
+/// The text block is allocated before `EmptyClipboard`, so an allocation failure leaves the
+/// clipboard untouched; only a failed `SetClipboardData` can leave it empty (see `write_or_restore`).
 #[cfg(windows)]
 unsafe fn write_clipboard_with_exclusions(text: &str, exclude_history: bool) -> Result<()> {
-    EmptyClipboard()?;
     let wide = to_wide_null(text);
     let byte_slice = std::slice::from_raw_parts(wide.as_ptr() as *const u8, wide.len() * 2);
     let h_text = write_global_bytes(byte_slice)?;
-    SetClipboardData(CF_UNICODETEXT, h_text)?;
+    if let Err(e) = EmptyClipboard() {
+        let _ = GlobalFree(h_text);
+        return Err(e.into());
+    }
+    set_clipboard_global(CF_UNICODETEXT, h_text)?;
 
     if exclude_history {
         let zero_dword = 0u32.to_le_bytes();
@@ -103,12 +123,31 @@ unsafe fn write_clipboard_with_exclusions(text: &str, exclude_history: bool) -> 
             let fmt = RegisterClipboardFormatW(PCWSTR(wname.as_ptr()));
             if fmt != 0 {
                 if let Ok(h_flag) = write_global_bytes(&zero_dword) {
-                    let _ = SetClipboardData(fmt, h_flag);
+                    let _ = set_clipboard_global(fmt, h_flag);
                 }
             }
         }
     }
     Ok(())
+}
+
+/// Writes `text` like `write_clipboard_with_exclusions`. If the write fails *and* left the
+/// clipboard without text (it was emptied, then `SetClipboardData` failed), puts `previous` back
+/// so a failed paste never wipes what the user had copied. The clipboard must already be open,
+/// which keeps other apps out between the failure and the restore. An untouched clipboard is not
+/// rewritten, so its other formats (HTML, RTF, images) survive. The restore uses
+/// `exclude_history = false`, the same as the delayed restore in `inject`.
+#[cfg(windows)]
+unsafe fn write_or_restore(text: &str, exclude_history: bool, previous: Option<&str>) -> Result<()> {
+    let res = write_clipboard_with_exclusions(text, exclude_history);
+    if res.is_err() {
+        if let Some(prev) = previous {
+            if snapshot_clipboard_text().is_none() {
+                let _ = write_clipboard_with_exclusions(prev, false);
+            }
+        }
+    }
+    res
 }
 
 #[cfg(windows)]
@@ -224,7 +263,8 @@ pub fn capture_selection_text() -> Option<String> {
 pub fn write_clipboard_only(text: &str) -> Result<()> {
     unsafe {
         open_clipboard_retry()?;
-        let res = write_clipboard_with_exclusions(text, true);
+        let prev = snapshot_clipboard_text();
+        let res = write_or_restore(text, true, prev.as_deref());
         let _ = CloseClipboard();
         res
     }
@@ -240,7 +280,7 @@ impl TextInjector for Win32ClipboardInjector {
         let (prev_text, seq) = unsafe {
             open_clipboard_retry()?;
             let prev = snapshot_clipboard_text();
-            let write_res = write_clipboard_with_exclusions(text, true);
+            let write_res = write_or_restore(text, true, prev.as_deref());
             let _ = CloseClipboard();
             write_res?;
             (prev, GetClipboardSequenceNumber())

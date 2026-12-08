@@ -307,12 +307,13 @@ impl SidecarManager {
         Ok(parsed.text.trim().to_string())
     }
 
-    pub async fn cleanup_text(
+    /// Runs the local LLM on `raw_text` and says whether its output passed the sanity guard.
+    pub async fn cleanup_text_checked(
         &self,
         system_prompt: &str,
         _vocab_terms: &[String],
         raw_text: &str,
-    ) -> Result<String> {
+    ) -> Result<CleanupVerdict> {
         let url = format!("http://127.0.0.1:{}/v1/chat/completions", self.llama_port);
 
         // Keep the local 1.7B system prompt short and focused — Whisper + Tier-0 phonetic_map
@@ -366,39 +367,26 @@ impl SidecarManager {
             .map(|c| c.message.content.as_str())
             .unwrap_or(raw_text);
 
-        let candidate = strip_think_tags(raw_content)
-            .trim_matches(|c| c == '"' || c == '\'')
-            .trim()
-            .to_string();
-        // Sanity guard: reject hallucinated prompt echoes, runaway expansions, severe truncations
-        // (dropping >35% of words), unexpected non-Latin glitch tokens, or repetition loops;
-        // fall back cleanly to Tier 0 transcript so transcription quality NEVER degrades.
-        let lower = candidate.to_ascii_lowercase();
-        let looks_like_meta = lower.contains("dictated prose")
-            || lower.contains("filler words")
-            || lower.contains("self-corrections")
-            || lower.contains("spelling for technical terms")
-            || lower.contains("only use if spoken")
-            || lower.contains("for chat, email, and notes")
-            || lower.contains("<tool_response>");
-        let cand_words = candidate.split_whitespace().count();
-        let too_short = word_count >= 6 && cand_words * 100 < word_count * 65;
-        let too_long = candidate.len() > (raw_text.len() * 3 / 2 + 32);
-        let loops = has_repetition_loop(&candidate);
-        let script_glitch = !raw_text.chars().any(is_unexpected_script)
-            && candidate.chars().any(is_unexpected_script);
-        let drifted = word_count >= 5 && hallucinated_novel_words(raw_text, &candidate);
-        if !candidate.is_empty()
-            && !looks_like_meta
-            && !too_short
-            && !too_long
-            && !loops
-            && !script_glitch
-            && !drifted
-        {
-            return Ok(candidate);
-        }
-        Ok(raw_text.to_string())
+        Ok(judge_cleanup(raw_text, raw_content))
+    }
+
+    /// `cleanup_text_checked`, but a rejected output becomes the input text (the Tier 0
+    /// transcript), so transcription quality never degrades.
+    pub async fn cleanup_text(
+        &self,
+        system_prompt: &str,
+        vocab_terms: &[String],
+        raw_text: &str,
+    ) -> Result<String> {
+        Ok(
+            match self
+                .cleanup_text_checked(system_prompt, vocab_terms, raw_text)
+                .await?
+            {
+                CleanupVerdict::Accepted(text) => text,
+                CleanupVerdict::Rejected { .. } => raw_text.to_string(),
+            },
+        )
     }
 
     /// Direct selection-editing / transformation call against local `llama-server`
@@ -663,6 +651,66 @@ impl Drop for SidecarManager {
     }
 }
 
+/// What the sanity guard made of a local LLM output.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CleanupVerdict {
+    Accepted(String),
+    /// `reason` names the first guard that failed (for the log).
+    Rejected { reason: &'static str },
+}
+
+/// Sanity guard for a local LLM output: rejects hallucinated prompt echoes, runaway
+/// expansions, severe truncations (dropping >35% of words), unexpected non-Latin glitch
+/// tokens, repetition loops, and drift into words never spoken.
+pub fn judge_cleanup(raw_text: &str, model_output: &str) -> CleanupVerdict {
+    let candidate = strip_wrapping_quotes(&strip_think_tags(model_output)).to_string();
+    let word_count = raw_text.split_whitespace().count().max(1);
+    let lower = candidate.to_ascii_lowercase();
+    let looks_like_meta = lower.contains("dictated prose")
+        || lower.contains("filler words")
+        || lower.contains("self-corrections")
+        || lower.contains("spelling for technical terms")
+        || lower.contains("only use if spoken")
+        || lower.contains("for chat, email, and notes")
+        || lower.contains("<tool_response>");
+    let cand_words = candidate.split_whitespace().count();
+    let checks = [
+        ("empty", candidate.is_empty()),
+        ("prompt echo", looks_like_meta),
+        ("too short", word_count >= 6 && cand_words * 100 < word_count * 65),
+        ("too long", candidate.len() > (raw_text.len() * 3 / 2 + 32)),
+        ("repetition loop", has_repetition_loop(&candidate)),
+        (
+            "unexpected script",
+            !raw_text.chars().any(is_unexpected_script)
+                && candidate.chars().any(is_unexpected_script),
+        ),
+        (
+            "unspoken words",
+            word_count >= 5 && hallucinated_novel_words(raw_text, &candidate),
+        ),
+    ];
+    match checks.into_iter().find(|(_, failed)| *failed) {
+        Some((reason, _)) => CleanupVerdict::Rejected { reason },
+        None => CleanupVerdict::Accepted(candidate),
+    }
+}
+
+/// Removes one pair of quotes the model wrapped its whole answer in (`"Hello there."`).
+/// A quote that belongs to the text stays: `grep -rn "foo"` and `He said "hi"` keep their
+/// closing quote, and `"a" and "b"` is left alone.
+pub fn strip_wrapping_quotes(s: &str) -> &str {
+    let t = s.trim();
+    for q in ['"', '\'', '`'] {
+        if let Some(inner) = t.strip_prefix(q).and_then(|r| r.strip_suffix(q)) {
+            if !inner.contains(q) {
+                return inner.trim();
+            }
+        }
+    }
+    t
+}
+
 /// Detects Cyrillic / Thai / CJK / Arabic glitch tokens occasionally emitted by small quantized models on English input.
 fn is_unexpected_script(c: char) -> bool {
     ('\u{0400}'..='\u{04FF}').contains(&c) // Cyrillic
@@ -739,5 +787,47 @@ mod tests {
         assert!(!has_repetition_loop(
             "Fix the audio capture loop so it recovers cleanly after sleep and resume."
         ));
+    }
+
+    #[test]
+    fn wrapping_quotes_are_removed_but_quotes_in_the_text_stay() {
+        assert_eq!(strip_wrapping_quotes("\"Hello there.\""), "Hello there.");
+        assert_eq!(strip_wrapping_quotes("  'ls -la'  "), "ls -la");
+        assert_eq!(strip_wrapping_quotes("`ls -la`"), "ls -la");
+        // Qwen 1.7B's shell answer on 2026-12-07; the old trim cut the final quote off.
+        assert_eq!(
+            strip_wrapping_quotes("ls -S --time-style=long-iso | awk '{print $5}'"),
+            "ls -S --time-style=long-iso | awk '{print $5}'"
+        );
+        assert_eq!(strip_wrapping_quotes("grep -rn \"clipboard\""), "grep -rn \"clipboard\"");
+        assert_eq!(strip_wrapping_quotes("He said \"hi\""), "He said \"hi\"");
+        assert_eq!(strip_wrapping_quotes("\"a\" and \"b\""), "\"a\" and \"b\"");
+    }
+
+    #[test]
+    fn judge_keeps_good_output_and_names_the_failed_guard() {
+        // Outputs captured from the local model with vaak's exact request (2026-12-07).
+        let raw = "Add a retry to the pipe connect in ipc dot rs, keep the backoff under two seconds, and don't touch the bridge.";
+        let out = "Add a retry mechanism to the pipe connect in ipc.rs, keep the backoff under two seconds, and do not modify the bridge.";
+        assert_eq!(judge_cleanup(raw, out), CleanupVerdict::Accepted(out.to_string()));
+
+        let raw = "Kill whatever process is listening on port eighteen one seven two.";
+        assert_eq!(
+            judge_cleanup(raw, "kill -s SIGKILL -p 18172"),
+            CleanupVerdict::Rejected { reason: "too short" }
+        );
+
+        let raw = "Refactor the history module so it uses a ring buffer.";
+        let out = "Refactor the history module to use a ring buffer. Constraints: history module, ring buffer implementation, data storage mechanism.";
+        assert_eq!(judge_cleanup(raw, out), CleanupVerdict::Rejected { reason: "too long" });
+
+        assert_eq!(
+            judge_cleanup("Some words here", "  <think>hmm</think>  "),
+            CleanupVerdict::Rejected { reason: "empty" }
+        );
+        // The closing quote of a command survives the guard too.
+        let raw = "List all files including hidden ones sorted by size.";
+        let out = "ls -S --time-style=long-iso | awk '{print $5}'";
+        assert_eq!(judge_cleanup(raw, out), CleanupVerdict::Accepted(out.to_string()));
     }
 }

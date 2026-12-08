@@ -150,7 +150,7 @@ export function Home({ go }: { go: (p: PageId) => void }) {
           {status.gpu
             ? <Row icon={Cpu} title="Graphics memory" sub={<GpuBar gpu={status.gpu} />} value={`${gb(status.gpu.parts.reduce((a, p) => a + p.mb, 0))} of ${gb(status.gpu.totalMb)} GB`} onOpen={() => go("models")} />
             : <Row icon={Cpu} title="Graphics memory" sub="No NVIDIA graphics card found, so vaak doesn't use one." value="Not used" disabled />}
-          <Row icon={Power} title="Background daemon" sub="Listening for your hotkey in the background. Stopping frees all memory."
+          <Row icon={Power} title="Background daemon" sub="Listening for your hotkey in the background. Stopping quits vaak and its tray icon, and frees all memory."
             control={<Button variant="outline" size="sm" disabled={stopping} onClick={handleStop}>{stopping ? "Stopping…" : "Stop vaak"}</Button>} />
         </Group>
       )}

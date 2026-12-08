@@ -733,7 +733,20 @@ struct ModeTierUnused(#[allow(dead_code)] ModelTier);
 
 fn main() {
     let answer_mode = env::args().any(|a| a == "--answer");
-    tauri::Builder::default()
+    let mut builder = tauri::Builder::default();
+    // One settings window: the tray's "Open Settings…" starts vaak-settings.exe each time, so a second copy hands over
+    // to the running one, which comes to the front (restored if minimised) and the second copy exits. The plugin must be
+    // registered first. The Explain popup (`--answer`) is its own window that may open beside settings, so it stays out.
+    if !answer_mode {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(win) = app.get_webview_window("main") {
+                let _ = win.unminimize();
+                let _ = win.show();
+                let _ = win.set_focus();
+            }
+        }));
+    }
+    builder
         .manage(Arc::new(StreamState::default()))
         .setup(move |app| {
             if answer_mode {

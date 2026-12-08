@@ -2,7 +2,7 @@
 // row (radio); one that isn't downloaded offers Download in its row instead. Groq is the one cloud choice and is
 // always marked in the cloud colour; it needs a key from Privacy & cloud first.
 import { useRef, useState } from "react";
-import { ArrowRight, ChevronDown, Cpu, Download, Gauge, Languages, Scissors, SlidersHorizontal, Sparkles, Timer, WandSparkles } from "lucide-react";
+import { ArrowRight, ChevronDown, Cpu, Download, Gauge, Languages, Scissors, SlidersHorizontal, Sparkles, Timer, WandSparkles } from "@/components/icons";
 import { useBridge, type ModelFile, type ModelSettings } from "@/data";
 import { useLoad } from "@/lib/use";
 import { Group, PageHeader, Row } from "@/components/rows";
@@ -51,15 +51,15 @@ export function Models({ go }: { go: (p: PageId) => void }) {
         <div className="pipeline-strip" role="list" aria-label="Active model stack">
           <span className="pipeline-step">
             {chosen.state === "ready" && <span className="status-dot-ok" aria-hidden />}
-            <Gauge className="size-3.5 text-muted-foreground" strokeWidth={1.8} />
+            <Gauge className="size-3.5 text-muted-foreground" weight="bold" />
             <span className="pipeline-val">{chosen.name}</span>
             <span className="hw-chip">{hw}</span>
           </span>
-          <ArrowRight className="size-3.5 text-subtle-foreground" strokeWidth={1.8} aria-hidden />
+          <ArrowRight className="size-3.5 text-subtle-foreground" aria-hidden weight="bold" />
           <span className="pipeline-step">
             {m.cleanup.provider === "groq" && <span className="status-dot-cloud" aria-hidden />}
             {m.cleanup.provider === "local" && m.cleanup.local.state === "ready" && <span className="status-dot-ok" aria-hidden />}
-            <Sparkles className="size-3.5 text-muted-foreground" strokeWidth={1.8} />
+            <Sparkles className="size-3.5 text-muted-foreground" weight="bold" />
             <span className="pipeline-val">
               {m.cleanup.provider === "none"
                 ? "AI off"
@@ -73,9 +73,9 @@ export function Models({ go }: { go: (p: PageId) => void }) {
           </span>
           {status.gpu && (
             <>
-              <ArrowRight className="size-3.5 text-subtle-foreground" strokeWidth={1.8} aria-hidden />
+              <ArrowRight className="size-3.5 text-subtle-foreground" aria-hidden weight="bold" />
               <span className="pipeline-step">
-                <Cpu className="size-3.5 text-muted-foreground" strokeWidth={1.8} />
+                <Cpu className="size-3.5 text-muted-foreground" weight="bold" />
                 <span className="pipeline-val tabular-nums">{gb(gpuUsedMb)} / {gb(status.gpu.totalMb)} GB</span>
               </span>
             </>
@@ -173,13 +173,13 @@ export function Models({ go }: { go: (p: PageId) => void }) {
         <Group label="Advanced tuning">
           <div className={cn("drow", advancedOpen && "drow-open")}>
             <button type="button" className="row" onClick={() => setAdvancedOpen(!advancedOpen)} aria-expanded={advancedOpen}>
-              <SlidersHorizontal className="row-icon" strokeWidth={1.75} aria-hidden />
+              <SlidersHorizontal className="row-icon" aria-hidden />
               <span className="flex min-w-0 flex-1 flex-col gap-0.5 text-left">
                 <span className="row-title">Clean-up tuning</span>
                 <span className="row-sub">Short-dictation bypass for clean-up models.</span>
               </span>
               <span className="row-value">{advancedSummary}</span>
-              <ChevronDown className="row-chevron" strokeWidth={1.8} aria-hidden />
+              <ChevronDown className="row-chevron" aria-hidden />
             </button>
             <Collapse open={advancedOpen}>
               <div className="border-t border-border">
@@ -199,5 +199,5 @@ export function Models({ go }: { go: (p: PageId) => void }) {
 function ModelState({ o, onDownload }: { o: ModelFile; onDownload: () => void }) {
   if (o.state === "ready") return <span className="model-state"><span className="ready-tag"><span className="status-dot-ok" aria-hidden />Ready</span></span>;
   if (o.state === "downloading") return <span className="model-state"><span className="progress progress-sm"><span className="progress-run" /></span>Downloading</span>;
-  return <Button variant="outline" size="sm" onClick={(e) => { e.preventDefault(); onDownload(); }}><Download className="size-3.5" strokeWidth={2} />Download</Button>;
+  return <Button variant="outline" size="sm" onClick={(e) => { e.preventDefault(); onDownload(); }}><Download className="size-3.5" weight="bold" />Download</Button>;
 }

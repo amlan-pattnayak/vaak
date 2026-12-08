@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Check, Copy, Sparkles, X } from "lucide-react";
+import { Check, Copy, Sparkles, X } from "@/components/icons";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Button } from "@/components/ui/button";
@@ -51,7 +51,7 @@ export function AnswerPopup({ data }: { data: AnswerData }) {
         }}
         className="flex h-11 shrink-0 cursor-grab active:cursor-grabbing items-center gap-2.5 border-b border-border px-4"
       >
-        <Sparkles className="pointer-events-none size-4 shrink-0 text-muted-foreground" strokeWidth={1.8} />
+        <Sparkles className="pointer-events-none size-4 shrink-0 text-muted-foreground" />
         <span data-tauri-drag-region className="pointer-events-none flex-1 truncate text-[13.5px] font-semibold">
           {data.title}
         </span>
@@ -61,7 +61,7 @@ export function AnswerPopup({ data }: { data: AnswerData }) {
           aria-label="Close (Esc)"
           onClick={close}
         >
-          <X className="size-4" strokeWidth={1.9} />
+          <X className="size-4" />
         </button>
       </div>
 
@@ -78,7 +78,7 @@ export function AnswerPopup({ data }: { data: AnswerData }) {
         </span>
         <div className="flex items-center gap-2">
           <Button variant="outline" size="sm" onClick={copy}>
-            {copied ? <Check className="size-3.5 text-[var(--vaak-level)]" strokeWidth={2.2} /> : <Copy className="size-3.5" strokeWidth={1.9} />}
+            {copied ? <Check className="size-3.5 text-[var(--vaak-level)]" weight="bold" /> : <Copy className="size-3.5" weight="bold" />}
             {copied ? "Copied" : "Copy"}
           </Button>
           <Button variant="primary" size="sm" onClick={close}>

@@ -12,7 +12,7 @@ import {
   ShieldCheck,
   Stethoscope,
   WandSparkles,
-} from "lucide-react";
+} from "@/components/icons";
 import type { PageId } from "./shell";
 import { cn } from "@/lib/utils";
 
@@ -89,7 +89,7 @@ export function QuickJump({
     <div className="qj-backdrop" onMouseDown={onClose} role="dialog" aria-modal="true" aria-label="Quick jump">
       <div className="qj-dialog" onMouseDown={(e) => e.stopPropagation()}>
         <div className="qj-input-row">
-          <Search className="size-4 shrink-0 text-subtle-foreground" strokeWidth={1.9} />
+          <Search className="size-4 shrink-0 text-subtle-foreground" />
           <input
             ref={inputRef}
             value={query}
@@ -120,7 +120,7 @@ export function QuickJump({
                   onMouseEnter={() => setIdx(i)}
                   onClick={() => pick(item)}
                 >
-                  <Icon className="size-[17px] shrink-0 text-muted-foreground" strokeWidth={1.7} />
+                  <Icon className="size-[17px] shrink-0 text-muted-foreground" />
                   <span className="flex min-w-0 flex-1 flex-col text-left">
                     <span className="text-[13.5px] font-medium text-foreground">{item.title}</span>
                     <span className="truncate text-xs text-muted-foreground">{item.sub}</span>

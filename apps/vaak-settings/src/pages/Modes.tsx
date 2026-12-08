@@ -24,7 +24,7 @@ import {
   X,
   Zap,
   type LucideIcon,
-} from "lucide-react";
+} from "@/components/icons";
 import {
   modeLabel,
   useBridge,
@@ -152,27 +152,27 @@ export function Modes() {
       <Group label="How vaak picks a mode">
         <div className="pipeline-strip" role="list" aria-label="Context to mode resolution order">
           <span className="pipeline-step">
-            <SquareTerminal className="size-3.5 text-muted-foreground" strokeWidth={1.8} />
+            <SquareTerminal className="size-3.5 text-muted-foreground" weight="bold" />
             <span>1. Command</span>
             <span className="pipeline-val">{panes.length} {panes.length === 1 ? "rule" : "rules"}</span>
           </span>
-          <ArrowRight className="size-3.5 text-subtle-foreground" strokeWidth={1.8} aria-hidden />
+          <ArrowRight className="size-3.5 text-subtle-foreground" aria-hidden weight="bold" />
           <span className="pipeline-step">
-            <AppWindow className="size-3.5 text-muted-foreground" strokeWidth={1.8} />
+            <AppWindow className="size-3.5 text-muted-foreground" weight="bold" />
             <span>2. App</span>
             <span className="pipeline-val">{apps.length} {apps.length === 1 ? "rule" : "rules"}</span>
           </span>
-          <ArrowRight className="size-3.5 text-subtle-foreground" strokeWidth={1.8} aria-hidden />
+          <ArrowRight className="size-3.5 text-subtle-foreground" aria-hidden weight="bold" />
           <span className="pipeline-step">
-            <FileText className="size-3.5 text-muted-foreground" strokeWidth={1.8} />
+            <FileText className="size-3.5 text-muted-foreground" weight="bold" />
             <span>3. Fallback</span>
             <span className="pipeline-val">{modeLabel(s.defaultMode, s.modes)}</span>
           </span>
-          <ArrowRight className="size-3.5 text-subtle-foreground" strokeWidth={1.8} aria-hidden />
+          <ArrowRight className="size-3.5 text-subtle-foreground" aria-hidden weight="bold" />
           <span className="pipeline-step">
             {status.cleanup.provider === "groq" && <span className="status-dot-cloud" aria-hidden />}
             {status.cleanup.provider === "local" && <span className="status-dot-ok" aria-hidden />}
-            <Sparkles className="size-3.5 text-muted-foreground" strokeWidth={1.8} />
+            <Sparkles className="size-3.5 text-muted-foreground" weight="bold" />
             <span className="pipeline-val">
               {status.cleanup.provider === "none"
                 ? "Clean-up off"
@@ -194,7 +194,7 @@ export function Modes() {
       >
         <div className="filter-bar">
           <div className="relative flex-1 min-w-[180px]">
-            <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-subtle-foreground" strokeWidth={1.9} />
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-subtle-foreground" weight="bold" />
             <Input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
@@ -353,14 +353,14 @@ function PluginRow({
     <div className={cn("drow", open && "drow-open", !p.enabled && "row-disabled")}>
       <div className="row">
         <button type="button" className="flex min-w-0 flex-1 items-center gap-3.5 text-left" onClick={onToggleOpen} aria-expanded={open}>
-          <Icon className="row-icon" strokeWidth={1.75} aria-hidden />
+          <Icon className="row-icon" aria-hidden />
           <span className="flex min-w-0 flex-1 flex-col gap-0.5">
             <span className="row-title">{p.label}</span>
             <span className="row-sub">
               {scope} · {p.actions.length} {p.actions.length === 1 ? "action" : "actions"}
             </span>
           </span>
-          <ChevronDown className="row-chevron" strokeWidth={1.8} aria-hidden />
+          <ChevronDown className="row-chevron" aria-hidden />
         </button>
         <Switch checked={p.enabled} onCheckedChange={onToggleEnabled} aria-label={`Enable ${p.label}`} />
       </div>
@@ -372,7 +372,7 @@ function PluginRow({
                 <span className="font-mono text-[12px] text-foreground">
                   “{a.triggers[0]}{a.requirePayload ? " <text>" : ""}”
                 </span>
-                <ArrowRight className="size-3 text-subtle-foreground" strokeWidth={1.8} aria-hidden />
+                <ArrowRight className="size-3 text-subtle-foreground" aria-hidden weight="bold" />
                 <span className="text-muted-foreground">{a.label}</span>
                 {a.safety === "mutating" && <span className="row-tag ml-0">Review first</span>}
               </div>
@@ -408,7 +408,7 @@ function RuleRow({
         <span className="flex items-center gap-1">
           <Choice label={`Mode for ${r.name}`} width={140} value={r.mode} items={modeItems} onChange={(v) => onMode(v as ModeId)} disabled={disabled} />
           <button type="button" className="icon-btn" aria-label={`Remove ${r.name}`} onClick={onRemove} disabled={disabled}>
-            <X className="size-4" strokeWidth={1.8} />
+            <X className="size-4" />
           </button>
         </span>
       }
@@ -607,7 +607,7 @@ function AddButton({ label, onClick, disabled }: { label: string; onClick: () =>
   return (
     <div className="row-wrap">
       <button type="button" className="add-btn" onClick={onClick} disabled={disabled}>
-        <Plus className="size-4" strokeWidth={2} />{label}
+        <Plus className="size-4" />{label}
       </button>
     </div>
   );
@@ -642,20 +642,20 @@ function ModeRow({
   return (
     <div className={cn("drow mode-row", open && "drow-open")}>
       <button type="button" className="row mode-head" onClick={onToggle} aria-expanded={open}>
-        <Icon className="row-icon" strokeWidth={1.75} aria-hidden />
+        <Icon className="row-icon" aria-hidden />
         <span className="mode-chip mode-chip-lg">{label}</span>
         <span className="flex min-w-0 flex-1 flex-col gap-0.5 text-left">
           <span className="row-sub">{m.summary}</span>
           {m.neverEnter && (
             <span className="lock-line">
-              <Lock className="size-3" strokeWidth={2.2} />Never presses Enter — you review the command first.
+              <Lock className="size-3" weight="bold" />Never presses Enter — you review the command first.
             </span>
           )}
         </span>
         {m.custom && <span className="row-tag">Custom</span>}
         {!m.custom && m.edited && <span className="row-tag">Edited</span>}
         <span className="row-value">{used}</span>
-        <ChevronDown className="row-chevron" strokeWidth={1.8} aria-hidden />
+        <ChevronDown className="row-chevron" aria-hidden />
       </button>
       <Collapse open={open}>
         <div className="drow-body">
@@ -666,7 +666,7 @@ function ModeRow({
                 <span className="mode-example-label">You say</span>
                 <span className="mode-example-said">“{ex.said}”</span>
               </div>
-              <ArrowRight className="mt-4 size-4 text-subtle-foreground" strokeWidth={1.8} />
+              <ArrowRight className="mt-4 size-4 text-subtle-foreground" />
               <div>
                 <span className="mode-example-label">vaak writes</span>
                 <span className={cn("mode-example-out whitespace-pre-line", m.id === "shell-translate" && "font-mono text-[12px]")}>{ex.out}</span>
@@ -699,7 +699,7 @@ function ModeRow({
                 )}
                 {onDelete && (
                   <button type="button" className="text-btn" onClick={onDelete}>
-                    <Trash2 className="size-3.5" strokeWidth={1.9} />Delete mode
+                    <Trash2 className="size-3.5" weight="bold" />Delete mode
                   </button>
                 )}
               </div>

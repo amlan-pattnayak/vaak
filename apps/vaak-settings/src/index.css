@@ -67,7 +67,7 @@
 
 /* ── Wordmarks ───────────────────────────────────────────────────────────────────────────────── */
 .wordmark { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; font-size: 17px; letter-spacing: -0.01em; color: var(--gesso-text-1); }
-.wm-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--vaak-live); }
+.wordmark-t svg { display: block; }
 /* Headline: वाक् sits on the window's one rule (its headstroke is the rule), with "vaak" hanging beside it */
 .wordmark-h { position: relative; align-items: flex-start; gap: 10px; }
 .wm-deva { font-family: "Hind", sans-serif; font-size: 26px; line-height: 1; font-weight: 600; margin-top: calc(-1 * var(--stroke-top)); }

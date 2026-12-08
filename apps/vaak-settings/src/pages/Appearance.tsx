@@ -1,6 +1,6 @@
 // Appearance: the window's theme, and the pill. The pill is shown as itself in a plain frame standing for your screen,
 // at the edge you choose, with the details you choose; the frame is the only drawing here.
-import { Monitor, Moon, Sun } from "lucide-react";
+import { Monitor, Moon, Sun } from "@/components/icons";
 import { useBridge, type PillSettings } from "@/data";
 import { useLoad } from "@/lib/use";
 import { useAppearance, type Appearance as Theme } from "@/lib/appearance";
@@ -33,7 +33,7 @@ export function Appearance() {
       <Group label="This window">
         <Row title="Theme" sub={theme === "auto" ? "Follows Windows: light by day, dark if Windows is dark." : `Always ${theme}.`}
           control={<Segmented id="theme-page" label="Theme" value={theme} onValueChange={(v) => setTheme(v as Theme)} className="w-[252px]"
-            options={THEMES.map((t) => ({ value: t.value, name: `${t.label} theme`, label: <><t.icon className="size-4" strokeWidth={1.8} />{t.label}</> }))} />} />
+            options={THEMES.map((t) => ({ value: t.value, name: `${t.label} theme`, label: <><t.icon className="size-4" />{t.label}</> }))} />} />
       </Group>
 
       <Group label="The pill" note="The pill always shows while you dictate, and never takes the keyboard from the app you're typing in.">

@@ -472,11 +472,25 @@ impl PluginRegistry {
     ///   interrupts the running program;
     /// - global packs ignore one-word triggers ("google …", "youtube …"), which begin ordinary
     ///   sentences far more often than commands. Multi-word forms ("search google …") still work.
+    ///
+    /// Triggers ignore case and punctuation (see `strip_trigger_prefix`). Only if nothing
+    /// matches as said, a second pass lets the first word be a known Whisper mishearing
+    /// (`FIRST_WORD_ALIASES`), so an alias never changes a match the triggers already make.
     pub fn match_intent(&self, tier0_text: &str, ctx: &TargetContext) -> Option<ExecutionPlan> {
         let trimmed = tier0_text.trim();
         if trimmed.is_empty() {
             return None;
         }
+        self.match_pass(trimmed, ctx, false)
+            .or_else(|| self.match_pass(trimmed, ctx, true))
+    }
+
+    fn match_pass(
+        &self,
+        trimmed: &str,
+        ctx: &TargetContext,
+        allow_alias: bool,
+    ) -> Option<ExecutionPlan> {
         let terminal = may_be_terminal(ctx);
 
         for plugin in &self.plugins {
@@ -514,7 +528,7 @@ impl PluginRegistry {
                 });
 
                 for trigger in triggers {
-                    if let Some(rest) = strip_trigger_prefix(trimmed, trigger) {
+                    if let Some(rest) = strip_trigger_prefix(trimmed, trigger, allow_alias) {
                         let mut payload = rest.trim().to_string();
                         if action.strip_trailing_punctuation {
                             payload = payload
@@ -613,7 +627,11 @@ fn trigger_words(trigger: &str) -> Vec<String> {
 /// [`is_word_separator`], whole words only ("googled" never matches "google"). Returns the rest
 /// of the original `input` after the trigger, with leading separators trimmed and its own
 /// capitalization kept: `("Insert, To Do, Test the Card.", "insert to-do")` → `"Test the Card."`.
-fn strip_trigger_prefix<'a>(input: &'a str, trigger: &str) -> Option<&'a str> {
+///
+/// With `allow_alias`, the first word of a trigger of two or more words may also be heard as one
+/// of its [`FIRST_WORD_ALIASES`], but then the utterance must be the whole trigger: "Made this
+/// concise." matches "make this concise"; "Made this concise for the client." does not.
+fn strip_trigger_prefix<'a>(input: &'a str, trigger: &str, allow_alias: bool) -> Option<&'a str> {
     let trig = trigger_words(trigger);
     if trig.is_empty() {
         return None; // a trigger of only punctuation would match everything
@@ -622,15 +640,46 @@ fn strip_trigger_prefix<'a>(input: &'a str, trigger: &str) -> Option<&'a str> {
     if said.len() < trig.len() {
         return None;
     }
-    let all_equal = trig
-        .iter()
-        .zip(&said)
-        .all(|(t, (w, _))| w.to_lowercase() == *t);
-    if !all_equal {
+    let mut via_alias = false;
+    for (i, (t, (w, _))) in trig.iter().zip(&said).enumerate() {
+        let w = w.to_lowercase();
+        if w == *t {
+            continue;
+        }
+        if allow_alias && i == 0 && trig.len() >= 2 && first_word_alias(&w) == Some(t.as_str()) {
+            via_alias = true;
+            continue;
+        }
         return None;
     }
     let end = said[trig.len() - 1].1;
-    Some(input[end..].trim_start_matches(is_word_separator))
+    let rest = input[end..].trim_start_matches(is_word_separator);
+    if via_alias && !rest.is_empty() {
+        return None;
+    }
+    Some(rest)
+}
+
+/// Words Whisper writes for the first word of a spoken command, as `(heard, meant)`. Kept short
+/// and explicit on purpose (no fuzzy matching); see `strip_trigger_prefix` for where they apply.
+const FIRST_WORD_ALIASES: &[(&str, &str)] = &[
+    // daemon.log: "Made this concise." for "make this concise".
+    ("made", "make"),
+    // Same sound as "made", the other spelling Whisper picks for it.
+    ("maid", "make"),
+    // daemon.log: "Fixed grammar." for "fix grammar". Packs installed before the
+    // "fixed grammar" trigger was added lack it, and this also covers "fixed spelling".
+    ("fixed", "fix"),
+    // Whisper writes British spelling for some speakers: "Summarise this."
+    ("summarise", "summarize"),
+];
+
+/// The word a trigger uses for `heard`, if `heard` is a known mishearing of it.
+fn first_word_alias(heard: &str) -> Option<&'static str> {
+    FIRST_WORD_ALIASES
+        .iter()
+        .find(|(h, _)| *h == heard)
+        .map(|(_, meant)| *meant)
 }
 
 #[cfg(test)]
@@ -981,6 +1030,119 @@ steps = [{ kind = "send_keys", keys = "Ctrl+L" }]
             .match_intent("Search, for: rust async", &yt_ctx(false))
             .expect("search for");
         assert_eq!(plan.payload, "rust async");
+    }
+
+    #[test]
+    fn known_whisper_mishearings_of_the_first_word_still_trigger() {
+        let reg = default_registry();
+        let notepad = notepad_ctx(true);
+        // daemon.log: "Made this concise." was pasted as text. No pack lists "made".
+        let plan = reg
+            .match_intent("Made this concise.", &notepad)
+            .expect("made this concise");
+        assert_eq!((plan.action_id.as_str(), plan.payload.as_str()), ("make_concise", ""));
+        for (said, action) in [
+            ("Maid this formal.", "make_formal"),
+            ("made this more formal", "make_formal"),
+            ("Made this shorter!", "make_concise"),
+            ("Fixed spelling.", "fix_grammar"),
+            ("Summarise this.", "explain"),
+        ] {
+            let plan = reg
+                .match_intent(said, &notepad)
+                .unwrap_or_else(|| panic!("{said:?} should match {action}"));
+            assert_eq!(plan.action_id, action, "{said:?}");
+        }
+
+        // Still never in a terminal: these read the selection.
+        assert!(reg.match_intent("Made this concise.", &terminal_ctx()).is_none());
+
+        // A pack without the "fixed grammar" variant (installed before it was added) still works.
+        let mut old_edit = toml::from_str::<PluginSpec>(include_str!(
+            "../../../defaults/plugins/zz-edit.toml"
+        ))
+        .expect("valid zz-edit.toml");
+        for action in &mut old_edit.actions {
+            action.triggers.retain(|t| t != "fixed grammar");
+        }
+        let old_reg = PluginRegistry::from_specs(vec![old_edit]);
+        let plan = old_reg
+            .match_intent("Fixed grammar.", &notepad)
+            .expect("fixed grammar through the alias");
+        assert_eq!(plan.action_id, "fix_grammar");
+    }
+
+    #[test]
+    fn mishearing_aliases_never_turn_ordinary_sentences_into_commands() {
+        let reg = default_registry();
+        let notepad = notepad_ctx(false);
+        for said in [
+            // The rest of the trigger must match too.
+            "Made this decision yesterday.",
+            "Made the call.",
+            "Fixed the bug in the parser.",
+            // An alias only matches the whole utterance, never a trigger plus more words.
+            "Made this concise for the client.",
+            "Fixed spelling in the README.",
+            "Summarise this paragraph for me.",
+        ] {
+            assert!(
+                reg.match_intent(said, &notepad).is_none(),
+                "{said:?} should be ordinary dictation"
+            );
+        }
+
+        // One-word triggers never take an alias, and an alias is never a trigger on its own.
+        let spec: PluginSpec = toml::from_str(
+            r#"
+id = "words"
+label = "Words"
+[[actions]]
+id = "make"
+label = "Make"
+triggers = ["make", "fix"]
+require_payload = false
+allow_in_editable = true
+steps = [{ kind = "paste_payload" }]
+"#,
+        )
+        .expect("valid spec");
+        let one_word = PluginRegistry::from_specs(vec![spec]);
+        for said in ["Made.", "made a sandwich", "Fixed.", "Maid"] {
+            assert!(one_word.match_intent(said, &notepad).is_none(), "{said:?}");
+        }
+        assert!(one_word.match_intent("Make.", &notepad).is_some());
+    }
+
+    #[test]
+    fn a_literal_trigger_always_beats_an_alias() {
+        let spec: PluginSpec = toml::from_str(
+            r#"
+id = "notes"
+label = "Notes"
+[[actions]]
+id = "make_notes"
+label = "Make notes"
+triggers = ["make notes"]
+require_payload = false
+allow_in_editable = true
+steps = [{ kind = "paste_payload" }]
+
+[[actions]]
+id = "made_notes"
+label = "Made notes"
+triggers = ["made notes"]
+require_payload = false
+allow_in_editable = true
+steps = [{ kind = "paste_payload" }]
+"#,
+        )
+        .expect("valid spec");
+        let reg = PluginRegistry::from_specs(vec![spec]);
+        let plan = reg.match_intent("Made notes.", &notepad_ctx(true)).expect("made notes");
+        assert_eq!(plan.action_id, "made_notes");
+        let plan = reg.match_intent("Make notes.", &notepad_ctx(true)).expect("make notes");
+        assert_eq!(plan.action_id, "make_notes");
     }
 
     #[test]

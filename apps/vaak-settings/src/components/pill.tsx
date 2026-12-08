@@ -7,7 +7,7 @@
 //              from it too, the way Devanagari letters hang from the शिरोरेखा.
 // Motion: width changes on a critically damped 240 ms spring (no overshoot); appearing is fade + scale .96→1.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { AppWindow, Check, TriangleAlert, WandSparkles } from "lucide-react";
+import { AppWindow, Check, TriangleAlert, WandSparkles } from "@/components/icons";
 import type { Phase } from "@/lib/sim";
 import { BeadTrail, BloomLamp, LadderMeter, PeakMeter, useBallistics, type MeterKind } from "./meters";
 import { cn } from "@/lib/utils";
@@ -45,16 +45,16 @@ function useWidth() {
 }
 
 export function Lamp({ phase, cloud, className }: { phase: PillProps["phase"]; cloud?: boolean; className?: string }) {
-  if (phase === "done") return <Check className={cn("lamp-icon", className)} strokeWidth={2.6} aria-hidden />;
-  if (phase === "warning") return <TriangleAlert className={cn("lamp-icon", className)} strokeWidth={2.2} aria-hidden />;
+  if (phase === "done") return <Check className={cn("lamp-icon", className)} weight="bold" aria-hidden />;
+  if (phase === "warning") return <TriangleAlert className={cn("lamp-icon", className)} weight="bold" aria-hidden />;
   return <span aria-hidden className={cn("lamp", className)} data-phase={phase} data-cloud={cloud || undefined} />;
 }
 
 function Badges({ target, mode, cloud }: { target?: string; mode?: string; cloud?: boolean }) {
   return (
     <span className="pill-badges">
-      {target && <span className="pill-badge pill-target" aria-label={`App: ${target}`}><AppWindow className="pill-badge-icon" strokeWidth={2} aria-hidden />{target}</span>}
-      {mode && <span className="pill-badge pill-mode" aria-label={`Mode: ${mode}`}><WandSparkles className="pill-badge-icon" strokeWidth={2} aria-hidden />{mode}</span>}
+      {target && <span className="pill-badge pill-target" aria-label={`App: ${target}`}><AppWindow className="pill-badge-icon" weight="bold" aria-hidden />{target}</span>}
+      {mode && <span className="pill-badge pill-mode" aria-label={`Mode: ${mode}`}><WandSparkles className="pill-badge-icon" weight="bold" aria-hidden />{mode}</span>}
       {cloud && <span className="pill-badge pill-cloud">Cloud</span>}
     </span>
   );
@@ -115,8 +115,8 @@ function HeadlineBody(p: PillProps) {
             {trace.map((v, i) => <span key={i} className="h-bar" style={{ height: phase === "listening" ? `${2 + v * 15}px` : "2px" }} />)}
           </span>
         )}
-        {phase === "done" && <Check className="h-check" strokeWidth={2.6} aria-hidden />}
-        {phase === "warning" && <TriangleAlert className="h-check" strokeWidth={2.2} aria-hidden />}
+        {phase === "done" && <Check className="h-check" weight="bold" aria-hidden />}
+        {phase === "warning" && <TriangleAlert className="h-check" weight="bold" aria-hidden />}
         {phase === "warning"
           ? <span className="pill-text pill-warn">{p.message}</span>
           : <span className="pill-text">{STATE_WORD[phase]}{phase === "done" && p.words != null && <span className="pill-muted"> · {p.words} words</span>}</span>}

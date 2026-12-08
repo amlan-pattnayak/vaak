@@ -2,7 +2,7 @@
 // headline says so, the pill shows what you'd see, and the fix sits directly below. Then the status rows (each opens
 // its page), then decisions, then the last dictation. Problems are never tucked away on another page.
 import { useState } from "react";
-import { ArrowRight, Check, Circle, Cpu, Download, Gauge, Info, Loader2, Mic, Power, RotateCw, ShieldCheck, Sparkles, SquareTerminal, TriangleAlert, X } from "lucide-react";
+import { ArrowRight, Check, Circle, Cpu, Download, Gauge, Info, Loader2, Mic, Power, RotateCw, ShieldCheck, Sparkles, SquareTerminal, TriangleAlert, X } from "@/components/icons";
 import { MODE_LABEL, useBridge, type Status } from "@/data";
 import { useLoad } from "@/lib/use";
 import { direction } from "@/lib/direction";
@@ -113,29 +113,29 @@ export function Home({ go }: { go: (p: PageId) => void }) {
             <button type="button" className="pipeline-step" onClick={() => go("input")} title={status.mic.chosen}>
               {status.mic.connected
                 ? <span className="status-dot-ok" aria-hidden />
-                : <TriangleAlert className="size-3.5 shrink-0 text-foreground" strokeWidth={2} aria-hidden />}
-              <Mic className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.8} />
+                : <TriangleAlert className="size-3.5 shrink-0 text-foreground" aria-hidden weight="bold" />}
+              <Mic className="size-3.5 shrink-0 text-muted-foreground" weight="bold" />
               <span className="pipeline-val truncate max-w-[115px]">{status.mic.chosen}</span>
             </button>
-            <ArrowRight className="size-3 shrink-0 text-subtle-foreground" strokeWidth={1.8} aria-hidden />
+            <ArrowRight className="size-3 shrink-0 text-subtle-foreground" aria-hidden weight="bold" />
             <button type="button" className="pipeline-step" onClick={() => go("models")} title={status.speech.model}>
               {status.speech.state === "ready" && <span className="status-dot-ok" aria-hidden />}
-              <Gauge className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.8} />
+              <Gauge className="size-3.5 shrink-0 text-muted-foreground" weight="bold" />
               <span className="pipeline-val truncate max-w-[140px]">{status.speech.model.replace(/^ggml-|\.bin$/g, "")}</span>
               <span className="hw-chip shrink-0">{status.speech.device}</span>
             </button>
-            <ArrowRight className="size-3 shrink-0 text-subtle-foreground" strokeWidth={1.8} aria-hidden />
+            <ArrowRight className="size-3 shrink-0 text-subtle-foreground" aria-hidden weight="bold" />
             <button type="button" className="pipeline-step" onClick={() => go("models")}>
               {status.cleanup.provider === "groq" && <span className="status-dot-cloud" aria-hidden />}
-              <Sparkles className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.8} />
+              <Sparkles className="size-3.5 shrink-0 text-muted-foreground" weight="bold" />
               <span className="pipeline-val">
                 {status.cleanup.provider === "none" ? "Clean-up off" : status.cleanup.provider === "groq" ? <span className="text-cloud">Groq</span> : "Local LLM"}
               </span>
             </button>
-            <ArrowRight className="size-3 shrink-0 text-subtle-foreground" strokeWidth={1.8} aria-hidden />
+            <ArrowRight className="size-3 shrink-0 text-subtle-foreground" aria-hidden weight="bold" />
             <button type="button" className="pipeline-step" onClick={() => go("privacy")}>
               <span className={status.cloud ? "status-dot-cloud" : "status-dot-ok"} aria-hidden />
-              <ShieldCheck className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.8} />
+              <ShieldCheck className="size-3.5 shrink-0 text-muted-foreground" weight="bold" />
               <span className="pipeline-val">{status.cloud ? <span className="text-cloud">Cloud</span> : "Local"}</span>
             </button>
           </div>
@@ -206,7 +206,7 @@ function IssueRow({ issue: i, status, go }: { issue: Issue; status: Status; go: 
         <span className="flex shrink-0 items-center gap-2">
           {i.id === "no-gpu" && <Button variant="ghost" size="sm" onClick={() => go("privacy")}>Use Groq</Button>}
           <Button variant={i.blocking && i.id !== "downloading" ? "primary" : "outline"} size="sm" onClick={act}>
-            {ActIcon && <ActIcon className="size-3.5" strokeWidth={2} />}{i.action}
+            {ActIcon && <ActIcon className="size-3.5" weight="bold" />}{i.action}
           </Button>
         </span>
       )} />
@@ -237,11 +237,11 @@ function StartupStepper({ stage, onRetry }: { stage: StartupStage; onRetry: () =
           return (
             <div key={step.id} className="startup-step" data-state={done ? "done" : active ? "active" : "pending"}>
               {done ? (
-                <Check className="size-3.5 shrink-0 text-[var(--vaak-level)]" strokeWidth={2.5} />
+                <Check className="size-3.5 shrink-0 text-[var(--vaak-level)]" weight="bold" />
               ) : active ? (
-                <Loader2 className="size-3.5 shrink-0 animate-spin text-foreground" strokeWidth={2} />
+                <Loader2 className="size-3.5 shrink-0 animate-spin text-foreground" weight="bold" />
               ) : (
-                <Circle className="size-3.5 shrink-0 text-subtle-foreground" strokeWidth={1.8} />
+                <Circle className="size-3.5 shrink-0 text-subtle-foreground" weight="bold" />
               )}
               <span>{step.label}</span>
             </div>
@@ -276,14 +276,14 @@ function LiveTestLine({ keyLabel }: { keyLabel: string }) {
         />
         {text && (
           <button type="button" className="icon-btn shrink-0" aria-label="Clear test text" onClick={() => setText("")}>
-            <X className="size-3.5" strokeWidth={2} />
+            <X className="size-3.5" weight="bold" />
           </button>
         )}
       </div>
       <div className="live-test-meta">
         {words > 0 ? (
           <span className="inline-flex items-center gap-1.5 text-xs font-medium text-foreground">
-            <Check className="size-3.5 text-[var(--vaak-level)]" strokeWidth={2.5} />
+            <Check className="size-3.5 text-[var(--vaak-level)]" weight="bold" />
             Working — {words} {words === 1 ? "word" : "words"} landed here
           </span>
         ) : (

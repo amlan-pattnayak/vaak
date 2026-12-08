@@ -64,7 +64,28 @@ that were turned down are in `../../../docs/05-ui-stack-and-design-research.md` 
 
 ## 4. Type and words
 
-- **Fonts:** Inter for everything, in sentence case.
+- **Fonts:** Inter for everything, in sentence case. The one exception is the wordmark (below).
+- **The mark and the wordmark** (owner's choice, 2026-12-08, from `docs/brand/vaak-brand-concepts.html`):
+  - **App icon: व.** It is the Devanagari letter va from Anek Devanagari (Ek Type, OFL), followed by the bindu, a
+    graphite tile with a paper letter. In one strand of Indian thought on speech (*vāk*), speech begins as a bindu,
+    a point; vaak's tally lamp can be that point. The dot stays red and means "live". Sizes up to 32 px use a small
+    master, with a bigger glyph and dot, so it still reads at 16 px. Files come from
+    `docs/brand/src/export_assets.py`: `icon.ico` and `icon.png` here, the web favicon, and Rune's `tray-32.rgba`.
+  - **Tray:** the same tile, and its dot follows vaak's state (owner's choice, 2026-12-08), mirroring the pill's
+    lamp: green when ready, grey while warming or writing, red while listening, ink (light, on the dark tile) for a
+    warning, and a hollow grey ring while dictation is paused. Rune paints the dot in code (`TrayLamp` in
+    `crates/vaak-hud-rune`), and the icon is replaced only when the lamp changes. *Provisional:* keeping the dark
+    badge behind the व rather than a bare glyph that follows the taskbar theme.
+  - **Wordmark: "vaak."** It is Anek Latin 600, tracking −12, shipped as outlines (`src/components/wordmark.tsx`),
+    so the app never loads the face. The dot comes after the name, matching व., and it is the tally lamp
+    (`--vaak-live`). The Devanagari वाक् is never set under or beside it (owner's choice, 2026-12-08): the व in the
+    icon already carries the script, and वाक् beside "vaak" was the dropped Headline direction.
+- **Icons are Phosphor** (`@phosphor-icons/react`, MIT). The owner asked for a different library from Lucide and
+  chose Phosphor from the board's comparison. Import them only from `src/components/icons.ts`, which keeps the
+  names the code used under Lucide (`Mic`, `TriangleAlert`) and maps each to a Phosphor glyph. Icons are regular
+  by default (`IconContext` in `main.tsx`, 24 px, `aria-hidden`). Use `weight="bold"` at 14 px and below, and on
+  the pill's glyphs, because Phosphor's regular stroke falls under a pixel there. Use `weight="fill"` for a solid
+  glyph (the play chip). Never pass `strokeWidth` or `fill`; Phosphor ignores them.
 - **IBM Plex Mono** is only for times, paths, key text, the pill's badges and the mode chips. Those chips are the one
   place with capitals.
 - **Words:** plain, modern labels, so "graphics memory", not VRAM, and "your Groq key", not BYOK. Every problem says
@@ -195,7 +216,8 @@ something Rune can draw.
   5. the mode badge, with a 12 px wand glyph.
 
   The glyphs are there because the owner couldn't tell which badge was the app and which was the mode. Rune must
-  draw the same two glyphs; whether it can draw an icon path is unchecked.
+  draw the same two glyphs (Phosphor `app-window` and `magic-wand`, bold); whether it can draw an icon path is
+  unchecked.
 - **The level meter** is one bar:
   - it rises in 12 ms and falls over 300 ms;
   - a 3 px peak segment holds for 0.7 s, then falls at 0.8 per second;

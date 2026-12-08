@@ -3,7 +3,7 @@
 // opens in place. Then what to send when asking for help, then About. Clearing and resetting sit apart, last, and
 // each asks once before it acts.
 import { useRef, useState } from "react";
-import { Check as CheckIcon, Circle, Copy, FolderOpen, Loader2, Minus, RotateCw, TriangleAlert } from "lucide-react";
+import { Check as CheckIcon, Circle, Copy, FolderOpen, Loader2, Minus, RotateCw, TriangleAlert } from "@/components/icons";
 import { useBridge, type Check } from "@/data";
 import { useLoad } from "@/lib/use";
 import { Group, PageHeader, Row } from "@/components/rows";
@@ -57,7 +57,7 @@ export function Diagnostics() {
         sub={running && liveIndex !== null ? `Checking ${Math.min(liveIndex + 1, checks.length)} of ${checks.length}…` : summary}
         action={
           <Button variant="outline" size="sm" onClick={rerun} disabled={running}>
-            <RotateCw className={running ? "size-3.5 animate-spin" : "size-3.5"} strokeWidth={2} />
+            <RotateCw className={running ? "size-3.5 animate-spin" : "size-3.5"} weight="bold" />
             {running ? "Checking…" : "Check again"}
           </Button>
         }
@@ -80,15 +80,15 @@ export function Diagnostics() {
       <Group label="Asking for help" note="The report has versions, these checks and the last 200 lines of the log. Never your dictations or audio.">
         <Row title="Copy a report" sub="Paste it into an issue or a message."
           control={<Button variant="outline" size="sm" onClick={() => { navigator.clipboard?.writeText(report(checks, about)); setCopied(true); setTimeout(() => setCopied(false), 1600); }}>
-            {copied ? <CheckIcon className="size-3.5" strokeWidth={2.2} /> : <Copy className="size-3.5" strokeWidth={2} />}{copied ? "Copied" : "Copy"}</Button>} />
+            {copied ? <CheckIcon className="size-3.5" weight="bold" /> : <Copy className="size-3.5" weight="bold" />}{copied ? "Copied" : "Copy"}</Button>} />
         <Row title="Log files" sub={<span className="font-mono text-xs">{about.logDir}</span>}
-          control={<Button variant="ghost" size="sm"><FolderOpen className="size-3.5" strokeWidth={2} />Open</Button>} />
+          control={<Button variant="ghost" size="sm"><FolderOpen className="size-3.5" weight="bold" />Open</Button>} />
       </Group>
 
       <Group label="About">
         <Row title="vaak" sub="Dictation that stays on your PC." value={<span className="tabular-nums">{about.version} · {about.build}</span>} />
         <Row title="Settings folder" sub={<span className="font-mono text-xs">{about.configDir}</span>}
-          control={<Button variant="ghost" size="sm"><FolderOpen className="size-3.5" strokeWidth={2} />Open</Button>} />
+          control={<Button variant="ghost" size="sm"><FolderOpen className="size-3.5" weight="bold" />Open</Button>} />
       </Group>
 
       <Group label="Start over" className="group-apart">
@@ -112,7 +112,6 @@ function CheckRow({ c, live }: { c: Check; live: LivePhase }) {
       <div className="row">
         <Icon
           className={`check-icon size-[18px] shrink-0${live === "checking" ? " animate-spin" : ""}`}
-          strokeWidth={live === "done" && c.state === "pass" ? 2.2 : 1.9}
           aria-label={live === "done" ? c.state : live}
         />
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -122,7 +121,7 @@ function CheckRow({ c, live }: { c: Check; live: LivePhase }) {
           </span>
         </span>
         {live === "done" && c.log && <button type="button" className="text-btn" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "Hide log" : "Show log"}</button>}
-        {live === "done" && c.id === "speech" && c.state === "fail" && <Button size="sm" onClick={() => b.restartSpeech()}><RotateCw className="size-3.5" strokeWidth={2} />Restart</Button>}
+        {live === "done" && c.id === "speech" && c.state === "fail" && <Button size="sm" onClick={() => b.restartSpeech()}><RotateCw className="size-3.5" weight="bold" />Restart</Button>}
       </div>
       {live === "done" && c.log && <Collapse open={open}><pre className="log-lines">{c.log.join("\n")}</pre></Collapse>}
     </div>

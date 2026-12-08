@@ -1,7 +1,7 @@
 // Dictionary: one unified list of your custom words. Each word row holds its Whisper priming entry,
 // 1–3 voice calibration samples, and auto-learned or manual mishearings — all in one place.
 import { useMemo, useState } from "react";
-import { ArrowRight, Check, ChevronDown, Mic, Play, Plus, Search, X } from "lucide-react";
+import { ArrowRight, Check, ChevronDown, Mic, Play, Plus, Search, X } from "@/components/icons";
 import { useBridge, type DictionarySettings } from "@/data";
 import { useLoad } from "@/lib/use";
 import { Collapse } from "@/components/collapse";
@@ -216,7 +216,7 @@ export function Dictionary() {
               className="min-w-[220px] flex-1"
             />
             <Button type="submit" variant="outline" size="sm" disabled={!newWord.trim() || busy}>
-              <Plus className="size-3.5" strokeWidth={2} />
+              <Plus className="size-3.5" weight="bold" />
               Add
             </Button>
             <Button
@@ -225,7 +225,7 @@ export function Dictionary() {
               disabled={!newWord.trim() || busy || !status.running}
               onClick={() => handleAdd(true)}
             >
-              <Mic className="size-3.5" strokeWidth={2} />
+              <Mic className="size-3.5" weight="bold" />
               Add &amp; teach
             </Button>
             {entries.length > 0 && (
@@ -236,7 +236,7 @@ export function Dictionary() {
                 disabled={busy || !status.running}
                 onClick={runVerifySentence}
               >
-                <Play className="size-3.5" strokeWidth={2} />
+                <Play className="size-3.5" weight="bold" />
                 {verifying ? "Listening…" : "Test sentence"}
               </Button>
             )}
@@ -266,14 +266,12 @@ export function Dictionary() {
                   <span className="mode-example-label">Whisper heard</span>
                   <span className="mode-example-said">{verifyResult.raw}</span>
                 </div>
-                <ArrowRight className="mt-4 size-3.5 text-subtle-foreground" strokeWidth={1.8} />
+                <ArrowRight className="mt-4 size-3.5 text-subtle-foreground" weight="bold" />
                 <div>
                   <span className="mode-example-label-row">
                     <span>vaak wrote</span>
                     <Check
-                      className={`size-3.5 ${verifyChanged ? "text-[var(--vaak-level)]" : "text-subtle-foreground"}`}
-                      strokeWidth={2.5}
-                    />
+                      className={`size-3.5 ${verifyChanged ? "text-[var(--vaak-level)]" : "text-subtle-foreground"}`} weight="bold" />
                   </span>
                   <span className="mode-example-out">{verifyResult.corrected}</span>
                 </div>
@@ -291,9 +289,7 @@ export function Dictionary() {
           <div className="px-3 pt-2.5 pb-1">
             <div className="relative">
               <Search
-                className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-subtle-foreground"
-                strokeWidth={1.8}
-              />
+                className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-subtle-foreground" weight="bold" />
               <Input
                 value={filter}
                 onChange={(e) => setFilter(e.target.value)}
@@ -358,7 +354,7 @@ export function Dictionary() {
                         disabled={busy || !status.running}
                         onClick={() => void recordSampleFor(entry.word, entry.key)}
                       >
-                        <Mic className="size-3.5" strokeWidth={1.9} />
+                        <Mic className="size-3.5" weight="bold" />
                         {isRecording ? "Listening…" : "Teach"}
                       </Button>
                       <button
@@ -367,7 +363,7 @@ export function Dictionary() {
                         aria-label={`Remove ${entry.word}`}
                         onClick={() => removeWord(entry)}
                       >
-                        <X className="size-3.5" strokeWidth={1.9} />
+                        <X className="size-3.5" weight="bold" />
                       </button>
                       <button
                         type="button"
@@ -380,7 +376,7 @@ export function Dictionary() {
                           setSampleError(null);
                         }}
                       >
-                        <ChevronDown className="row-chevron" strokeWidth={1.8} />
+                        <ChevronDown className="row-chevron" />
                       </button>
                     </div>
                   </div>
@@ -411,7 +407,7 @@ export function Dictionary() {
                             ) : heardInfo ? (
                               heardInfo.matched ? (
                                 <span className="inline-flex items-center gap-1.5 text-foreground">
-                                  <Check className="size-3.5 text-[var(--vaak-level)]" strokeWidth={2.4} />
+                                  <Check className="size-3.5 text-[var(--vaak-level)]" weight="bold" />
                                   Whisper heard “{heardInfo.heard}” accurately
                                 </span>
                               ) : (
@@ -433,7 +429,7 @@ export function Dictionary() {
                           disabled={busy || !status.running}
                           onClick={() => void recordSampleFor(entry.word, entry.key)}
                         >
-                          <Mic className="size-3" strokeWidth={2} />
+                          <Mic className="size-3" weight="bold" />
                           {isRecording
                             ? "Listening…"
                             : count === 0
@@ -460,7 +456,7 @@ export function Dictionary() {
                               aria-label={`Remove mishearing ${v}`}
                               onClick={() => removeVariant(v)}
                             >
-                              <X className="size-3" strokeWidth={2.2} />
+                              <X className="size-3" weight="bold" />
                             </button>
                           </span>
                         ))}

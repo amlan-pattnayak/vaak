@@ -1,6 +1,6 @@
 // Input: the hotkeys (shown, not yet changeable), the microphone, and what happens after pasting. Every change saves at once.
 import { useEffect, useState } from "react";
-import { CircleX, CornerDownLeft, Keyboard, Lock, Mic, Power, Repeat, Sparkles, Volume2 } from "lucide-react";
+import { CircleX, CornerDownLeft, Keyboard, Lock, Mic, Power, Repeat, Sparkles, Volume2 } from "@/components/icons";
 import { useBridge, type HotkeyName, type InputSettings } from "@/data";
 import { useLoad } from "@/lib/use";
 import { Group, PageHeader, Row } from "@/components/rows";
@@ -83,7 +83,7 @@ export function Input() {
             <span className="flex flex-col gap-1">
               <span>Sends a chat message or submits a prompt in one go.</span>
               <span className="lock-line">
-                <Lock className="size-3" strokeWidth={2.2} />
+                <Lock className="size-3" weight="bold" />
                 Shell mode is always locked off — commands are never auto-run.
               </span>
             </span>

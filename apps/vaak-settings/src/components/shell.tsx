@@ -1,7 +1,7 @@
 // The window: a sidebar of plain pages and one page beside it. The window itself never scrolls; the page does,
 // with a floating bar. The sidebar's foot carries vaak's state (the lamp) and the theme choice.
 import { useEffect, useState } from "react";
-import { BookA, Cpu, History, House, Keyboard, Loader2, Monitor, Moon, Palette, PanelLeftClose, PanelLeftOpen, Power, Search, ShieldCheck, Stethoscope, Sun, TriangleAlert, WandSparkles } from "lucide-react";
+import { BookA, Cpu, History, House, Keyboard, Loader2, Monitor, Moon, Palette, PanelLeftClose, PanelLeftOpen, Power, Search, ShieldCheck, Stethoscope, Sun, TriangleAlert, WandSparkles } from "@/components/icons";
 import { useCollapsed } from "@/lib/sidebar";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { useBridge } from "@/data";
@@ -12,6 +12,7 @@ import { Button } from "./ui/button";
 import { FloatingScroll } from "./floating-scroll";
 import { Segmented } from "./segmented";
 import { Lamp } from "./pill";
+import { VaakWordmark } from "./wordmark";
 import { QuickJump } from "./quick-jump";
 import { useAppearance, type Appearance } from "@/lib/appearance";
 import { direction } from "@/lib/direction";
@@ -41,7 +42,7 @@ const THEME: Record<Appearance, { label: string; icon: typeof Sun }> = {
 export function Wordmark() {
   return direction === "headline"
     ? <span className="wordmark wordmark-h"><span lang="sa" className="wm-deva">वाक्</span><span className="wm-latin">vaak</span></span>
-    : <span className="wordmark wordmark-t"><span className="wm-dot" aria-hidden />vaak</span>;
+    : <span className="wordmark wordmark-t"><VaakWordmark /></span>;
 }
 
 const NEXT_THEME: Record<Appearance, Appearance> = { auto: "light", light: "dark", dark: "auto" };
@@ -70,17 +71,17 @@ function StatusLine() {
   if (starting) {
     return (
       <div className="status-line">
-        <Loader2 className="size-3.5 shrink-0 animate-spin text-muted-foreground" strokeWidth={2} />
+        <Loader2 className="size-3.5 shrink-0 animate-spin text-muted-foreground" weight="bold" />
         <span className="status-text font-medium text-foreground">Starting…</span>
       </div>
     );
   }
   if (status && !status.running)
-    return <div className="status-line"><Power className="size-3.5 text-subtle-foreground" strokeWidth={2} /><span className="status-text font-medium text-foreground">Not running</span></div>;
+    return <div className="status-line"><Power className="size-3.5 text-subtle-foreground" weight="bold" /><span className="status-text font-medium text-foreground">Not running</span></div>;
   if (problem && !busy)
     return (
       <div className="status-line">
-        <TriangleAlert className="size-3.5" strokeWidth={2.2} />
+        <TriangleAlert className="size-3.5" weight="bold" />
         <span className="status-text font-medium text-foreground">{problem.blocking ? "Can't dictate" : "Needs a look"}</span>
       </div>
     );
@@ -97,7 +98,7 @@ function StatusLine() {
   return (
     <div className="status-line" data-phase={phase}>
       {sleeping
-        ? <Moon className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.9} />
+        ? <Moon className="size-3.5 shrink-0 text-muted-foreground" weight="bold" />
         : !busy && status?.running
           ? <span className="status-dot-ok" aria-hidden />
           : <Lamp phase={phase === "done" || phase === "warning" ? "ready" : phase} />}
@@ -117,8 +118,8 @@ function OffBand() {
   return (
     <div className="off-band" role="status">
       {starting
-        ? <Loader2 className="size-4 shrink-0 animate-spin text-muted-foreground" strokeWidth={2} />
-        : <Power className="size-4 shrink-0" strokeWidth={2} />}
+        ? <Loader2 className="size-4 shrink-0 animate-spin text-muted-foreground" />
+        : <Power className="size-4 shrink-0" />}
       <span className="flex-1">
         {starting
           ? <><b className="font-semibold">Starting vaak…</b> Launching daemon and warming up the speech engine.</>
@@ -159,13 +160,13 @@ export function Shell({ page, onPage, children }: { page: PageId; onPage: (p: Pa
           <Tip label={collapsed ? "Expand the sidebar · Ctrl+B" : "Collapse the sidebar · Ctrl+B"} side="right">
             <button type="button" className="icon-btn sidebar-toggle" aria-label={collapsed ? "Expand the sidebar" : "Collapse the sidebar"} aria-expanded={!collapsed}
               onClick={() => setCollapsed(!collapsed)}>
-              {collapsed ? <PanelLeftOpen className="size-[18px]" strokeWidth={1.7} /> : <PanelLeftClose className="size-[18px]" strokeWidth={1.7} />}
+              {collapsed ? <PanelLeftOpen className="size-[18px]" /> : <PanelLeftClose className="size-[18px]" />}
             </button>
           </Tip>
         </div>
         <Tip label={collapsed ? "Quick jump · Ctrl+K" : undefined} side="right">
           <button type="button" className="nav-jump" onClick={() => setJumpOpen(true)} aria-label="Quick jump (Ctrl+K)">
-            <Search className="size-[15px] shrink-0 text-subtle-foreground" strokeWidth={1.8} />
+            <Search className="size-[15px] shrink-0 text-subtle-foreground" />
             {!collapsed && <span className="nav-label flex-1 truncate text-left">Jump to…</span>}
             {!collapsed && <span className="nav-jump-kbd">Ctrl K</span>}
           </button>
@@ -182,7 +183,7 @@ export function Shell({ page, onPage, children }: { page: PageId; onPage: (p: Pa
                   <Tip key={p.id} label={collapsed ? p.label : undefined} side="right">
                     <button type="button" onClick={() => onPage(p.id)} aria-current={here ? "page" : undefined} aria-label={collapsed ? p.label : undefined}
                       className={cn("nav-item", here && "nav-here")}>
-                      <Icon className="size-[17px] shrink-0" strokeWidth={1.7} />
+                      <Icon className="size-[17px] shrink-0" />
                       <span className="nav-label truncate">{p.label}</span>
                     </button>
                   </Tip>
@@ -196,10 +197,10 @@ export function Shell({ page, onPage, children }: { page: PageId; onPage: (p: Pa
           {collapsed
             ? <Tip label={`${THEME[a].label} theme · click to change`} side="right">
                 <button type="button" className="icon-btn theme-cycle" aria-label={`Theme: ${THEME[a].label}. Change`}
-                  onClick={() => setA(NEXT_THEME[a])}>{(() => { const I = THEME[a].icon; return <I className="size-4" strokeWidth={1.8} />; })()}</button>
+                  onClick={() => setA(NEXT_THEME[a])}>{(() => { const I = THEME[a].icon; return <I className="size-4" />; })()}</button>
               </Tip>
             : <Segmented id="theme" label="Theme" value={a} onValueChange={(v) => setA(v as Appearance)}
-                options={(Object.keys(THEME) as Appearance[]).map((k) => { const I = THEME[k].icon; return { value: k, name: `${THEME[k].label} theme`, label: <I className="size-4" strokeWidth={1.8} /> }; })} />}
+                options={(Object.keys(THEME) as Appearance[]).map((k) => { const I = THEME[k].icon; return { value: k, name: `${THEME[k].label} theme`, label: <I className="size-4" /> }; })} />}
         </div>
       </nav>
       <main className="page-pane">

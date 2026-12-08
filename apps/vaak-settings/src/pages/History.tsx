@@ -2,7 +2,7 @@
 // those rows have a play chip. A row opens in place. Empty has two meanings and two states: nothing yet, or history
 // turned off.
 import { useMemo, useState } from "react";
-import { History as HistoryIcon, Search } from "lucide-react";
+import { History as HistoryIcon, Search } from "@/components/icons";
 import { type Dictation } from "@/data";
 import { useLoad } from "@/lib/use";
 import { direction } from "@/lib/direction";
@@ -58,7 +58,7 @@ export function History({ go, initialOpen = "d8" }: { go: (p: PageId) => void; i
       <>
         <PageHeader title="History" />
         <div className="empty">
-          <HistoryIcon className="size-6 text-subtle-foreground" strokeWidth={1.6} />
+          <HistoryIcon className="size-6 text-subtle-foreground" />
           <h2 className="empty-title">History is off</h2>
           <p className="empty-sub">vaak doesn't keep anything you dictate, so there's nothing to replay or copy. You can turn it on in Privacy &amp; cloud.</p>
           <Button variant="outline" size="sm" onClick={() => go("privacy")}>Open Privacy &amp; cloud</Button>
@@ -72,7 +72,7 @@ export function History({ go, initialOpen = "d8" }: { go: (p: PageId) => void; i
       {items.length > 0 && (
         <div className="filter-bar">
           <div className="filter-search">
-            <Search className="filter-search-icon size-3.5" strokeWidth={1.9} />
+            <Search className="filter-search-icon size-3.5" weight="bold" />
             <Input
               value={query}
               onChange={(e) => setQuery(e.target.value)}

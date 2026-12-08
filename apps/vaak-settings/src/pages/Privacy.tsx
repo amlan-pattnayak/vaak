@@ -2,7 +2,7 @@
 // change it. Local only is the default; Groq is used only with your own key and only where you choose it. Anything
 // that sends data off this PC is in the cloud colour, here and everywhere else.
 import { useState } from "react";
-import { ArrowRight, AudioLines, ClipboardX, History as HistoryIcon, KeyRound, ShieldAlert, Undo2 } from "lucide-react";
+import { ArrowRight, AudioLines, ClipboardX, History as HistoryIcon, KeyRound, ShieldAlert, Undo2 } from "@/components/icons";
 import { useBridge, type PrivacySettings } from "@/data";
 import { useLoad } from "@/lib/use";
 import { Group, PageHeader, Row } from "@/components/rows";

@@ -123,7 +123,7 @@ The root Cargo workspace (`vaak/Cargo.toml`) contains 6 crates. `apps/vaak-setti
 ### 4.3 Declarative Plugin Matching vs. Dictation
 Before pasting text, `PluginRegistry::match_intent()` evaluates enabled TOML packs in `%APPDATA%\vaak\plugins\`:
 - Matches by process name + window title substrings (app-specific packs run before global `zz-*.toml` packs).
-- Uses **longest-prefix trigger matching** (punctuation-tolerant) and enforces `allow_in_editable` against UIA `focus_editable` (true only for a UIA Edit control or a writable `ValuePattern`; Chromium's Document pages don't count).
+- Uses **longest-prefix trigger matching**: whole words, ignoring case and the punctuation Whisper scatters between them (`, . : ; ! ? - – — …`; hyphens count as spaces, apostrophes don't), with the payload taken from the original text so its capitals are kept. Only if nothing matches, a second pass accepts a short, explicit list of first-word mishearings (`FIRST_WORD_ALIASES`: made/maid → make, fixed → fix, summarise → summarize) for triggers of two or more words, and only when the utterance is the whole trigger. It enforces `allow_in_editable` against UIA `focus_editable` (true only for a UIA Edit control or a writable `ValuePattern`; Chromium's Document pages don't count).
 - Terminals report `focus_editable = false`, so `allow_in_editable` doesn't protect them. While a terminal or unidentified window is focused (`kind != WindowsNative`), `match_intent` skips actions with a `read_selection` step and ignores one-word triggers in global packs (`zz-global`, `zz-edit`); such utterances are pasted as dictation.
 - Supported `ActionStep` primitives:
   - `send_keys` (arbitrary chords, arrows, media keys `MediaPlayPause` / `MediaNext` / `MediaPrev` / `VolumeMute`)

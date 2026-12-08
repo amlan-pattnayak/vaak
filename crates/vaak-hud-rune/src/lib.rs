@@ -20,6 +20,10 @@ mod win {
     const PILL_H: f32 = 44.0;
     const METER_W: f32 = 56.0;
     const PEAK_W: f32 = 3.0;
+    /// The busy sweep (warming and writing): an 18 px segment that eases across the meter track and back, 0.9 s
+    /// each way, the same numbers as the settings preview's `sweep` (`apps/vaak-settings/src/index.css`).
+    const SWEEP_W: f32 = 18.0;
+    const SWEEP_LEG_S: f32 = 0.9;
 
     /// Converts 8-bit sRGB channels to Rune's linear-light `Color`.
     fn srgb(r: u8, g: u8, b: u8, a: f32) -> Color {
@@ -97,6 +101,7 @@ mod win {
         peak_offset: Live<[f32; 2]>,
         peak_opacity: Live<f32>,
         peak_color: Live<Color>,
+        sweep_offset: Live<[f32; 2]>,
     }
 
     fn pill_view(s: &PillModel, _: &mut Cx<PillModel>) -> El {
@@ -150,6 +155,22 @@ mod win {
                         .live_offset(&s.peak_offset),
                 );
             content = content.child(meter);
+        } else if matches!(s.phase, PillPhase::Warming | PillPhase::Processing) {
+            // Something is happening that has no level to show: a segment sweeps the same track.
+            let sweep = el()
+                .key("meter-track")
+                .size(METER_W, 6.0)
+                .radius(3.0)
+                .fill(pill_ink().alpha(0.14))
+                .child(
+                    el().key("meter-sweep")
+                        .absolute(0.0, 0.0)
+                        .size(SWEEP_W, 6.0)
+                        .radius(3.0)
+                        .fill(pill_ink().alpha(0.55))
+                        .live_offset(&s.sweep_offset),
+                );
+            content = content.child(sweep);
         }
 
         content = content.child(text(s.status_text.clone()).color(pill_ink()));
@@ -282,6 +303,8 @@ mod win {
         overlay: OverlayHandle<PillModel>,
         visible: AtomicBool,
         listening: Arc<AtomicBool>,
+        /// Warming or writing: the ballistics thread moves the sweep only while this is set.
+        busy: Arc<AtomicBool>,
         target_rms_bits: Arc<AtomicU32>,
         show_app: AtomicBool,
         show_mode: AtomicBool,
@@ -325,6 +348,10 @@ mod win {
     impl HudOverlay for RunePillHud {
         fn set_state(&self, state: HudState) {
             self.refresh_tray(|t| t.hud = TrayLamp::of(&state));
+            self.busy.store(
+                matches!(state, HudState::WarmingGpu | HudState::Processing { .. }),
+                Ordering::Relaxed,
+            );
             let show_app = self.show_app.load(Ordering::Relaxed);
             let show_mode = self.show_mode.load(Ordering::Relaxed);
             match state {
@@ -339,7 +366,7 @@ mod win {
                     self.listening.store(false, Ordering::Relaxed);
                     self.overlay.update(move |s: &mut PillModel, _| {
                         s.phase = PillPhase::Warming;
-                        s.status_text = "Getting ready".to_string();
+                        s.status_text = "Loading models".to_string();
                         s.target.clear();
                         s.mode.clear();
                         s.cloud = false;
@@ -446,6 +473,7 @@ mod win {
         let peak_offset = Live::new([0.0f32, 0.0f32]);
         let peak_opacity = Live::new(0.0f32);
         let peak_color = Live::new(pill_level());
+        let sweep_offset = Live::new([0.0f32, 0.0f32]);
 
         let mut app = App::new(AppSpec::new("vaak", (1.0, 1.0), host_init, host_view))
             .windowless()
@@ -474,7 +502,7 @@ mod win {
             .renderer(RendererKind::Cpu),
             PillModel {
                 phase: PillPhase::Warming,
-                status_text: "Getting ready".to_string(),
+                status_text: "Loading models".to_string(),
                 target: String::new(),
                 mode: String::new(),
                 cloud: false,
@@ -484,6 +512,7 @@ mod win {
                 peak_offset: peak_offset.clone(),
                 peak_opacity: peak_opacity.clone(),
                 peak_color: peak_color.clone(),
+                sweep_offset: sweep_offset.clone(),
             },
         );
 
@@ -519,12 +548,15 @@ mod win {
         .ok();
 
         let listening = Arc::new(AtomicBool::new(false));
+        let busy = Arc::new(AtomicBool::new(false));
         let target_rms_bits = Arc::new(AtomicU32::new(0.0f32.to_bits()));
 
         // 60 Hz broadcast-meter ballistics thread (12 ms rise / 300 ms fall + 3 px peak held 0.7 s).
         let ballistics_listening = Arc::clone(&listening);
         let ballistics_rms = Arc::clone(&target_rms_bits);
+        let ballistics_busy = Arc::clone(&busy);
         std::thread::spawn(move || {
+            let mut sweep_t = 0.0f32;
             let mut lvl = 0.0f32;
             let mut peak = 0.0f32;
             let mut held = 0.0f32;
@@ -533,6 +565,14 @@ mod win {
                 std::thread::sleep(Duration::from_millis(16));
                 let dt = last.elapsed().as_secs_f32().min(0.05);
                 last = Instant::now();
+                if ballistics_busy.load(Ordering::Relaxed) {
+                    // ease-in-out across the track and back, a leg every SWEEP_LEG_S
+                    sweep_t = (sweep_t + dt) % (2.0 * SWEEP_LEG_S);
+                    let u = (1.0 - (std::f32::consts::PI * sweep_t / SWEEP_LEG_S).cos()) / 2.0;
+                    sweep_offset.set([u * (METER_W - SWEEP_W), 0.0]);
+                } else {
+                    sweep_t = 0.0;
+                }
                 if !ballistics_listening.load(Ordering::Relaxed) {
                     if lvl > 0.0 || peak > 0.0 {
                         lvl = 0.0;
@@ -571,6 +611,7 @@ mod win {
             overlay,
             visible: AtomicBool::new(false),
             listening,
+            busy,
             target_rms_bits,
             show_app: AtomicBool::new(hud_cfg.show_app),
             show_mode: AtomicBool::new(hud_cfg.show_mode),

@@ -95,7 +95,7 @@ A download of `vaak.exe` can take over 2 minutes; give `gh run download` a long 
 ### Branches & Pull Requests
 - Work on a branch, never on `main`. Each fix gets a branch, a CI build, a hands-on check on Windows against `daemon.log`, then a PR.
 - PRs may be stacked (each based on the previous branch). The repo deletes a branch when its PR merges (`delete_branch_on_merge = true`), and GitHub then retargets the next PR in the stack to `main`. Merge a stack in order.
-- Stage files by explicit path (`git add <file>…`), never a folder: the working tree holds untracked files that must not be committed (`apps/vaak-web/`, `docs/mobbin-landing-references.html`).
+- Stage files by explicit path (`git add <file>…`), never a folder, so work in progress stays out of a commit.
 
 ### Installing & Launching Updated Binaries
 

@@ -533,7 +533,7 @@ impl PluginRegistry {
                         if action.strip_trailing_punctuation {
                             payload = payload
                                 .trim_end_matches(|c: char| {
-                                    matches!(c, '.' | ',' | '?' | '!' | ';' | ':')
+                                    matches!(c, '.' | ',' | '?' | '!' | ';' | ':' | '…')
                                 })
                                 .trim()
                                 .to_string();
@@ -593,7 +593,7 @@ fn context_matches(matcher: &PluginMatch, ctx: &TargetContext) -> bool {
 /// them ("Insert, To Do, Test the Card.") and writes "to-do" for "to do", so all of these count
 /// as spaces when matching a trigger. Apostrophes stay inside words: "google's" is not "google".
 fn is_word_separator(c: char) -> bool {
-    c.is_whitespace() || matches!(c, ',' | '.' | ':' | ';' | '!' | '?' | '-' | '–' | '—')
+    c.is_whitespace() || matches!(c, ',' | '.' | ':' | ';' | '!' | '?' | '-' | '–' | '—' | '…')
 }
 
 /// The words of `text`, each with the byte offset just past its end in `text`.
@@ -965,6 +965,7 @@ steps = [{ kind = "send_keys", keys = "Ctrl+L" }]
             "INSERT TO-DO — call Ravi!",
             "Add; to do... call Ravi?",
             "Insert to-do; call Ravi.",
+            "Insert to do… call Ravi…",
         ] {
             let plan = reg
                 .match_intent(said, &notepad_ctx(true))
@@ -992,6 +993,10 @@ steps = [{ kind = "send_keys", keys = "Ctrl+L" }]
         let e = reg
             .match_intent("Make this, concise!", &notepad_ctx(true))
             .expect("make this concise with a comma");
+        assert_eq!(e.action_id, "make_concise");
+        let e = reg
+            .match_intent("Make this concise…", &notepad_ctx(true))
+            .expect("make this concise with an ellipsis");
         assert_eq!(e.action_id, "make_concise");
         let d = reg
             .match_intent("Docs.rs serde", &notepad_ctx(false))

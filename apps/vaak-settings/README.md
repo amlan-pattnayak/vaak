@@ -21,7 +21,7 @@ pnpm build          # dist/ with relative asset paths, ready for Tauri's custom 
 - Unhappy-states sheet: `?view=states` (12 whole windows at half size). Meter sheet: `?view=meter`.
 - `src/lib/issues.ts` turns vaak's status into issues; Home, the sidebar status line, the pill and Input all read from it.
 - Hold **Right Alt** anywhere in the window (or "Hold to try" on Home) for a pretend dictation: the pill and the sidebar lamp go Getting ready → Listening → Writing → Pasted.
-- Input → click a hotkey to change it; it listens in place, saves on release, Esc cancels, clashes are refused. The real vaak doesn't read the new key yet: it always uses Right Alt, Shift and Esc (only the double-tap window is honored).
+- Input → the hotkeys show as read-only key chips (Right Alt; Right Alt + Shift for structured; Esc to cancel), with a note that changing them isn't supported yet. vaak's keyboard hook has them fixed and reads only the double-tap window, which Input still sets. Rebinding returns once vaak reads `hotkeys.*` from config.toml.
 
 ## Structure
 
@@ -30,7 +30,7 @@ pnpm build          # dist/ with relative asset paths, ready for Tauri's custom 
 | `src/data/bridge.ts` | **The one seam.** Every page reads/writes through `Bridge`. |
 | `src/data/mock.ts` | Browser stand-in. Values follow `defaults/config.toml` and the owner's setup (clean-up off, 10 kept / audio for 5). The shipped app swaps in a Tauri-backed bridge in `src/data/index.ts`. |
 | `src/components/pill.tsx` | The pill in HTML (both directions). The shipped pill is drawn by Rune in the vaak process. |
-| `src/components/hotkey.tsx` | Hotkey chips + in-place recorder. Keys come from `bridge.listenKeys` — in the app, vaak's `WH_KEYBOARD_LL` hook, the only thing that sees Right Alt alone. |
+| `src/components/hotkey.tsx` | Hotkey chips (read-only). The keys shown are `HOTKEYS` in `src/data/bridge.ts`, the ones vaak's hook uses. |
 | `src/components/ui/*`, `src/lib/utils.ts`, `styles/gesso*.css` | **Vendored Gesso** (see `styles/GESSO_SOURCE`). Don't edit; re-run `pnpm vendor:gesso` to refresh from `../../../../gesso`. |
 | `styles/vaak-theme.css` | vaak's two directions over the vendored jacaranda theme; reserved colour roles (`--vaak-live`, `--vaak-level`, `--vaak-cloud`). |
 | `src/lib/sim.ts` | Mock-up only: the pretend dictation. |
@@ -43,7 +43,7 @@ pnpm build          # dist/ with relative asset paths, ready for Tauri's custom 
 
 ## Shipped in alpha (Slices A–E)
 
-Wired live in `vaak-settings.exe`: Windows Credential Manager Groq key storage (`keyring`), `Ctrl+K` Quick Jump, grouped sidebar nav, single-row `Active setup` strip + live dictation test input on Home, History search/filters + spring-animated expansion, Models active stack + **Also rewrite everyday dictation** toggle (decoupled dictation vs on-demand AI), Modes precedence strip + **Voice actions (Plugins)** live toggles, unified expandable **Your words** Dictionary with 1–3 VAD voice samples + live **Test sentence** verification, frameless draggable `--answer` Explain popup, pill top/bottom position & show-app/show-mode switches, live mic level + `WH_KEYBOARD_LL` hotkey capture over named pipe, step-by-step live Diagnostics sweep, and distro-agnostic `vaak-bridge` WSL2 integration (`herdr`, `tmux`, `Zellij`, direct PTY).
+Wired live in `vaak-settings.exe`: Windows Credential Manager Groq key storage (`keyring`), `Ctrl+K` Quick Jump, grouped sidebar nav, single-row `Active setup` strip + live dictation test input on Home, History search/filters + spring-animated expansion, Models active stack + **Also rewrite everyday dictation** toggle (decoupled dictation vs on-demand AI), Modes precedence strip + **Voice actions (Plugins)** live toggles, unified expandable **Your words** Dictionary with 1–3 VAD voice samples + live **Test sentence** verification, frameless draggable `--answer` Explain popup, pill top/bottom position & show-app/show-mode switches, live mic level over named pipe, step-by-step live Diagnostics sweep, and distro-agnostic `vaak-bridge` WSL2 integration (`herdr`, `tmux`, `Zellij`, direct PTY).
 
 Remaining items to polish or build next:
 - Multi-monitor pill placement ("on which screen": `"typing"` vs `"main"`).

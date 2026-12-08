@@ -76,6 +76,8 @@ that were turned down are in `../../../docs/05-ui-stack-and-design-research.md` 
   - After pasting, vaak restores copied text, but a copied image or file is lost
     (`crates/vaak-win32/src/clipboard.rs`).
   - Dictations are kept out of Win+V history and cloud clipboard sync (same file).
+  - The hotkeys are fixed: hold Right Alt to dictate, hold either Shift as Right Alt goes down for structured, and Esc
+    cancels while listening. Only the double-tap window comes from settings (`crates/vaak-win32/src/hotkey.rs`).
 - **Numbers are measured or absent.** Where nothing has been measured, write "Not measured yet". Model sizes come
   from Hugging Face. Never estimate a speed.
 - **Process notes stay out of the product.** Owner quotes and decision notes belong in this document, never in the
@@ -118,8 +120,11 @@ that were turned down are in `../../../docs/05-ui-stack-and-design-research.md` 
   | Two or three short options | Segmented |
   | Longer lists | Choice |
 
-- **Hotkeys are flat key chips, never keycaps.** A binding records in place, from vaak's keyboard hook, so Right Alt
-  on its own works.
+- **Hotkeys are flat key chips, never keycaps.** They are shown read-only, with one plain note that changing them isn't
+  supported yet (owner decision, 2026-12-08). vaak's keyboard hook has the keys fixed and reads only the double-tap
+  window from `config.toml`, so a rebind control would save keys vaak never uses. The chips show `HOTKEYS`
+  (`src/data/bridge.ts`), never the config file's hotkey entries. When vaak reads bindings, rebinding comes back as
+  recording in place, from vaak's keyboard hook, so Right Alt on its own works.
 - **Edits happen in place and save immediately.** There is no Save button, with one exception: the Groq key is tried
   against Groq before it is stored.
   - Adding a rule turns the list's last row into the form.
@@ -169,7 +174,7 @@ that were turned down are in `../../../docs/05-ui-stack-and-design-research.md` 
   - `kind`: problem or decision. No NVIDIA graphics card is a decision, not an error.
 - **The sidebar never says "Ready" while something is wrong.**
 - **vaak not running:** settings still open and save. Home says it once, with a Start button; every other page shows
-  a band. Hotkeys are disabled, with the reason given.
+  a band. The hotkey chips are dimmed, with the reason given.
 - **Empty states** use the real pill as their picture, never a hand-drawn illustration. "No history yet" and
   "history is off" are different states.
 - **Scenarios** (`?s=`): `ok`, `first-run`, `downloading`, `no-gpu`, `speech-stopped`, `mic-missing`, `vaak-off`,

@@ -14,9 +14,6 @@ const set = (s: Partial<SimState>) => { state = { ...state, ...s }; subs.forEach
 let stopLevel: (() => void) | null = null;
 let started = 0;
 let timers: number[] = [];
-/** While a hotkey row is listening, Right Alt belongs to it, not to dictation. */
-export let recorderActive = false;
-export const setRecorderActive = (v: boolean) => { recorderActive = v; };
 
 /** Set from vaak's status: a message means dictating is blocked (the pill says it); "off" means vaak isn't running. */
 let block: string | "off" | null = null;
@@ -57,14 +54,14 @@ export function useSim(): SimState {
   return useSyncExternalStore((f) => { subs.add(f); return () => subs.delete(f); }, () => state);
 }
 
-/** Right Alt held anywhere in the window starts a pretend dictation (unless a hotkey row is listening). */
+/** Right Alt held anywhere in the window starts a pretend dictation. */
 export function installHotkey() {
   window.addEventListener("keydown", (e) => {
-    if (e.code !== "AltRight" || e.repeat || recorderActive) return;
+    if (e.code !== "AltRight" || e.repeat) return;
     e.preventDefault(); startDictation();
   });
   window.addEventListener("keyup", (e) => {
-    if (e.code !== "AltRight" || recorderActive) return;
+    if (e.code !== "AltRight") return;
     e.preventDefault(); stopDictation();
   });
   window.addEventListener("blur", () => stopDictation());

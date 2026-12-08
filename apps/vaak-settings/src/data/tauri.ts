@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { HOTKEYS } from "./bridge";
 import type {
   About,
   Bridge,
@@ -8,7 +9,6 @@ import type {
   Dictation,
   DictionarySettings,
   InputSettings,
-  KeyEvent,
   Mode,
   ModeId,
   ModeRule,
@@ -36,6 +36,7 @@ type RustConfig = {
     show_app: boolean;
     show_mode: boolean;
   };
+  // vaak reads only double_tap_ms; the other keys are kept so the file round-trips unchanged.
   hotkeys: {
     primary: string;
     double_tap_ms: number;
@@ -95,13 +96,6 @@ const MODE_SUMMARIES: Record<string, string> = {
   "agent-structured": "Turns rambling instructions into goal and constraints.",
   "shell-translate": "Turns plain English into a shell command (never runs it).",
 };
-
-function keyFromConfig(name: string): { code: string; label: string } {
-  if (name === "RightAlt" || name === "AltRight") return { code: "AltRight", label: "Right Alt" };
-  if (name === "Shift" || name === "ShiftLeft") return { code: "ShiftLeft", label: "Shift" };
-  if (name === "Escape") return { code: "Escape", label: "Esc" };
-  return { code: name, label: name };
-}
 
 export function createTauriBridge(): Bridge {
   const listeners = new Set<() => void>();
@@ -176,14 +170,9 @@ export function createTauriBridge(): Bridge {
 
     async input(): Promise<InputSettings> {
       const cfg = await loadConfig();
-      const primary = keyFromConfig(cfg.hotkeys.primary);
-      const modifier = keyFromConfig(cfg.hotkeys.structured_modifier);
-      const cancel = keyFromConfig(cfg.hotkeys.cancel_key);
       return {
-        dictate: { keys: [primary], gesture: "hold" },
-        handsFree: { keys: [primary], gesture: "double-tap" },
-        structured: { keys: [primary, modifier], gesture: "hold" },
-        cancel: { keys: [cancel], gesture: "press" },
+        // the keys vaak's hook actually uses, not config.toml's hotkey entries (vaak doesn't read those)
+        ...structuredClone(HOTKEYS),
         doubleTapMs: cfg.hotkeys.double_tap_ms,
         device: cfg.audio.device,
         lazyOpen: cfg.audio.lazy_open,
@@ -199,14 +188,6 @@ export function createTauriBridge(): Bridge {
       if (key === "lazyOpen") cfg.audio.lazy_open = value as boolean;
       if (key === "sounds") cfg.general.sounds = value as boolean;
       if (key === "dictateAndSend") cfg.general.dictate_and_send = value as boolean;
-      if (key === "dictate") {
-        const b = value as InputSettings["dictate"];
-        if (b.keys[0]) cfg.hotkeys.primary = b.keys[0].code;
-      }
-      if (key === "cancel") {
-        const b = value as InputSettings["cancel"];
-        if (b.keys[0]) cfg.hotkeys.cancel_key = b.keys[0].code;
-      }
       await saveConfig(cfg);
     },
 
@@ -268,23 +249,6 @@ export function createTauriBridge(): Bridge {
         active = false;
         unlisten?.();
         invoke("stop_level_stream").catch(() => {});
-      };
-    },
-
-    listenKeys(cb: (e: KeyEvent) => void): () => void {
-      let unlisten: (() => void) | null = null;
-      let active = true;
-      listen<{ code: string; label: string; down: boolean }>("vaak:key", (e) => {
-        cb({ key: { code: e.payload.code, label: e.payload.label }, down: e.payload.down });
-      }).then((u) => {
-        if (!active) u();
-        else unlisten = u;
-      });
-      invoke("start_key_stream").catch(() => {});
-      return () => {
-        active = false;
-        unlisten?.();
-        invoke("stop_key_stream").catch(() => {});
       };
     },
 

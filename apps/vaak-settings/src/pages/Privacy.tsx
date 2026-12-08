@@ -30,17 +30,19 @@ export function Privacy({ go }: { go: (p: PageId) => void }) {
       <PageHeader title="Privacy & cloud" sub={cloud ? "Some of your dictation goes to Groq, with your key. Everything else stays on this PC." : "Everything stays on this PC. Nothing you say is sent anywhere."} />
 
       {/* the route your words take, in order; cloud steps in the cloud colour */}
-      <div className="route" aria-label="Where your words go">
-        <span className="route-step">Your microphone</span>
-        <ArrowRight className="route-arrow" />
-        <span className="route-step" data-cloud={speechCloud || undefined}>Speech to text <b>{speechCloud ? "at Groq" : "on this PC"}</b></span>
-        <ArrowRight className="route-arrow" />
-        <span className="route-step" data-cloud={cleanCloud || undefined} data-off={models.cleanup.provider === "none" || undefined}>
-          Clean-up <b>{models.cleanup.provider === "none" ? "off" : cleanCloud ? "at Groq" : "on this PC"}</b>
-        </span>
-        <ArrowRight className="route-arrow" />
-        <span className="route-step">The app you're typing in</span>
-      </div>
+      <Group label="Where your words go">
+        <div className="route">
+          <span className="route-step">Microphone</span>
+          <ArrowRight className="route-arrow" />
+          <span className="route-step" data-cloud={speechCloud || undefined}>Speech to text <b>{speechCloud ? "at Groq" : "on this PC"}</b></span>
+          <ArrowRight className="route-arrow" />
+          <span className="route-step" data-cloud={cleanCloud || undefined} data-off={models.cleanup.provider === "none" || undefined}>
+            Clean-up <b>{models.cleanup.provider === "none" ? "off" : cleanCloud ? "at Groq" : "on this PC"}</b>
+          </span>
+          <ArrowRight className="route-arrow" />
+          <span className="route-step">Your app</span>
+        </div>
+      </Group>
 
       <Group label="Speech to text">
         <RadioGroup value={p.speech} onValueChange={(v) => save({ ...p, speech: v as PrivacySettings["speech"] })} className="gap-0" aria-label="Where speech to text runs">

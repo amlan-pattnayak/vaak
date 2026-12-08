@@ -190,8 +190,7 @@
 .pill[data-phase=warning] .lamp-icon { color: var(--pill-ink); }
 .t-meter { position: relative; display: block; width: 56px; height: 6px; flex: none; overflow: hidden; border-radius: 3px; background: rgb(255 255 255 / 0.12); }
 .t-meter-fill { position: absolute; inset: 0; background: var(--pill-level); transform-origin: left; transition: transform 60ms linear; border-radius: 3px; }
-.t-meter[data-phase=warming] { opacity: 0.5; }
-.t-meter[data-phase=processing]::after { content: ""; position: absolute; top: 0; bottom: 0; width: 18px; border-radius: 3px; background: rgb(255 255 255 / 0.55);
+.t-meter:is([data-phase=warming], [data-phase=processing])::after { content: ""; position: absolute; top: 0; bottom: 0; width: 18px; border-radius: 3px; background: rgb(255 255 255 / 0.55);
   animation: sweep 900ms ease-in-out infinite alternate; }
 @keyframes sweep { from { left: 0; } to { left: calc(100% - 18px); } }
 .pill-text { font-size: 13.5px; font-weight: 500; }
@@ -256,6 +255,7 @@
   font-family: var(--gesso-font-mono); font-size: 11px; color: var(--gesso-text-1); font-variant-numeric: tabular-nums; }
 .play-chip-none { background: none; }
 .drow-body { display: flex; flex-direction: column; gap: 10px; padding: 0 0 14px 72px; }
+.plugin-body { padding-left: 60px; }
 .drow-full { white-space: pre-line; font-size: 14px; line-height: 1.55; color: var(--gesso-text-1); }
 .drow-note { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--gesso-text-2); }
 .drow-actions { display: flex; align-items: center; gap: 2px; }
@@ -280,7 +280,7 @@
   .vaak-collapse, .vaak-collapse-inner, .drow-expand, .row-chevron { transition: none; }
   .pill, .t-meter-fill, .h-bar, .mini-level > span { transition: none; }
   .page-enter, .skel { animation: none; }
-  .pill[data-phase=warming], .lamp[data-phase=warming], .t-meter[data-phase=processing]::after, .h-bars[data-phase=processing] .h-bar { animation: none; }
+  .pill[data-phase=warming], .lamp[data-phase=warming], .t-meter::after, .h-bars[data-phase=processing] .h-bar { animation: none; }
 }
 
 /* Mock-up only: the scenario switcher (a native select is fine here: it is not part of the product) */
@@ -306,8 +306,10 @@
 @keyframes run { from { transform: translateX(0); } to { transform: translateX(150%); } }
 
 /* Privacy: the route your words take, read left to right; no boxes, just the words and arrows */
-.route { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; margin-top: 4px; padding: 14px 0 16px; border-top: 1px solid var(--gesso-line); border-bottom: 1px solid var(--gesso-line);
+/* the route sits in a Group, so the group draws its lines; each step stays whole and the row wraps only when narrow */
+.route { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; padding: 14px 12px;
   font-size: 13.5px; color: var(--gesso-text-2); }
+.route-step { white-space: nowrap; }
 .route-step b { font-weight: 600; color: var(--gesso-text-1); }
 .route-step[data-cloud] b { color: var(--vaak-cloud); }
 .route-step[data-off] { color: var(--gesso-text-3); }
@@ -352,7 +354,7 @@
 .mode-chip-lg { width: 84px; flex: none; justify-content: center; height: 24px; font-family: "IBM Plex Mono", monospace; font-size: 11.5px; letter-spacing: 0.04em;
   text-transform: uppercase; color: var(--gesso-text-1); background: var(--gesso-raised); }
 .mode-row .row-sub { color: var(--gesso-text-1); font-size: 13.5px; }
-.mode-row .drow-body { padding-left: 98px; }
+.mode-row .drow-body { padding-left: 86px; }
 .lock-line { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--gesso-text-2); }
 
 /* Dictionary */
@@ -421,6 +423,9 @@
 .rows .pill-screen { margin-left: 12px; margin-right: 12px; }
 .rows .log-lines { margin-left: 44px; margin-right: 12px; }
 .rows .rows-flush .drow, .rows > .drow { padding-left: 12px; padding-right: 12px; }
+/* a row inside an expandable row: the drow already pads 12 px, so the row adds none, and its icon and control line up
+   with every plain row (they sat 12 px inside on each side before) */
+.rows > .drow .row { padding-left: 0; padding-right: 0; }
 
 /* ── Rows that open in place: height on the spring (critically damped, 260 ms), contents fade and settle 4 px ──
    0fr → 1fr animates to the body's natural height without measuring it. Closing is a touch quicker than opening. */
@@ -484,6 +489,8 @@
 .qj-input { flex: 1; min-width: 0; background: transparent; font-size: 14px; color: var(--gesso-text-1); outline: none; }
 .qj-input::placeholder { color: var(--gesso-text-3); }
 .qj-list { max-height: 340px; overflow-y: auto; padding: 6px; }
+/* quick jump is driven from the keyboard, so its thumb shows without a hover: the list says it scrolls */
+.qj-list::-webkit-scrollbar-thumb { background-color: color-mix(in srgb, var(--gesso-text-3) 45%, transparent); }
 .qj-item { display: flex; width: 100%; align-items: center; gap: 10px; padding: 8px 10px; border-radius: var(--gesso-radius-control);
   transition: background-color 100ms; }
 .qj-item-active { background: var(--vaak-select); }
@@ -496,6 +503,9 @@ button.pipeline-step:hover { background: var(--gesso-fill); }
 .pipeline-label { color: var(--gesso-text-3); font-size: 11.5px; }
 .pipeline-val { font-weight: 500; }
 .status-dot-ok { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--vaak-level); flex: none; }
+/* not ready yet (not downloaded, clean-up off, or graphics memory over-full): a hollow ring, never a colour */
+.status-dot-off { display: inline-block; width: 7px; height: 7px; border-radius: 50%; border: 1.5px solid var(--gesso-text-3); flex: none; }
+.pipeline-divider { width: 1px; height: 16px; margin: 0 6px; flex: none; background: var(--gesso-line); }
 .status-dot-cloud { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--vaak-cloud); flex: none; }
 .hw-chip { display: inline-flex; height: 20px; align-items: center; gap: 4px; padding: 0 6px; border-radius: 4px;
   background: var(--gesso-raised); font-family: var(--gesso-font-mono); font-size: 11px; color: var(--gesso-text-2); }

@@ -149,11 +149,12 @@ export function Modes() {
         sub="A mode controls how vaak shapes your words after speech-to-text. Pick a mode per app or terminal, or create your own."
       />
 
-      <Group label="How vaak picks a mode">
+      <Group label="How vaak picks a mode"
+        note="vaak checks these left to right, and the first match sets the mode. Holding Shift as you press Right Alt always picks Structured.">
         <div className="pipeline-strip" role="list" aria-label="Context to mode resolution order">
           <span className="pipeline-step">
             <SquareTerminal className="size-3.5 text-muted-foreground" weight="bold" />
-            <span>1. Command</span>
+            <span>1. Terminal command</span>
             <span className="pipeline-val">{panes.length} {panes.length === 1 ? "rule" : "rules"}</span>
           </span>
           <ArrowRight className="size-3.5 text-subtle-foreground" aria-hidden weight="bold" />
@@ -165,21 +166,8 @@ export function Modes() {
           <ArrowRight className="size-3.5 text-subtle-foreground" aria-hidden weight="bold" />
           <span className="pipeline-step">
             <FileText className="size-3.5 text-muted-foreground" weight="bold" />
-            <span>3. Fallback</span>
+            <span>3. Otherwise</span>
             <span className="pipeline-val">{modeLabel(s.defaultMode, s.modes)}</span>
-          </span>
-          <ArrowRight className="size-3.5 text-subtle-foreground" aria-hidden weight="bold" />
-          <span className="pipeline-step">
-            {status.cleanup.provider === "groq" && <span className="status-dot-cloud" aria-hidden />}
-            {status.cleanup.provider === "local" && <span className="status-dot-ok" aria-hidden />}
-            <Sparkles className="size-3.5 text-muted-foreground" weight="bold" />
-            <span className="pipeline-val">
-              {status.cleanup.provider === "none"
-                ? "Clean-up off"
-                : status.cleanup.provider === "groq"
-                  ? <span className="text-cloud">Groq</span>
-                  : "Local LLM"}
-            </span>
           </span>
         </div>
       </Group>
@@ -365,7 +353,7 @@ function PluginRow({
         <Switch checked={p.enabled} onCheckedChange={onToggleEnabled} aria-label={`Enable ${p.label}`} />
       </div>
       <Collapse open={open}>
-        <div className="drow-body pl-8">
+        <div className="drow-body plugin-body">
           <div className="flex flex-col gap-1.5">
             {p.actions.map((a) => (
               <div key={a.id} className="flex flex-wrap items-center gap-2 text-[12.5px]">
@@ -561,8 +549,9 @@ function AddCustomMode({ existingIds, onAdd }: { existingIds: string[]; onAdd: (
   };
 
   return (
-    <div className="drow drow-open py-3">
-      <div className="flex flex-col gap-3">
+    <div className="drow drow-open">
+      {/* the vertical inset lives here: `.drow`'s own padding (unlayered CSS) overrides a py- utility on it */}
+      <div className="flex flex-col gap-3 pt-3 pb-3.5">
         <div className="flex flex-wrap items-center gap-2">
           <Input
             autoFocus

@@ -62,8 +62,9 @@ export function Input() {
               <SelectTrigger className="w-[260px]" aria-label="Microphone"><SelectValue /></SelectTrigger>
               <SelectContent>
                 {devices.map((d) => (
-                  <SelectItem key={d.id} value={d.id}>
-                    <span className="flex flex-col"><span>{d.name}</span>{(d.connected === false || d.detail) && <span className="text-xs text-muted-foreground">{d.connected === false ? "Not connected" : d.detail}</span>}</span>
+                  // a two-line item grows past the list's 32 px row, with the detail tucked under the name
+                  <SelectItem key={d.id} value={d.id} className={d.connected === false || d.detail ? "h-auto py-1.5" : undefined}>
+                    <span className="flex flex-col gap-px leading-tight"><span>{d.name}</span>{(d.connected === false || d.detail) && <span className="text-xs text-muted-foreground">{d.connected === false ? "Not connected" : d.detail}</span>}</span>
                   </SelectItem>
                 ))}
               </SelectContent>

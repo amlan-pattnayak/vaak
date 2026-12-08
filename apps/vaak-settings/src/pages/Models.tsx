@@ -47,18 +47,17 @@ export function Models({ go }: { go: (p: PageId) => void }) {
     <>
       <PageHeader title="Models" sub="What turns your speech into text, and what tidies the text afterwards. Both run on this PC unless a choice says Groq." />
 
-      <Group label="Active stack">
+      <Group label="Active stack" note="Speech to text, then clean-up. A green dot means ready; a hollow one means not yet. The last figure is the graphics memory both use together.">
         <div className="pipeline-strip" role="list" aria-label="Active model stack">
           <span className="pipeline-step">
-            {chosen.state === "ready" && <span className="status-dot-ok" aria-hidden />}
+            <span className={chosen.state === "ready" ? "status-dot-ok" : "status-dot-off"} aria-hidden />
             <Gauge className="size-3.5 text-muted-foreground" weight="bold" />
             <span className="pipeline-val">{chosen.name}</span>
             <span className="hw-chip">{hw}</span>
           </span>
           <ArrowRight className="size-3.5 text-subtle-foreground" aria-hidden weight="bold" />
           <span className="pipeline-step">
-            {m.cleanup.provider === "groq" && <span className="status-dot-cloud" aria-hidden />}
-            {m.cleanup.provider === "local" && m.cleanup.local.state === "ready" && <span className="status-dot-ok" aria-hidden />}
+            <span className={m.cleanup.provider === "groq" ? "status-dot-cloud" : m.cleanup.provider === "local" && m.cleanup.local.state === "ready" ? "status-dot-ok" : "status-dot-off"} aria-hidden />
             <Sparkles className="size-3.5 text-muted-foreground" weight="bold" />
             <span className="pipeline-val">
               {m.cleanup.provider === "none"
@@ -73,8 +72,10 @@ export function Models({ go }: { go: (p: PageId) => void }) {
           </span>
           {status.gpu && (
             <>
-              <ArrowRight className="size-3.5 text-subtle-foreground" aria-hidden weight="bold" />
+              {/* not a step after clean-up: what the two above share, so a divider rather than an arrow */}
+              <span className="pipeline-divider" aria-hidden />
               <span className="pipeline-step">
+                <span className={gpuUsedMb <= status.gpu.totalMb ? "status-dot-ok" : "status-dot-off"} aria-hidden />
                 <Cpu className="size-3.5 text-muted-foreground" weight="bold" />
                 <span className="pipeline-val tabular-nums">{gb(gpuUsedMb)} / {gb(status.gpu.totalMb)} GB</span>
               </span>
@@ -172,7 +173,7 @@ export function Models({ go }: { go: (p: PageId) => void }) {
       {m.cleanup.provider !== "none" && (
         <Group label="Advanced tuning">
           <div className={cn("drow", advancedOpen && "drow-open")}>
-            <button type="button" className="row" onClick={() => setAdvancedOpen(!advancedOpen)} aria-expanded={advancedOpen}>
+            <button type="button" className="row mode-head" onClick={() => setAdvancedOpen(!advancedOpen)} aria-expanded={advancedOpen}>
               <SlidersHorizontal className="row-icon" aria-hidden />
               <span className="flex min-w-0 flex-1 flex-col gap-0.5 text-left">
                 <span className="row-title">Clean-up tuning</span>

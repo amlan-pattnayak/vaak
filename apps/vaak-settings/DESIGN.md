@@ -118,6 +118,16 @@ that were turned down are in `../../../docs/05-ui-stack-and-design-research.md` 
     lines up with the page title and the group label.
   - Anything new inside `.rows` follows the same rule (`src/index.css`, "One width for a group").
   - The owner flagged mismatched widths twice, first the dividers and then the tint.
+  - **A row inside an expandable row** (`.drow`) adds no side padding, because the `.drow` already pads 12 px. Its
+    icon, text and control then line up with every plain row. Before 2026-12-09 these rows sat 12 px inside on each
+    side; the owner spotted it on Models' "Clean-up tuning" (`.rows > .drow .row`, `src/index.css`).
+  - Unlayered rules in `src/index.css` beat Tailwind utilities, so `py-3` or `pl-8` on a `.drow` or `.drow-body` does
+    nothing. Put the spacing on an inner element, or give it a class.
+- **Strips** (`.pipeline-strip`: Models' "Active stack", Modes' "How vaak picks a mode") always carry a group note
+  saying what they show and how to read them. The owner couldn't tell what either strip meant without one.
+  - A status dot goes on every step that can be ready or not, and only on those: green when ready, a hollow ring
+    when not yet, amber when the step is Groq. A lone dot on one step read as a different kind of step.
+  - Arrows join steps that happen in order. Something the steps share, such as graphics memory, sits after a divider.
 - **Open or selected = a full-width tint.** Never an inset rounded highlight, and never a card inside a card.
 - **Expandable rows** open in place through `<Collapse>` (`src/components/collapse.tsx`). Long text is clamped, with
   "Show all N words".
@@ -210,7 +220,9 @@ something Rune can draw.
   colour, border, shadow, width fraction). Put flair on the page around the pill, not on the pill.
 - **Anatomy, left to right:**
   1. the lamp: grey while warming, red while live, a green check when done, a triangle for a warning;
-  2. the level meter;
+  2. the level meter while listening; while warming ("Loading models") and writing, the same track with an 18 px
+     segment that eases across and back, 0.9 s each way. The owner asked for a loader, because a grey dot and "Getting
+     ready" didn't say that vaak was busy (2026-12-09). Rune drives it from the ballistics thread (`SWEEP_*`);
   3. the state in words;
   4. the app badge, with a 12 px window glyph;
   5. the mode badge, with a 12 px wand glyph.

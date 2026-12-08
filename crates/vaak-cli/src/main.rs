@@ -1292,18 +1292,58 @@ async fn run_daemon(
                         let mut selection = String::new();
                         if is_ai_action {
                             if needs_selection {
+                                use vaak_win32::clipboard::SelectionCapture;
                                 let hwnd = active_ctx.hwnd;
                                 match tokio::task::spawn_blocking(move || {
                                     vaak_win32::clipboard::capture_selection_text(hwnd)
                                 })
                                 .await
-                                .ok()
-                                .flatten()
+                                .unwrap_or(SelectionCapture::NothingSelected)
                                 {
-                                    Some(s) => selection = s,
-                                    None => {
+                                    SelectionCapture::Text(s) => selection = s,
+                                    SelectionCapture::NothingSelected => {
                                         println!("[EDIT] no text selected — pasting as dictation.");
                                         plugin_plan = None;
+                                    }
+                                    SelectionCapture::WindowChanged => {
+                                        // The words were a command for a selection in the window
+                                        // the user has left: don't paste them anywhere and don't
+                                        // copy them either.
+                                        println!(
+                                            "[EDIT] window changed before the selection was read; nothing edited"
+                                        );
+                                        hud.set_state(HudState::Warning {
+                                            message: "Window changed — nothing edited".to_string(),
+                                        });
+                                        hide_hud_after(&hud, 2400);
+                                        let total_ms = t_all.elapsed().as_millis() as u64;
+                                        let (app, kind) = friendly_app_name(&active_ctx);
+                                        let (detail, method) = plugin_plan
+                                            .as_ref()
+                                            .map(|p| (Some(p.detail_label()), p.method_name()))
+                                            .unwrap_or((None, "plugin".to_string()));
+                                        let _ = history.push(
+                                            DictationRecord {
+                                                id: new_record_id(),
+                                                at: now_iso_utc(),
+                                                app,
+                                                detail,
+                                                kind,
+                                                mode: mode.id.clone(),
+                                                text: tier0_text.clone(),
+                                                words: tier0_text.split_whitespace().count(),
+                                                outcome: "failed".to_string(),
+                                                method,
+                                                note: Some(
+                                                    "Window changed before the selection was read — nothing edited"
+                                                        .to_string(),
+                                                ),
+                                                audio_ms: Some(audio_ms),
+                                                total_ms,
+                                            },
+                                            Some(&wav),
+                                        );
+                                        continue;
                                     }
                                 }
                             } else if !llm_on {

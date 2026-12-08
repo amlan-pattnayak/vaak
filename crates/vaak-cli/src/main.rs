@@ -662,6 +662,9 @@ async fn run_daemon(
                         ) {
                             (Ok(new_cfg), Ok(new_dict), Ok(new_modes)) => {
                                 hotkeys.set_double_tap_ms(new_cfg.hotkeys.double_tap_ms);
+                                // Settings edits history.json directly (clear, delete) and then asks for this reload:
+                                // re-read it first, or set_limits would write the old records back.
+                                history.reload();
                                 let _ = history.set_limits(
                                     new_cfg.general.history_limit,
                                     new_cfg.general.audio_ring_buffer,

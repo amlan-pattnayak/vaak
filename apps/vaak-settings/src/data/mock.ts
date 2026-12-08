@@ -343,6 +343,7 @@ export function createMockBridge(s: Scenario): Bridge {
     ]),
     setPluginEnabled: async () => { changed(); },
     clearHistory: async () => { d.history = []; changed(); },
+    deleteDictation: async (id) => { d.history = d.history.filter((x) => x.id !== id); changed(); },
     resetSettings: async () => { const f = scenarioData("ok"); d.input = f.input; d.modes = f.modes; d.dictionary = f.dictionary; d.pill = f.pill; changed(); },
     onChange: (cb) => { subs.add(cb); return () => { subs.delete(cb); }; },
   };

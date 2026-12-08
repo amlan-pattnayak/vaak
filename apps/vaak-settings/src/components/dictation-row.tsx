@@ -1,7 +1,8 @@
 // One dictation: when, the outcome mark, where it went, the mode, the first line, and a play chip while the audio
 // is still kept. Opens in place (the row's colour changes across its full width; no card) to show the whole text,
 // why it fell back if it did, and what can be done with it.
-import { AppWindow, ChevronDown, Copy, Globe, MessageSquare, Play, SquarePen, SquareTerminal } from "@/components/icons";
+import { AppWindow, ChevronDown, Copy, Globe, MessageSquare, Play, SquarePen, SquareTerminal, Trash2 } from "@/components/icons";
+import { Confirm } from "@/components/confirm";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { MODE_LABEL, useBridge, type Dictation } from "@/data";
 import { cn } from "@/lib/utils";
@@ -97,6 +98,11 @@ export function DictationRow({ d, open, onToggle }: { d: Dictation; open: boolea
             <span className="drow-meta" aria-live="polite">{flash ?? <>{d.words} words · {MODE_LABEL[d.mode]} · {d.totalMs ? `${(d.totalMs / 1000).toFixed(2)} s` : "—"}</>}</span>
             {d.audioMs && <button type="button" className="text-btn" title="Transcribe the audio again in its mode and copy the result" onClick={replay}><Play className="size-3.5" weight="bold" />Play</button>}
             <button type="button" className="text-btn" onClick={() => navigator.clipboard?.writeText(d.text)}><Copy className="size-3.5" weight="bold" />Copy</button>
+            <Confirm trigger={<button type="button" className="text-btn" />} action="Delete" title="Delete this dictation?"
+              body={`Its text${d.audioMs ? " and audio are" : " is"} deleted from this PC. This can't be undone.`}
+              onConfirm={() => void bridge.deleteDictation(d.id)}>
+              <Trash2 className="size-3.5" weight="bold" />Delete
+            </Confirm>
           </div>
         </div>
       </Collapse>

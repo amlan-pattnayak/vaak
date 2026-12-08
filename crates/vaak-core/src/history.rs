@@ -107,6 +107,26 @@ impl HistoryStore {
         self.persist()
     }
 
+    /// Deletes one dictation and its audio clip. Returns false when no record has that id.
+    pub fn remove(&mut self, id: &str) -> Result<bool> {
+        let before = self.records.len();
+        self.records.retain(|r| r.id != id);
+        if self.records.len() == before {
+            return Ok(false);
+        }
+        let _ = fs::remove_file(self.audio_path(id));
+        self.persist()?;
+        Ok(true)
+    }
+
+    /// Re-reads `history.json`, for when another process (the settings window) changed it. A file that can't be read
+    /// leaves the records in memory as they were, so a bad read never empties history.
+    pub fn reload(&mut self) {
+        if let Ok(records) = Self::read_records(&self.root) {
+            self.records = records;
+        }
+    }
+
     pub fn clear(&mut self) -> Result<()> {
         self.records.clear();
         let audio_dir = self.root.join("audio");
@@ -257,6 +277,47 @@ mod tests {
         let reloaded = HistoryStore::open(&dir, 3, 1).unwrap();
         assert_eq!(reloaded.records().len(), 3);
         assert_eq!(reloaded.records()[0].id, "r4");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn record(id: &str) -> DictationRecord {
+        DictationRecord {
+            id: id.into(),
+            at: "2026-12-09T00:00:00Z".into(),
+            app: "Chrome".into(),
+            detail: None,
+            kind: "app".into(),
+            mode: "prose".into(),
+            text: format!("text {id}"),
+            words: 2,
+            outcome: "pasted".into(),
+            method: "win32_clipboard_ctrl_v".into(),
+            note: None,
+            audio_ms: Some(900),
+            total_ms: 400,
+        }
+    }
+
+    /// The settings window deletes from history.json while the daemon holds its own copy: the daemon's reload must
+    /// see the delete, so its next write doesn't bring the record back.
+    #[test]
+    fn remove_deletes_record_and_audio_and_reload_sees_it() {
+        let dir = std::env::temp_dir().join(format!("vaak_hist_rm_{}", new_record_id()));
+        let mut daemon = HistoryStore::open(&dir, 10, 10).unwrap();
+        daemon.push(record("a"), Some(b"RIFFa")).unwrap();
+        daemon.push(record("b"), Some(b"RIFFb")).unwrap();
+
+        let mut settings = HistoryStore::open(&dir, 10, 10).unwrap();
+        assert!(settings.remove("a").unwrap());
+        assert!(!settings.remove("a").unwrap());
+        assert!(!settings.audio_path("a").exists());
+        assert!(settings.audio_path("b").exists());
+
+        daemon.reload();
+        daemon.set_limits(10, 10).unwrap();
+        let ids: Vec<_> = HistoryStore::open(&dir, 10, 10).unwrap().records().iter().map(|r| r.id.clone()).collect();
+        assert_eq!(ids, vec!["b".to_string()]);
 
         let _ = fs::remove_dir_all(&dir);
     }

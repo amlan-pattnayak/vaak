@@ -498,7 +498,8 @@ impl PluginRegistry {
                     continue;
                 }
 
-                // Longest-prefix trigger match so "search for" beats "search".
+                // Longest-prefix trigger match so "search for" beats "search": most words
+                // first, then the longest words (punctuation in a trigger doesn't count).
                 let mut triggers: Vec<&str> = action
                     .triggers
                     .iter()
@@ -506,14 +507,20 @@ impl PluginRegistry {
                     .filter(|t| !t.trim().is_empty())
                     .filter(|t| one_word_ok || t.split_whitespace().count() > 1)
                     .collect();
-                triggers.sort_by(|a, b| b.len().cmp(&a.len()));
+                triggers.sort_by_cached_key(|t| {
+                    let words = trigger_words(t);
+                    let letters: usize = words.iter().map(String::len).sum();
+                    std::cmp::Reverse((words.len(), letters))
+                });
 
                 for trigger in triggers {
                     if let Some(rest) = strip_trigger_prefix(trimmed, trigger) {
                         let mut payload = rest.trim().to_string();
                         if action.strip_trailing_punctuation {
                             payload = payload
-                                .trim_end_matches(|c: char| matches!(c, '.' | ',' | '?' | '!'))
+                                .trim_end_matches(|c: char| {
+                                    matches!(c, '.' | ',' | '?' | '!' | ';' | ':')
+                                })
                                 .trim()
                                 .to_string();
                         }
@@ -568,31 +575,62 @@ fn context_matches(matcher: &PluginMatch, ctx: &TargetContext) -> bool {
     true
 }
 
-/// Case-insensitive word-boundary prefix match, trimming leading separators (` `, `,`, `:`, `-`).
-fn strip_trigger_prefix<'a>(input: &'a str, trigger: &str) -> Option<&'a str> {
-    let trig = trigger.trim();
-    if trig.is_empty() || input.len() < trig.len() {
-        return None;
-    }
-    if !input.is_char_boundary(trig.len()) {
-        return None;
-    }
-    let (head, tail) = input.split_at(trig.len());
-    if !head.eq_ignore_ascii_case(trig) {
-        return None;
-    }
+/// Characters that separate the words of a spoken command. Whisper scatters punctuation between
+/// them ("Insert, To Do, Test the Card.") and writes "to-do" for "to do", so all of these count
+/// as spaces when matching a trigger. Apostrophes stay inside words: "google's" is not "google".
+fn is_word_separator(c: char) -> bool {
+    c.is_whitespace() || matches!(c, ',' | '.' | ':' | ';' | '!' | '?' | '-' | '–' | '—')
+}
 
-    // Must end on a word boundary (end of string, whitespace, or punctuation).
-    if let Some(first) = tail.chars().next() {
-        if first.is_alphanumeric() {
-            return None;
+/// The words of `text`, each with the byte offset just past its end in `text`.
+fn words_with_ends(text: &str) -> Vec<(&str, usize)> {
+    let mut out = Vec::new();
+    let mut start: Option<usize> = None;
+    for (i, c) in text.char_indices() {
+        if is_word_separator(c) {
+            if let Some(s) = start.take() {
+                out.push((&text[s..i], i));
+            }
+        } else if start.is_none() {
+            start = Some(i);
         }
     }
+    if let Some(s) = start {
+        out.push((&text[s..], text.len()));
+    }
+    out
+}
 
-    let cleaned = tail.trim_start_matches(|c: char| {
-        c.is_whitespace() || matches!(c, ',' | ':' | '-' | '—' | '.')
-    });
-    Some(cleaned)
+/// A trigger's words, lowercased: `"Insert To-Do"` → `["insert", "to", "do"]`.
+fn trigger_words(trigger: &str) -> Vec<String> {
+    words_with_ends(trigger)
+        .into_iter()
+        .map(|(w, _)| w.to_lowercase())
+        .collect()
+}
+
+/// Matches `trigger` against the first words of `input`, ignoring case and the punctuation in
+/// [`is_word_separator`], whole words only ("googled" never matches "google"). Returns the rest
+/// of the original `input` after the trigger, with leading separators trimmed and its own
+/// capitalization kept: `("Insert, To Do, Test the Card.", "insert to-do")` → `"Test the Card."`.
+fn strip_trigger_prefix<'a>(input: &'a str, trigger: &str) -> Option<&'a str> {
+    let trig = trigger_words(trigger);
+    if trig.is_empty() {
+        return None; // a trigger of only punctuation would match everything
+    }
+    let said = words_with_ends(input);
+    if said.len() < trig.len() {
+        return None;
+    }
+    let all_equal = trig
+        .iter()
+        .zip(&said)
+        .all(|(t, (w, _))| w.to_lowercase() == *t);
+    if !all_equal {
+        return None;
+    }
+    let end = said[trig.len() - 1].1;
+    Some(input[end..].trim_start_matches(is_word_separator))
 }
 
 #[cfg(test)]
@@ -853,6 +891,117 @@ steps = [{ kind = "send_keys", keys = "Ctrl+L" }]
             .match_intent("clear", &terminal_ctx())
             .expect("an app-specific pack chose its one-word trigger on purpose");
         assert_eq!(plan.action_id, "clear");
+    }
+
+    #[test]
+    fn triggers_ignore_whisper_punctuation_and_case() {
+        let reg = default_registry();
+        // daemon.log: "Insert, To Do, Test the Card." was pasted as text.
+        for ctx in [notepad_ctx(true), notepad_ctx(false), terminal_ctx()] {
+            let plan = reg
+                .match_intent("Insert, To Do, Test the Card.", &ctx)
+                .expect("insert to do with commas");
+            assert_eq!(plan.action_id, "snippet_todo");
+            // The payload keeps its own capitalization.
+            assert_eq!(plan.payload, "Test the Card");
+        }
+        // daemon.log: this one already matched; it still does.
+        let plan = reg
+            .match_intent("Insert to-do, tests.", &notepad_ctx(true))
+            .expect("insert to-do");
+        assert_eq!((plan.action_id.as_str(), plan.payload.as_str()), ("snippet_todo", "tests"));
+
+        for said in [
+            "insert to do: call Ravi",
+            "INSERT TO-DO — call Ravi!",
+            "Add; to do... call Ravi?",
+            "Insert to-do; call Ravi.",
+        ] {
+            let plan = reg
+                .match_intent(said, &notepad_ctx(true))
+                .unwrap_or_else(|| panic!("{said:?} should insert a todo"));
+            assert_eq!(plan.payload, "call Ravi", "{said:?}");
+        }
+
+        // Hyphens and punctuation inside the payload are the user's and stay.
+        let plan = reg
+            .match_intent("Insert todo, re-check the e-mail: v2.1 is out.", &notepad_ctx(true))
+            .expect("insert todo");
+        assert_eq!(plan.payload, "re-check the e-mail: v2.1 is out");
+
+        // Multi-byte text right after the trigger is sliced on a char boundary.
+        let plan = reg
+            .match_intent("Insert to do—café menu für Jürgen.", &notepad_ctx(true))
+            .expect("insert to do before non-ASCII text");
+        assert_eq!(plan.payload, "café menu für Jürgen");
+
+        // Global launchers and selection editing get the same tolerance.
+        let g = reg
+            .match_intent("Google, Rust Async.", &notepad_ctx(false))
+            .expect("google with a comma");
+        assert_eq!((g.action_id.as_str(), g.payload.as_str()), ("open_google", "Rust Async"));
+        let e = reg
+            .match_intent("Make this, concise!", &notepad_ctx(true))
+            .expect("make this concise with a comma");
+        assert_eq!(e.action_id, "make_concise");
+        let d = reg
+            .match_intent("Docs.rs serde", &notepad_ctx(false))
+            .expect("docs.rs");
+        assert_eq!((d.action_id.as_str(), d.payload.as_str()), ("open_docs_rs", "serde"));
+    }
+
+    #[test]
+    fn punctuation_tolerant_triggers_still_match_whole_words_only() {
+        let reg = default_registry();
+        let notepad = notepad_ctx(false);
+        for said in [
+            "insert told you so",
+            "Insert to dolphins in the tank.",
+            "Insert todos later.",
+            "Made this decision yesterday.",
+            "Googled it yesterday.",
+            "Google's stock fell.",
+            "Fixing grammar is hard.",
+            "...",
+            "",
+            "-",
+        ] {
+            assert!(
+                reg.match_intent(said, &notepad).is_none(),
+                "{said:?} should be ordinary dictation"
+            );
+        }
+        // One-word global triggers keep the terminal rule with punctuation around them.
+        assert!(reg.match_intent("Google, rust async.", &terminal_ctx()).is_none());
+        assert!(reg.match_intent("YouTube: lofi beats", &terminal_ctx()).is_none());
+
+        // Longest trigger still wins: "search for" over "search".
+        let yt = yt_registry();
+        let plan = yt
+            .match_intent("Search, for: rust async", &yt_ctx(false))
+            .expect("search for");
+        assert_eq!(plan.payload, "rust async");
+    }
+
+    #[test]
+    fn a_trigger_made_only_of_punctuation_never_matches() {
+        let spec: PluginSpec = toml::from_str(
+            r#"
+id = "odd"
+label = "Odd"
+[[actions]]
+id = "dash"
+label = "Dash"
+triggers = ["-", " , "]
+require_payload = false
+allow_in_editable = true
+steps = [{ kind = "paste_payload" }]
+"#,
+        )
+        .expect("valid spec");
+        let reg = PluginRegistry::from_specs(vec![spec]);
+        assert!(reg.match_intent("hello there", &notepad_ctx(true)).is_none());
+        assert!(reg.match_intent("- hello", &notepad_ctx(true)).is_none());
     }
 
     /// A fresh, empty temp dir unique to this process and test; removed again when dropped.

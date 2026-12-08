@@ -426,7 +426,16 @@ async fn stop_vaak() -> Result<(), String> {
 
 #[tauri::command]
 async fn replay_dictation(id: String) -> Result<(), String> {
-    match ipc_call(IpcRequest::Replay { id }).await? {
+    // A replay transcribes the audio again and may run the mode's clean-up LLM. With the models
+    // unloaded, the daemon waits up to 30 s for the speech engine (llama-server starts then too)
+    // and up to 45 s more for llama-server, so 90 s covers both waits plus a normal transcription
+    // and clean-up. If it still runs out, the daemon finishes anyway and its pill says so.
+    match ipc_call_with_timeout(
+        IpcRequest::Replay { id },
+        std::time::Duration::from_secs(90),
+    )
+    .await?
+    {
         IpcMessage::Ok => Ok(()),
         IpcMessage::Error { message } => Err(message),
         _ => Ok(()),

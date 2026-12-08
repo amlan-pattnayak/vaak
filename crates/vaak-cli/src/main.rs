@@ -852,7 +852,7 @@ async fn run_daemon(
                                     }
                                     Err(e) => {
                                         // Settings may have stopped waiting (its request times
-                                        // out after 3 s), so the pill reports the failure too.
+                                        // out after 90 s), so the pill reports the failure too.
                                         hud.set_state(HudState::Warning {
                                             message: "Replay failed — speech recognition error".to_string(),
                                         });

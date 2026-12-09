@@ -140,6 +140,27 @@ fn close_window(app: AppHandle) {
     }
 }
 
+/// The Explain popup's border, drawn by Windows along its rounded corners, in the page's border colour. True when
+/// Windows drew it (Windows 11), so the page can drop its own square border.
+#[tauri::command]
+fn set_window_border(app: AppHandle, r: u8, g: u8, b: u8) -> bool {
+    #[cfg(windows)]
+    if let Some(win) = app.get_webview_window("main") {
+        if let Ok(hwnd) = win.hwnd() {
+            return vaak_win32::memory::set_window_border(hwnd.0 as *mut std::ffi::c_void, r, g, b);
+        }
+    }
+    let _ = (app, r, g, b);
+    false
+}
+
+/// Whether the clean-up model's file is on disk (Home offers "This PC" only then).
+#[tauri::command]
+fn cleanup_model_present() -> bool {
+    let root = config_root();
+    load_cfg(&root).map(|cfg| root.join(&cfg.llm.local_model).exists()).unwrap_or(false)
+}
+
 #[tauri::command]
 fn show_window(app: AppHandle) {
     if let Some(win) = app.get_webview_window("main") {
@@ -837,6 +858,8 @@ fn main() {
             paste_again,
             restart_speech,
             list_speech_models,
+            set_window_border,
+            cleanup_model_present,
             record_pronunciation_sample,
             test_dictionary_sentence,
             get_about,

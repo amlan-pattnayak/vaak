@@ -146,7 +146,7 @@ export function createTauriBridge(): Bridge {
         memory: s.memory ? { inUseMb: s.memory.in_use_mb, vaakMb: s.memory.vaak_mb, totalMb: s.memory.total_mb } : null,
       };
       // graphics memory in use, to the 0.1 GB Home shows, so the bar follows models loading and unloading
-      const gpuUsed = Math.round((next.gpu?.parts.reduce((a, p) => a + p.mb, 0) ?? 0) / 100);
+      const gpuUsed = `${Math.round((next.gpu?.parts.reduce((a, p) => a + p.mb, 0) ?? 0) / 100)}/${Math.round((next.gpu?.parts.find((p) => p.label === "vaak")?.mb ?? 0) / 100)}`;
       const ramUsed = `${Math.round((next.memory?.inUseMb ?? 0) / 100)}/${Math.round((next.memory?.vaakMb ?? 0) / 100)}`;
       const sig = `${next.running}|${next.speech.state}|${next.speech.model}|${next.mic.connected}|${next.mic.chosen}|${next.wsl}|${gpuUsed}|${ramUsed}|${next.cleanup.provider}`;
       if (lastSig && sig !== lastSig) notify();
@@ -417,7 +417,11 @@ export function createTauriBridge(): Bridge {
     },
 
     async models(): Promise<ModelSettings> {
-      const [cfg, files] = await Promise.all([loadConfig(), invoke<{ file: string; size_mb: number }[]>("list_speech_models")]);
+      const [cfg, files, cleanupPresent] = await Promise.all([
+        loadConfig(),
+        invoke<{ file: string; size_mb: number }[]>("list_speech_models"),
+        invoke<boolean>("cleanup_model_present").catch(() => true),
+      ]);
       const speechFile = cfg.stt.local_model.split(/[\\/]/).pop() ?? "ggml-large-v3-turbo-q5_0.bin";
       // the Whisper files in vaak's models folder; the configured one is listed even if it has gone missing
       const found = files.some((f) => f.file === speechFile) ? files : [{ file: speechFile, size_mb: 0 }, ...files];
@@ -440,7 +444,7 @@ export function createTauriBridge(): Bridge {
             name: "Qwen3 1.7B",
             file: cfg.llm.local_model.split(/[\\/]/).pop() ?? "Qwen3-1.7B-Q4_K_M.gguf",
             sizeMb: 1200,
-            state: "ready",
+            state: cleanupPresent ? "ready" : "missing",
             note: "Optional local clean-up model.",
           },
           skipUnderWords: cfg.llm.bypass_max_words,

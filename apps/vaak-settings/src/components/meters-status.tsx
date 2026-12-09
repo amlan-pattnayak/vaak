@@ -22,25 +22,44 @@ export function DownloadProgress({ s }: { s: Status["speech"] }) {
 
 
 
-/** "Memory in use" (Home and Models): the graphics card, one figure as Windows gives it, and this PC's memory with
- *  vaak's share shaded apart. New readings glide on one spring rather than jump. */
+/** "Memory in use" (Home and Models): the graphics card and this PC's memory, each with vaak's share shaded apart
+ *  from other apps (the card as one figure when the system can't say who uses it). New readings glide on one spring
+ *  rather than jump. */
 export function MemoryMeters({ gpu, memory }: { gpu: Status["gpu"]; memory: Status["memory"] }) {
   return (
     <span className="mem-meters">
-      {gpu && (
-        <Meter label="Graphics card" total={gpu.totalMb} parts={[{ mb: gpu.parts.reduce((a, p) => a + p.mb, 0), i: 0 }]}
-          below={<span>{gpu.name}</span>} />
-      )}
+      {gpu && <GpuMeter gpu={gpu} />}
       {memory && memory.totalMb > 0 && (
         <Meter label="Memory" total={memory.totalMb}
           parts={[{ mb: memory.vaakMb, i: 0 }, { mb: Math.max(0, memory.inUseMb - memory.vaakMb), i: 1 }]}
-          below={<>
-            <span className="flex items-center gap-1.5"><span className="gpu-key" data-i={0} />vaak <Figure mb={memory.vaakMb} /></span>
-            <span className="flex items-center gap-1.5"><span className="gpu-key" data-i={1} />Other apps <Figure mb={Math.max(0, memory.inUseMb - memory.vaakMb)} /></span>
-          </>} />
+          below={<Shares vaak={memory.vaakMb} other={Math.max(0, memory.inUseMb - memory.vaakMb)} />} />
       )}
       {!gpu && <span className="mem-note">No NVIDIA graphics card, so the models run on the processor and use memory instead.</span>}
     </span>
+  );
+}
+
+function GpuMeter({ gpu }: { gpu: NonNullable<Status["gpu"]> }) {
+  const used = gpu.parts.reduce((a, p) => a + p.mb, 0);
+  // the daemon labels the parts "vaak" and "Other apps" when Windows says who uses the card; "In use" when it can't
+  const split = gpu.parts.some((p) => p.label === "vaak" || p.label === "Other apps");
+  const vaak = gpu.parts.filter((p) => p.label === "vaak").reduce((a, p) => a + p.mb, 0);
+  return (
+    <Meter label="Graphics card" total={gpu.totalMb}
+      parts={split ? [{ mb: vaak, i: 0 }, { mb: used - vaak, i: 1 }] : [{ mb: used, i: 0 }]}
+      below={<>
+        {split && <Shares vaak={vaak} other={used - vaak} />}
+        <span className={split ? "mem-name" : undefined}>{gpu.name}</span>
+      </>} />
+  );
+}
+
+function Shares({ vaak, other }: { vaak: number; other: number }) {
+  return (
+    <>
+      <span className="flex items-center gap-1.5"><span className="gpu-key" data-i={0} />vaak <Figure mb={vaak} /></span>
+      <span className="flex items-center gap-1.5"><span className="gpu-key" data-i={1} />Other apps <Figure mb={other} /></span>
+    </>
   );
 }
 

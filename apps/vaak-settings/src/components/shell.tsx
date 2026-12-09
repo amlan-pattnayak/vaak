@@ -87,7 +87,7 @@ function StatusLine({ collapsed }: { collapsed: boolean }) {
     text = phase === "listening" ? "Listening"
       : phase === "processing" ? "Writing"
         : phase === "warming" || loading ? "Loading models"
-          : sleeping ? "Sleeping"
+          : sleeping ? "Paused"
             : "Ready";
     detail = sleeping ? "wakes on dictation" : text === "Ready" ? "on this PC" : undefined; // longer labels would wrap
     mark = sleeping

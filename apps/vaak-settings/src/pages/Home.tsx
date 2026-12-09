@@ -2,7 +2,7 @@
 // headline says so, the pill shows what you'd see, and the fix sits directly below. Then the status rows (each opens
 // its page), then decisions, then the last dictation. Problems are never tucked away on another page.
 import { useState } from "react";
-import { ArrowRight, Check, Circle, Cpu, Download, Gauge, Info, Loader2, Mic, Power, RotateCw, ShieldCheck, Sparkles, SquareTerminal, TriangleAlert, X } from "@/components/icons";
+import { ArrowRight, Check, Circle, Cpu, Download, Gauge, Info, Loader2, Mic, Pause, Power, RotateCw, ShieldCheck, Sparkles, SquareTerminal, TriangleAlert, X } from "@/components/icons";
 import { MODE_LABEL, useBridge, type Status } from "@/data";
 import { useLoad } from "@/lib/use";
 import { direction } from "@/lib/direction";
@@ -36,6 +36,11 @@ export function Home({ go }: { go: (p: PageId, sub?: string) => void }) {
   const [history] = useLoad((b) => b.history());
   const [open, setOpen] = useState(false);
   const [stopping, setStopping] = useState(false);
+  const [pausing, setPausing] = useState(false);
+  const handlePause = async () => {
+    setPausing(true);
+    try { await b.pauseModels(); } finally { setPausing(false); }
+  };
   const sim = useSim();
   const handleStop = async () => {
     setStopping(true);
@@ -146,16 +151,19 @@ export function Home({ go }: { go: (p: PageId, sub?: string) => void }) {
             </button>
           </div>
           <Row icon={Gauge} title="Speech to text" sub={speechSub(status)}
-            value={status.speech.state === "sleeping" ? undefined : <span className="ready-tag">{status.speech.state === "ready" && <span className="status-dot-ok" aria-hidden />}{speechValue(status)}</span>}
-            control={status.speech.state === "sleeping" ? <Button variant="outline" size="sm" onClick={() => b.restartSpeech()}>Wake now</Button> : undefined}
-            onOpen={status.speech.state === "sleeping" ? undefined : () => go("models")} />
+            value={<span className="ready-tag">{status.speech.state === "ready" && <span className="status-dot-ok" aria-hidden />}{speechValue(status)}</span>}
+            onOpen={() => go("models")} />
           <Row icon={Sparkles} title="Clean-up" sub={CLEANUP_SUB[status.cleanup.provider]}
             value={status.cleanup.provider === "none" ? "Off" : status.cleanup.provider === "local" ? status.cleanup.model : <span className="text-cloud">Groq</span>} onOpen={() => go("models")} />
-          <Row icon={ShieldCheck} title="Privacy" sub={status.cloud ? "Some dictations go to Groq, with your key. Audio and text are not kept there." : "Audio and text never leave this PC."}
-            value={status.cloud ? <span className="text-cloud">Uses the cloud</span> : <span className="ready-tag"><span className="status-dot-ok" aria-hidden />Local only</span>} onOpen={() => go("privacy")} />
           {status.gpu
             ? <Row icon={Cpu} title="Graphics memory" sub={<GpuBar gpu={status.gpu} />} value={`${gb(status.gpu.parts.reduce((a, p) => a + p.mb, 0))} of ${gb(status.gpu.totalMb)} GB`} onOpen={() => go("models")} />
             : <Row icon={Cpu} title="Graphics memory" sub="No NVIDIA graphics card found, so vaak doesn't use one." value="Not used" disabled />}
+          {modelsRow(status) && (
+            <Row icon={Pause} title="AI models" sub={modelsRow(status)}
+              control={status.speech.state === "ready"
+                ? <Button variant="outline" size="sm" disabled={pausing} onClick={handlePause}>{pausing ? "Pausing…" : "Pause models"}</Button>
+                : <Button variant="outline" size="sm" disabled={status.speech.state === "loading"} onClick={() => b.restartSpeech()}>{status.speech.state === "loading" ? "Loading…" : "Wake now"}</Button>} />
+          )}
           <Row icon={Power} title="Background daemon" sub="Listening for your hotkey in the background. Stopping quits vaak and its tray icon, and frees all memory."
             control={<Button variant="outline" size="sm" disabled={stopping} onClick={handleStop}>{stopping ? "Stopping…" : "Stop vaak"}</Button>} />
         </Group>
@@ -177,11 +185,20 @@ export function Home({ go }: { go: (p: PageId, sub?: string) => void }) {
   );
 }
 
+/** The AI models row's line, or nothing when there are no models to pause (not downloaded, or stopped). */
+function modelsRow(s: Status) {
+  const mem = s.speech.device === "GPU" ? "graphics memory" : "memory";
+  if (s.speech.state === "ready") return `Loaded in ${mem}. Pausing frees it; vaak keeps listening, and your next dictation loads them again.`;
+  if (s.speech.state === "sleeping") return `Paused, so they use no ${mem}. Your next dictation loads them again, in a few seconds.`;
+  if (s.speech.state === "loading") return `Loading into ${mem}.`;
+  return undefined;
+}
+
 function speechSub(s: Status) {
   const sp = s.speech;
   if (sp.state === "missing") return `${sp.model} · not downloaded`;
   if (sp.state === "downloading") return `${sp.model} · downloading`;
-  if (sp.state === "sleeping") return `${sp.model} · sleeping to save graphics memory (wakes on next dictation)`;
+  if (sp.state === "sleeping") return `${sp.model} · paused to save ${sp.device === "GPU" ? "graphics memory" : "memory"}`;
   if (sp.state === "loading") return `${sp.model} · loading into ${sp.device === "GPU" ? "graphics memory" : "memory"}`;
   if (sp.state === "stopped") return `${sp.model} · stopped`;
   return `${sp.model} · on the ${sp.device === "GPU" ? "graphics card" : "processor"}`;
@@ -189,7 +206,7 @@ function speechSub(s: Status) {
 function speechValue(s: Status) {
   const sp = s.speech;
   if (sp.state === "downloading") return `${pct(sp)}%`;
-  if (sp.state === "sleeping") return "Sleeping";
+  if (sp.state === "sleeping") return "Paused";
   if (sp.state === "loading") return "Loading";
   if (sp.state !== "ready") return "—";
   return sp.typicalMs ? `${(sp.typicalMs[0] / 1000).toFixed(2)}–${(sp.typicalMs[1] / 1000).toFixed(2)} s` : "Not measured yet";

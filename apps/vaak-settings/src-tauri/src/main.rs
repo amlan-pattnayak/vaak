@@ -463,6 +463,15 @@ async fn paste_again(id: String) -> Result<(), String> {
     }
 }
 
+/// Unloads the local models now; vaak keeps listening, and the next dictation loads them again.
+#[tauri::command]
+async fn pause_models() -> Result<(), String> {
+    match ipc_call(IpcRequest::PauseModels).await? {
+        IpcMessage::Error { message } => Err(message),
+        _ => Ok(()),
+    }
+}
+
 #[tauri::command]
 async fn restart_speech() -> Result<(), String> {
     match ipc_call(IpcRequest::RestartSpeech).await? {
@@ -801,6 +810,7 @@ fn main() {
             replay_dictation,
             paste_again,
             restart_speech,
+            pause_models,
             record_pronunciation_sample,
             test_dictionary_sentence,
             get_about,

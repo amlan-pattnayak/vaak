@@ -214,6 +214,8 @@ export interface Bridge {
   stopVaak(): Promise<void>;
   downloadModel(): Promise<void>;
   restartSpeech(): Promise<void>;
+  /** Unload the local models now to free (graphics) memory; vaak keeps listening and the next dictation loads them. */
+  pauseModels(): Promise<void>;
 
   modes(): Promise<ModesSettings>;
   setModes(v: ModesSettings): Promise<void>;

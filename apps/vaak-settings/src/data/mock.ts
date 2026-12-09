@@ -310,7 +310,16 @@ export function createMockBridge(s: Scenario): Bridge {
     startVaak: async () => { d.status.running = true; changed(); },
     stopVaak: async () => { d.status.running = false; changed(); },
     downloadModel: async () => {},
-    restartSpeech: async () => {},
+    restartSpeech: async () => {
+      d.status.speech = { ...d.status.speech, state: "ready" };
+      if (d.status.gpu) d.status.gpu.parts = structuredClone(STATUS.gpu!.parts);
+      changed();
+    },
+    pauseModels: async () => {
+      d.status.speech = { ...d.status.speech, state: "sleeping" };
+      if (d.status.gpu) d.status.gpu.parts = [{ label: "Other apps", mb: 760 }];
+      changed();
+    },
     modes: () => wait(d.modes),
     setModes: async (v) => { d.modes = structuredClone(v); changed(); },
     runningApps: () => wait([

@@ -14,6 +14,9 @@ pub enum IpcRequest {
     Replay { id: String },
     PasteAgain { id: String },
     RestartSpeech,
+    /// Unloads the local models now, to free (graphics) memory. vaak keeps listening: the next dictation, or
+    /// `RestartSpeech` ("Wake now"), loads them again. Not `SetPaused`, which pauses the hotkey.
+    PauseModels,
     SetPaused { paused: bool },
     /// Gracefully stops the `vaak` daemon and its local sidecars.
     Quit,

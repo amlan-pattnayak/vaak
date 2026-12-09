@@ -143,7 +143,9 @@ export function createTauriBridge(): Bridge {
           usingInstead: s.mic.using_instead,
         },
       };
-      const sig = `${next.running}|${next.speech.state}|${next.speech.model}|${next.mic.connected}|${next.mic.chosen}|${next.wsl}`;
+      // graphics memory in use, to the 0.1 GB Home shows, so the bar follows models loading and unloading
+      const gpuUsed = Math.round((next.gpu?.parts.reduce((a, p) => a + p.mb, 0) ?? 0) / 100);
+      const sig = `${next.running}|${next.speech.state}|${next.speech.model}|${next.mic.connected}|${next.mic.chosen}|${next.wsl}|${gpuUsed}`;
       if (lastSig && sig !== lastSig) notify();
       lastSig = sig;
       return next;
@@ -276,7 +278,13 @@ export function createTauriBridge(): Bridge {
     },
 
     async restartSpeech() {
-      await invoke("restart_speech");
+      // waking can outlast the 3 s IPC wait; the status says "loading" meanwhile, so a timeout isn't a failure
+      await invoke("restart_speech").catch(() => {});
+      notify();
+    },
+
+    async pauseModels() {
+      await invoke("pause_models");
       notify();
     },
 

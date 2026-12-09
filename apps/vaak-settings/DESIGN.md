@@ -34,7 +34,7 @@ that were turned down are in `../../../docs/05-ui-stack-and-design-research.md` 
   - A button at the top and Ctrl+B both toggle it, and the choice is remembered (`vaak:sidebar`).
   - In the rail, every control stays usable. Page names show as tooltips, the status line shrinks to its mark (the
     whole line becomes its tooltip), and the theme becomes one button that cycles through the three themes.
-  - The status mark never borrows a theme icon: sleeping is the strips' grey ring, not a moon, because a moon above
+  - The status mark never borrows a theme icon: paused (models unloaded, by you or after idling) is the strips' grey ring, not a moon, because a moon above
     the dark-theme button read as a second theme switcher.
 - **Home** starts with the stage. The stage is one centred column, read top to bottom:
   - what to do, with the hotkey as a key chip that fills while the key is held;
@@ -44,6 +44,12 @@ that were turned down are in `../../../docs/05-ui-stack-and-design-research.md` 
 
   After a try, the sample sentence appears whole, because vaak pastes and does not type. Nothing on the stage is
   drawn to look like a taskbar.
+- **Home's "Active setup"** (owner's choice, 2026-12-09), under the strip: Speech to text, Clean-up, Graphics memory,
+  AI models, Background daemon. There is no Privacy row: the strip's Local/Cloud step already says it and opens
+  Privacy. "AI models" pauses them (unloads them now, freeing graphics memory; vaak keeps listening, and the next
+  dictation loads them) or, while paused, wakes them. It sits next to "Stop vaak" because both free memory, one
+  without quitting. The graphics-memory bar re-reads as soon as models load or unload, so it never shows 0 GB in use
+  beside a model on the graphics card.
 - **Direction:** Tally. Headline is dropped; its code (`data-direction=headline`, `HeadlineBody`, Hind) is still in
   the mock-up and is removed at the next clean-up. Build only Tally from now on.
 - **Window size:** the window must fit a 1080p screen at 150% scaling, which leaves about 1280×672. Every state was

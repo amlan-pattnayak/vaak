@@ -15,6 +15,7 @@ export {
   CheckIcon as Check,
   CaretDownIcon as ChevronDown,
   CaretLeftIcon as ChevronLeft,
+  PauseIcon as Pause,
   CaretRightIcon as ChevronRight,
   CircleIcon as Circle,
   XCircleIcon as CircleX,

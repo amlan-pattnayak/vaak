@@ -514,17 +514,24 @@ async fn run_daemon(
     });
 
     // Cache GPU telemetry in a background task so IpcRequest::GetStatus never blocks the main loop on nvidia-smi.
+    // It also re-reads at once when models load or unload (`gpu_refresh`): a reading taken just before a load said
+    // 0 GB in use for up to 12 s, and that is the reading Home showed.
     let gpu_cache: Arc<std::sync::Mutex<Option<vaak_core::ipc::GpuStatus>>> =
         Arc::new(std::sync::Mutex::new(None));
+    let gpu_refresh = Arc::new(tokio::sync::Notify::new());
     {
         let gpu_cache_bg = Arc::clone(&gpu_cache);
+        let refresh_bg = Arc::clone(&gpu_refresh);
         tokio::spawn(async move {
             loop {
                 let sampled = tokio::task::spawn_blocking(query_gpu_status).await.ok().flatten();
                 if let Ok(mut g) = gpu_cache_bg.lock() {
                     *g = sampled;
                 }
-                tokio::time::sleep(Duration::from_secs(12)).await;
+                tokio::select! {
+                    _ = tokio::time::sleep(Duration::from_secs(12)) => {}
+                    _ = refresh_bg.notified() => {}
+                }
             }
         });
     }
@@ -581,6 +588,7 @@ async fn run_daemon(
     let mut sidecars = SidecarManager::start(&cfg, root)?;
     sidecars.wait_ready(Duration::from_secs(45)).await?;
     models_loading.store(false, Ordering::Relaxed);
+    gpu_refresh.notify_one();
 
     let mut history = HistoryStore::open(
         root,
@@ -610,7 +618,9 @@ async fn run_daemon(
     println!("  • Press Escape to cancel, or Ctrl+C here to quit.\n");
 
     loop {
-        models_loading.store(false, Ordering::Relaxed);
+        if models_loading.swap(false, Ordering::Relaxed) {
+            gpu_refresh.notify_one();
+        }
         tokio::select! {
             Some(action) = async {
                 match tray_rx.as_mut() {
@@ -665,6 +675,7 @@ async fn run_daemon(
                     println!("[IDLE] Unloading local GPU sidecars after {unload_min}m idle.");
                     sidecars.unload_idle();
                     sidecars_sleeping = true;
+                    gpu_refresh.notify_one();
                 }
             }
             Some(cmd) = ipc_rx.recv() => {
@@ -769,6 +780,13 @@ async fn run_daemon(
                         println!("[IPC]  quitting vaak...");
                         let _ = cmd.reply.send(IpcMessage::Ok);
                         break Ok(());
+                    }
+                    IpcRequest::PauseModels => {
+                        sidecars.unload_idle();
+                        sidecars_sleeping = true;
+                        gpu_refresh.notify_one();
+                        println!("[IPC]  models paused (unloaded); the next dictation loads them again");
+                        IpcMessage::Ok
                     }
                     IpcRequest::RestartSpeech => {
                         last_activity = Instant::now();

@@ -12,8 +12,9 @@ export function Choice({ value, items, onChange, label, width = 160, disabled }:
       <SelectTrigger style={{ width }} aria-label={label}><SelectValue /></SelectTrigger>
       <SelectContent>
         {items.map((i) => (
-          <SelectItem key={i.value} value={i.value} disabled={i.disabled}>
-            {i.detail ? <span className="flex flex-col"><span>{i.label}</span><span className="text-xs text-muted-foreground">{i.detail}</span></span> : i.label}
+          // a two-line item grows past the list's 32 px row (as Input's microphone list does)
+          <SelectItem key={i.value} value={i.value} disabled={i.disabled} className={i.detail ? "h-auto py-1.5" : undefined}>
+            {i.detail ? <span className="flex flex-col gap-px leading-tight"><span>{i.label}</span><span className="text-xs text-muted-foreground">{i.detail}</span></span> : i.label}
           </SelectItem>
         ))}
       </SelectContent>

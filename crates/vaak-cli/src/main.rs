@@ -387,6 +387,68 @@ fn launch_answer_popup(root: &Path, title: &str, body: &str) {
         .spawn();
 }
 
+/// What vaak tells the settings window about itself. `speech_state`: "ready", "sleeping", "loading", "missing" or
+/// "stopped"; the caller knows which.
+#[cfg(windows)]
+fn daemon_status(
+    cfg: &VaakConfig,
+    root: &Path,
+    speech_state: &str,
+    gpu: Option<vaak_core::ipc::GpuStatus>,
+    wsl_connected: bool,
+    paused: bool,
+    typical_ms: Option<[u64; 2]>,
+) -> vaak_core::ipc::DaemonStatus {
+    use vaak_core::ipc::{CleanupStatus, DaemonStatus, MicStatus, SpeechStatus};
+    let size_mb = std::fs::metadata(root.join(&cfg.stt.local_model))
+        .map(|m| m.len() / (1024 * 1024))
+        .unwrap_or(580);
+    let mic_name = vaak_win32::audio::default_input_device_name();
+    DaemonStatus {
+        running: true,
+        paused,
+        speech: SpeechStatus {
+            model: cfg
+                .stt
+                .local_model
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("ggml-large-v3-turbo-q5_0.bin")
+                .to_string(),
+            size_mb,
+            device: if gpu.is_some() { "GPU".into() } else { "CPU".into() },
+            state: speech_state.to_string(),
+            typical_ms,
+        },
+        cleanup: CleanupStatus {
+            provider: cfg.llm.provider.clone(),
+            model: if cfg.llm.provider == "none" {
+                None
+            } else if cfg.llm.provider == "groq" {
+                Some(cfg.byok.groq.llm_model.clone())
+            } else {
+                cfg.llm
+                    .local_model
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .map(String::from)
+            },
+        },
+        cloud: cfg.byok.groq.enabled && (cfg.stt.provider == "groq" || cfg.llm.provider == "groq"),
+        wsl: if wsl_connected { "connected".to_string() } else { "not-set-up".to_string() },
+        gpu,
+        mic: MicStatus {
+            connected: mic_name.is_some(),
+            chosen: if cfg.audio.device == "default" {
+                mic_name.unwrap_or_else(|| "System default".to_string())
+            } else {
+                cfg.audio.device.clone()
+            },
+            using_instead: None,
+        },
+    }
+}
+
 #[cfg(windows)]
 async fn run_daemon(
     root: &Path,
@@ -394,21 +456,20 @@ async fn run_daemon(
     rune_hud: Option<std::sync::Arc<vaak_hud_rune::RunePillHud>>,
     mut tray_rx: Option<tokio::sync::mpsc::UnboundedReceiver<vaak_hud_rune::TrayAction>>,
 ) -> Result<()> {
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
 
     use crossbeam_channel::unbounded;
     use tokio::sync::mpsc;
     use vaak_core::history::{new_record_id, now_iso_utc, DictationRecord, HistoryStore};
-    use vaak_core::ipc::{
-        CleanupStatus, DaemonStatus, IpcMessage, IpcRequest, MicStatus, SpeechStatus,
-    };
+    use vaak_core::ipc::{DaemonStatus, IpcMessage, IpcRequest};
     use vaak_core::ports::{
         AudioCapture, ContextDetector, HotkeyEvent, HotkeyProvider, HudState, InjectOutcome,
         TargetContext,
     };
     use vaak_hud_rune::TrayAction;
     use vaak_win32::action::{ActionOutcome, Win32ActionExecutor};
-    use vaak_win32::audio::{default_input_device_name, WasapiAudioCapture};
+    use vaak_win32::audio::WasapiAudioCapture;
     use vaak_win32::clipboard::Win32ClipboardInjector;
     use vaak_win32::context::Win32ContextDetector;
     use vaak_win32::hotkey::Win32HotkeyProvider;
@@ -426,10 +487,6 @@ async fn run_daemon(
     }
 
     hud.set_state(HudState::WarmingGpu);
-
-    println!("Booting vaak sidecars...");
-    let mut sidecars = SidecarManager::start(&cfg, root)?;
-    sidecars.wait_ready(Duration::from_secs(45)).await?;
 
     let audio = Arc::new(WasapiAudioCapture::new());
     let ctx_detector = Win32ContextDetector;
@@ -456,6 +513,55 @@ async fn run_daemon(
         }
     });
 
+    // Cache GPU telemetry in a background task so IpcRequest::GetStatus never blocks the main loop on nvidia-smi.
+    let gpu_cache: Arc<std::sync::Mutex<Option<vaak_core::ipc::GpuStatus>>> =
+        Arc::new(std::sync::Mutex::new(None));
+    {
+        let gpu_cache_bg = Arc::clone(&gpu_cache);
+        tokio::spawn(async move {
+            loop {
+                let sampled = tokio::task::spawn_blocking(query_gpu_status).await.ok().flatten();
+                if let Ok(mut g) = gpu_cache_bg.lock() {
+                    *g = sampled;
+                }
+                tokio::time::sleep(Duration::from_secs(12)).await;
+            }
+        });
+    }
+
+    // What the settings window hears while the loop below is busy (loading models, transcribing): the last status
+    // it was sent, with the speech engine marked "loading" while models load. Without it, the window kept its last
+    // answer ("Ready") while the pill said "Loading models", or decided vaak wasn't running.
+    let boot_speech = if cfg.byok.groq.enabled && cfg.stt.provider == "groq" {
+        "ready"
+    } else if !root.join(&cfg.stt.local_model).exists() {
+        "missing"
+    } else {
+        "loading"
+    };
+    let last_status: Arc<std::sync::Mutex<Option<DaemonStatus>>> = Arc::new(std::sync::Mutex::new(Some(
+        daemon_status(&cfg, root, boot_speech, None, false, false, None),
+    )));
+    let models_loading = Arc::new(AtomicBool::new(true));
+    let status_when_busy = {
+        let last = Arc::clone(&last_status);
+        let loading = Arc::clone(&models_loading);
+        let gpu = Arc::clone(&gpu_cache);
+        move || -> Option<IpcMessage> {
+            let mut st = last.lock().ok()?.clone()?;
+            if loading.load(Ordering::Relaxed) && st.speech.state != "missing" {
+                st.speech.state = "loading".to_string();
+            }
+            if st.gpu.is_none() {
+                st.gpu = gpu.lock().ok().and_then(|g| g.clone());
+                if st.gpu.is_some() {
+                    st.speech.device = "GPU".to_string();
+                }
+            }
+            Some(IpcMessage::Status(st))
+        }
+    };
+
     // Start the Windows named-pipe IPC server for `vaak-settings.exe`.
     let (ipc_tx, mut ipc_rx) = mpsc::channel::<IpcCommand>(32);
     let audio_ipc = Arc::clone(&audio);
@@ -466,8 +572,15 @@ async fn run_daemon(
         level_rx_factory: Arc::new(move || audio_ipc.subscribe_levels()),
         key_rx_factory: Arc::new(move || hk_ipc_keys.subscribe_keys()),
         set_key_capture: Arc::new(move |en| hk_ipc_cap.set_capture_mode(en)),
+        status_when_busy: Arc::new(status_when_busy),
     });
     tokio::spawn(run_ipc_server(ipc_handles));
+
+    // The models load once the settings window can already ask (it hears "loading" until they're up).
+    println!("Booting vaak sidecars...");
+    let mut sidecars = SidecarManager::start(&cfg, root)?;
+    sidecars.wait_ready(Duration::from_secs(45)).await?;
+    models_loading.store(false, Ordering::Relaxed);
 
     let mut history = HistoryStore::open(
         root,
@@ -491,28 +604,13 @@ async fn run_daemon(
         hud_boot.set_state(HudState::Hidden);
     });
 
-    // Cache GPU telemetry in a background task so IpcRequest::GetStatus never blocks the main loop on nvidia-smi.
-    let gpu_cache: Arc<std::sync::Mutex<Option<vaak_core::ipc::GpuStatus>>> =
-        Arc::new(std::sync::Mutex::new(None));
-    {
-        let gpu_cache_bg = Arc::clone(&gpu_cache);
-        tokio::spawn(async move {
-            loop {
-                let sampled = tokio::task::spawn_blocking(query_gpu_status).await.ok().flatten();
-                if let Ok(mut g) = gpu_cache_bg.lock() {
-                    *g = sampled;
-                }
-                tokio::time::sleep(Duration::from_secs(12)).await;
-            }
-        });
-    }
-
     println!("\nvaak is LIVE (IPC pipe \\\\.\\pipe\\vaak-ipc ready)!");
     println!("  • Hold Right-Alt to dictate (double-tap for hands-free)");
     println!("  • Hold Right-Alt + Shift for structured Agent Prompt mode");
     println!("  • Press Escape to cancel, or Ctrl+C here to quit.\n");
 
     loop {
+        models_loading.store(false, Ordering::Relaxed);
         tokio::select! {
             Some(action) = async {
                 match tray_rx.as_mut() {
@@ -574,9 +672,6 @@ async fn run_daemon(
                     IpcRequest::GetStatus => {
                         let gpu = gpu_cache.lock().ok().and_then(|g| g.clone());
                         let model_path = root.join(&cfg.stt.local_model);
-                        let size_mb = std::fs::metadata(&model_path)
-                            .map(|m| m.len() / (1024 * 1024))
-                            .unwrap_or(580);
                         let speech_state = if cfg.byok.groq.enabled && cfg.stt.provider == "groq" {
                             "ready"
                         } else if !model_path.exists() {
@@ -588,8 +683,6 @@ async fn run_daemon(
                         } else {
                             "stopped"
                         };
-                        let mic_name = default_input_device_name();
-                        let mic_connected = mic_name.is_some();
                         let typical_ms = {
                             let times: Vec<u64> = history
                                 .records()
@@ -605,54 +698,19 @@ async fn run_daemon(
                                 Some([lo, hi])
                             }
                         };
-                        IpcMessage::Status(DaemonStatus {
-                            running: true,
-                            paused: hotkeys.is_paused(),
-                            speech: SpeechStatus {
-                                model: cfg
-                                    .stt
-                                    .local_model
-                                    .file_name()
-                                    .and_then(|s| s.to_str())
-                                    .unwrap_or("ggml-large-v3-turbo-q5_0.bin")
-                                    .to_string(),
-                                size_mb,
-                                device: if gpu.is_some() { "GPU".into() } else { "CPU".into() },
-                                state: speech_state.to_string(),
-                                typical_ms,
-                            },
-                            cleanup: CleanupStatus {
-                                provider: cfg.llm.provider.clone(),
-                                model: if cfg.llm.provider == "none" {
-                                    None
-                                } else if cfg.llm.provider == "groq" {
-                                    Some(cfg.byok.groq.llm_model.clone())
-                                } else {
-                                    cfg.llm
-                                        .local_model
-                                        .file_name()
-                                        .and_then(|s| s.to_str())
-                                        .map(String::from)
-                                },
-                            },
-                            cloud: cfg.byok.groq.enabled
-                                && (cfg.stt.provider == "groq" || cfg.llm.provider == "groq"),
-                            wsl: if wsl_bridge.is_connected() {
-                                "connected".to_string()
-                            } else {
-                                "not-set-up".to_string()
-                            },
+                        let status = daemon_status(
+                            &cfg,
+                            root,
+                            speech_state,
                             gpu,
-                            mic: MicStatus {
-                                chosen: if cfg.audio.device == "default" {
-                                    mic_name.unwrap_or_else(|| "System default".to_string())
-                                } else {
-                                    cfg.audio.device.clone()
-                                },
-                                connected: mic_connected,
-                                using_instead: None,
-                            },
-                        })
+                            wsl_bridge.is_connected(),
+                            hotkeys.is_paused(),
+                            typical_ms,
+                        );
+                        if let Ok(mut last) = last_status.lock() {
+                            *last = Some(status.clone());
+                        }
+                        IpcMessage::Status(status)
                     }
                     IpcRequest::ReloadConfig => {
                         match (
@@ -714,6 +772,7 @@ async fn run_daemon(
                     }
                     IpcRequest::RestartSpeech => {
                         last_activity = Instant::now();
+                        models_loading.store(true, Ordering::Relaxed);
                         match sidecars.restart_speech(&cfg, root) {
                             Ok(()) => {
                                 sidecars_sleeping = false;
@@ -770,6 +829,9 @@ async fn run_daemon(
                                 let stt_res = if cfg.byok.groq.enabled && cfg.stt.provider == "groq" {
                                     sidecars.transcribe_groq(&cfg, wav, &prime).await
                                 } else {
+                                    if !sidecars.is_whisper_running() {
+                                        models_loading.store(true, Ordering::Relaxed);
+                                    }
                                     if sidecars.ensure_started(&cfg, root).is_ok() {
                                         sidecars_sleeping = false;
                                     }
@@ -800,6 +862,7 @@ async fn run_daemon(
                                                 // Same as a live dictation: wake an idle-unloaded
                                                 // llama-server so the mode's clean-up actually runs.
                                                 if cfg.llm.provider == "local" && !sidecars.is_llama_running() {
+                                                    models_loading.store(true, Ordering::Relaxed);
                                                     if sidecars.ensure_started(&cfg, root).is_ok() {
                                                         let _ = sidecars.wait_ready(Duration::from_secs(45)).await;
                                                     }
@@ -941,6 +1004,9 @@ async fn run_daemon(
                                         let stt_res = if cfg.byok.groq.enabled && cfg.stt.provider == "groq" {
                                             sidecars.transcribe_groq(&cfg, wav, "").await
                                         } else {
+                                            if !sidecars.is_whisper_running() {
+                                                models_loading.store(true, Ordering::Relaxed);
+                                            }
                                             if sidecars.ensure_started(&cfg, root).is_ok() {
                                                 sidecars_sleeping = false;
                                             }
@@ -1023,6 +1089,9 @@ async fn run_daemon(
                                         let stt_res = if cfg.byok.groq.enabled && cfg.stt.provider == "groq" {
                                             sidecars.transcribe_groq(&cfg, wav, &prime).await
                                         } else {
+                                            if !sidecars.is_whisper_running() {
+                                                models_loading.store(true, Ordering::Relaxed);
+                                            }
                                             if sidecars.ensure_started(&cfg, root).is_ok() {
                                                 sidecars_sleeping = false;
                                             }
@@ -1247,6 +1316,7 @@ async fn run_daemon(
                         } else {
                             if !sidecars.is_whisper_running() {
                                 hud.set_state(HudState::WarmingGpu);
+                                models_loading.store(true, Ordering::Relaxed);
                                 if let Err(e) = sidecars.ensure_started(&cfg, root) {
                                     eprintln!("[ERR]  sidecar start failed: {e}");
                                     hud.set_state(HudState::Warning {
@@ -1411,6 +1481,7 @@ async fn run_daemon(
                                 // Ensure local llama-server is actually running & healthy (e.g. if just toggled on or idle-unloaded).
                                 if use_local && !sidecars.is_llama_running() {
                                     hud.set_state(HudState::WarmingGpu);
+                                    models_loading.store(true, Ordering::Relaxed);
                                     if let Err(e) = sidecars.ensure_started(&cfg, root) {
                                         eprintln!("[ERR]  llama-server start failed: {e}");
                                         hud.set_state(HudState::Warning {
@@ -1650,6 +1721,7 @@ async fn run_daemon(
                         let mut transform_failed: Option<String> = None;
                         let final_text = if run_llm {
                             if cfg.llm.provider == "local" && !sidecars.is_llama_running() {
+                                models_loading.store(true, Ordering::Relaxed);
                                 if sidecars.ensure_started(&cfg, root).is_ok() {
                                     let _ = sidecars.wait_ready(Duration::from_secs(45)).await;
                                 }

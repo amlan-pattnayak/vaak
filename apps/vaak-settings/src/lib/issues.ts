@@ -42,7 +42,7 @@ export function issuesOf(s: Status): Issue[] {
   if (!s.mic.connected)
     out.push({ id: "mic-missing", blocking: false, kind: "problem", title: "Your microphone isn't connected",
       sub: `vaak is using ${s.mic.usingInstead ?? "another microphone"} until it's back.`, action: "Choose another" });
-  if (!s.gpu)
+  if (!s.gpu && sp.state !== "loading")
     out.push({ id: "no-gpu", blocking: false, kind: "decision", title: "No NVIDIA graphics card found",
       sub: "Speech runs on the processor, so it takes longer. A smaller model is quicker, or you can use your own Groq key (your audio goes to Groq).",
       action: "Use a smaller model" });

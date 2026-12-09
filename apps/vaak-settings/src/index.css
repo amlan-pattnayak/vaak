@@ -554,9 +554,12 @@ button.pipeline-step:hover { background: var(--gesso-fill); }
 .group-action:hover { color: var(--gesso-text-1); }
 .group-action svg { width: 12px; height: 12px; }
 
-/* Home's "Memory in use": one bar per meter, label left, figure right. */
-.mem-meters { display: flex; flex-direction: column; gap: 6px; padding-top: 4px; }
-.mem-meter { display: grid; grid-template-columns: 96px minmax(0, 1fr) 104px; align-items: center; gap: 10px; font-size: 12px; color: var(--gesso-text-2); }
+/* "Memory in use" (Home, Models): one bar per meter, label left, figure right, a quiet line under the bar. */
+.mem-meters { display: flex; flex-direction: column; gap: 8px; padding-top: 4px; }
+.mem-meter { display: grid; grid-template-columns: 96px minmax(0, 1fr) 104px; align-items: center; column-gap: 10px; row-gap: 3px; font-size: 12px; color: var(--gesso-text-2); }
 .mem-meter .gpu-bar { max-width: none; }
 .mem-num { font-variant-numeric: tabular-nums; color: var(--gesso-text-1); white-space: nowrap; text-align: right; }
-.mem-num span { color: var(--gesso-text-2); }
+.mem-num > span:last-child { color: var(--gesso-text-2); }
+.mem-below { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--gesso-text-3); }
+.mem-below .tabular-nums { color: var(--gesso-text-2); }
+.mem-note { font-size: 12px; color: var(--gesso-text-3); }

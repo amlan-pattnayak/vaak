@@ -39,7 +39,7 @@ const STATUS: Status = {
   // Windows gives one figure for the whole card, so the daemon reports one part
   gpu: { name: "NVIDIA GeForce RTX 4050 Laptop GPU", totalMb: 6141, parts: [{ label: "In use", mb: 880 }] },
   mic: { chosen: "default", connected: true },
-  memory: { usedMb: 410, totalMb: 16384 },
+  memory: { inUseMb: 7400, vaakMb: 410, totalMb: 16068 },
 };
 
 const DEVICES: Device[] = [
@@ -318,7 +318,7 @@ export function createMockBridge(s: Scenario): Bridge {
       await new Promise((r) => setTimeout(r, 1500));
       d.status.speech = { ...d.status.speech, state: "ready" };
       if (d.status.gpu) d.status.gpu.parts = structuredClone(STATUS.gpu!.parts);
-      if (d.status.memory) d.status.memory.usedMb = STATUS.memory!.usedMb;
+      if (d.status.memory) d.status.memory = structuredClone(STATUS.memory);
       changed();
     },
     modes: () => wait(d.modes),
@@ -353,7 +353,7 @@ export function createMockBridge(s: Scenario): Bridge {
       // as vaak does: clean-up on this PC loads Qwen (about 1.3 GB), and a new speech model reloads Whisper
       const llm = v.cleanup.provider === "local" ? 1300 : 0;
       if (d.status.gpu) d.status.gpu.parts = [{ label: "In use", mb: STATUS.gpu!.parts[0].mb + llm }];
-      if (d.status.memory) d.status.memory.usedMb = STATUS.memory!.usedMb + (llm ? 300 : 0);
+      if (d.status.memory) d.status.memory = { ...STATUS.memory!, inUseMb: STATUS.memory!.inUseMb + (llm ? 300 : 0), vaakMb: STATUS.memory!.vaakMb + (llm ? 300 : 0) };
       const opt = v.speech.options.find((o) => o.id === v.speech.chosen);
       if (opt && v.speech.chosen !== was.speech.chosen && d.status.running) {
         d.status.speech = { ...d.status.speech, model: opt.name, state: "loading" };

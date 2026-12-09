@@ -42,8 +42,9 @@ export type Status = {
   /** null: no NVIDIA graphics card. */
   gpu: { name: string; totalMb: number; parts: { label: string; mb: number }[] } | null;
   mic: { chosen: string; connected: boolean; usingInstead?: string };
-  /** Memory (RAM) used by vaak and its model servers, and the PC's total. null: an older vaak that doesn't say. */
-  memory: { usedMb: number; totalMb: number } | null;
+  /** This PC's memory (RAM): in use by every program, the part vaak and its model servers use, and installed.
+   *  null: an older vaak, or a system that doesn't say. */
+  memory: { inUseMb: number; vaakMb: number; totalMb: number } | null;
 };
 
 /** Whisper's English-only models end in ".en" (small.en, ggml-small.en-q5_1.bin). */

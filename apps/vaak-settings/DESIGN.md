@@ -50,9 +50,18 @@ that were turned down are in `../../../docs/05-ui-stack-and-design-research.md` 
     - Microphone: a list.
     - Speech to text: a list of the Whisper models on disk, plus "Get more models…", which opens Models. Choosing one
       saves it, and vaak reloads Whisper. The line says where it runs and how fast, or that it's paused or loading.
-    - Clean-up: Off / This PC / Groq. Groq is offered once its key is saved, and its line is amber.
-    - Memory in use: the graphics card and vaak's memory (RAM), one bar each. Windows gives one figure for the whole
-      card, not one per program. The bars re-read as soon as models load or unload. While paused, "Wake now".
+    - Clean-up: Off / This PC / Cloud. "Cloud", not "Groq": any cloud provider fits behind it (owner, 2026-12-09).
+      Without a key, choosing Cloud opens Privacy & cloud. Its line names the provider, in amber.
+    - Memory in use (also on Models, under the Active stack): two meters.
+      - Graphics card: one figure, as Windows gives it for the whole card, not one per program. The card's name sits
+        under its own bar.
+      - Memory: this PC's memory in use, with vaak's share shaded apart (ink) from other apps (grey) on the same bar,
+        and a key under it. The owner flagged "vaak's memory … of 16 GB" as wrong: 16 GB is the PC's.
+      - Readings glide on the spring; they never jump (see Motion). After a load or unload the daemon reads the card
+        every second for 10 s, because a model fills graphics memory over seconds.
+      - The RAM's make or type is not shown: Windows only gives it through WMI, Linux through root-only tools, and
+        macOS through system_profiler, so there is no safe way that works everywhere.
+    - While paused, "Wake now" sits on the memory row.
     - vaak: "Stop vaak".
   - **No strip, no Privacy row, no Pause.** The strip only repeated the rows. Privacy is one click away in the sidebar,
     and Groq is amber wherever it's chosen. Pause looked the same as Stop; the idle timer (Models → Sleep when idle)
@@ -217,7 +226,9 @@ that were turned down are in `../../../docs/05-ui-stack-and-design-research.md` 
 
 - **One spring:** `--spring` is critically damped, as a CSS `linear()` curve, so it settles without overshoot. Layout
   moves never overshoot.
-- **Budgets (300 ms or less):**
+- **Budgets (300 ms or less):** the one exception is the memory meters. They show readings that arrive a second
+  apart while models load, and the owner asked them to move like a spring, not jump (2026-12-09); at 300 ms each
+  reading would be a separate step.
 
   | Motion | Duration |
   |---|---|
@@ -227,6 +238,7 @@ that were turned down are in `../../../docs/05-ui-stack-and-design-research.md` 
   | Accordion open | 260 ms; contents fade in and settle 4 px |
   | Accordion close | 220 ms |
   | Pill appear | 180 ms, fade + scale 0.96 → 1 |
+  | Memory meters (bars and figures) | 800 ms visual (Motion spring, bounce 0); still by about 1.1 s |
 
 - **Reduced motion:** under `prefers-reduced-motion`, rows and chevrons switch without animating.
 - **Verify motion frame by frame,** not from stills. Sample the value every animation frame in one headless page and

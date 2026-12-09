@@ -2,14 +2,14 @@
 // row (radio); one that isn't downloaded offers Download in its row instead. Groq is the one cloud choice and is
 // always marked in the cloud colour; it needs a key from Privacy & cloud first.
 import { useRef, useState } from "react";
-import { ArrowRight, ChevronDown, Cpu, Download, Gauge, Languages, Scissors, SlidersHorizontal, Sparkles, Timer, WandSparkles } from "@/components/icons";
+import { ArrowRight, ChevronDown, Cpu, Download, Gauge, Languages, Scissors, SlidersHorizontal, Sparkles, Timer, WandSparkles, Memory } from "@/components/icons";
 import { useBridge, type ModelFile, type ModelSettings, englishOnly } from "@/data";
 import { useLoad } from "@/lib/use";
 import { Group, PageHeader, Row } from "@/components/rows";
 import { PageSkeleton } from "@/components/skeleton";
 import { Choice } from "@/components/choice";
 import { Collapse } from "@/components/collapse";
-import { GpuBar, gb } from "@/components/meters-status";
+import { MemoryMeters, gb } from "@/components/meters-status";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Switch } from "@/components/ui/switch";
 import { Button } from "@/components/ui/button";
@@ -82,10 +82,7 @@ export function Models({ go }: { go: (p: PageId) => void }) {
             </>
           )}
         </div>
-        {status.gpu && (
-          <Row icon={Cpu} title={`Graphics memory · ${status.gpu.name}`} sub={<GpuBar gpu={status.gpu} />}
-            value={`${gb(gpuUsedMb)} of ${gb(status.gpu.totalMb)} GB`} />
-        )}
+        {(status.gpu || status.memory) && <Row icon={Memory} title="Memory in use" sub={<MemoryMeters gpu={status.gpu} memory={status.memory} />} />}
         <Row icon={Timer} title="Sleep when idle (free graphics memory)"
           sub={m.idleUnloadMin ? `Unloads local models after ${m.idleUnloadMin} minutes of inactivity. Wakes automatically on your next dictation.` : "Local models stay loaded so every dictation starts immediately."}
           control={<Choice label="Sleep when idle" width={160} value={String(m.idleUnloadMin)}

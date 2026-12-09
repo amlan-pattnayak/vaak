@@ -5,9 +5,9 @@ pub fn processes_mb(pids: &[u32]) -> u64 {
     pids.iter().map(|&pid| working_set_bytes(pid)).sum::<u64>() / (1024 * 1024)
 }
 
-/// Physical memory installed in this PC, in MB (0 if Windows doesn't say).
+/// This PC's physical memory in use by every program, and installed, in MB; `(0, 0)` if the system doesn't say.
 #[cfg(windows)]
-pub fn total_mb() -> u64 {
+pub fn system_mb() -> (u64, u64) {
     use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
     let mut m = MEMORYSTATUSEX {
         dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
@@ -15,16 +15,17 @@ pub fn total_mb() -> u64 {
     };
     unsafe {
         if GlobalMemoryStatusEx(&mut m).is_ok() {
-            m.ullTotalPhys / (1024 * 1024)
+            let mb = 1024 * 1024;
+            ((m.ullTotalPhys.saturating_sub(m.ullAvailPhys)) / mb, m.ullTotalPhys / mb)
         } else {
-            0
+            (0, 0)
         }
     }
 }
 
 #[cfg(not(windows))]
-pub fn total_mb() -> u64 {
-    0
+pub fn system_mb() -> (u64, u64) {
+    (0, 0)
 }
 
 #[cfg(windows)]

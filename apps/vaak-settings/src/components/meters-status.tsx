@@ -1,4 +1,6 @@
-// Pieces shared by Home and Models: the download bar and the graphics-memory bar.
+// Pieces shared by Home and Models: the download bar and the memory meters.
+import { useEffect } from "react";
+import { motion, useReducedMotion, useSpring, useTransform } from "motion/react";
 import type { Status } from "@/data";
 import { pct } from "@/lib/issues";
 
@@ -18,43 +20,62 @@ export function DownloadProgress({ s }: { s: Status["speech"] }) {
   );
 }
 
-export function GpuBar({ gpu }: { gpu: NonNullable<Status["gpu"]> }) {
-  return (
-    <span className="flex flex-col gap-1.5 pt-1">
-      <span className="gpu-bar" role="img" aria-label={gpu.parts.map((p) => `${p.label} ${gb(p.mb)} GB`).join(", ")}>
-        {gpu.parts.map((p, i) => <span key={p.label} className="gpu-seg" data-i={gpu.parts.length === 1 ? 1 : i} style={{ width: `${(p.mb / gpu.totalMb) * 100}%` }} />)}
-      </span>
-      <span className="flex gap-3 text-xs">
-        {gpu.parts.map((p, i) => <span key={p.label} className="flex items-center gap-1.5"><span className="gpu-key" data-i={gpu.parts.length === 1 ? 1 : i} />{p.label} <span className="tabular-nums text-subtle-foreground">{gb(p.mb)} GB</span></span>)}
-        <span className="text-subtle-foreground">{gpu.name}</span>
-      </span>
-    </span>
-  );
-}
 
 
-/** Home's "Memory in use": the graphics card (one figure, as Windows gives it) and vaak's own memory (RAM). */
+/** "Memory in use" (Home and Models): the graphics card, one figure as Windows gives it, and this PC's memory with
+ *  vaak's share shaded apart. New readings glide on one spring rather than jump. */
 export function MemoryMeters({ gpu, memory }: { gpu: Status["gpu"]; memory: Status["memory"] }) {
   return (
     <span className="mem-meters">
-      {gpu && <Meter label="Graphics card" used={gpu.parts.reduce((a, p) => a + p.mb, 0)} total={gpu.totalMb} />}
-      {memory && memory.totalMb > 0 && <Meter label="vaak's memory" used={memory.usedMb} total={memory.totalMb} />}
-      <span className="text-xs text-subtle-foreground">
-        {gpu ? gpu.name : "No NVIDIA graphics card, so the models run on the processor and use memory instead."}
-      </span>
+      {gpu && (
+        <Meter label="Graphics card" total={gpu.totalMb} parts={[{ mb: gpu.parts.reduce((a, p) => a + p.mb, 0), i: 0 }]}
+          below={<span>{gpu.name}</span>} />
+      )}
+      {memory && memory.totalMb > 0 && (
+        <Meter label="Memory" total={memory.totalMb}
+          parts={[{ mb: memory.vaakMb, i: 0 }, { mb: Math.max(0, memory.inUseMb - memory.vaakMb), i: 1 }]}
+          below={<>
+            <span className="flex items-center gap-1.5"><span className="gpu-key" data-i={0} />vaak <Figure mb={memory.vaakMb} /></span>
+            <span className="flex items-center gap-1.5"><span className="gpu-key" data-i={1} />Other apps <Figure mb={Math.max(0, memory.inUseMb - memory.vaakMb)} /></span>
+          </>} />
+      )}
+      {!gpu && <span className="mem-note">No NVIDIA graphics card, so the models run on the processor and use memory instead.</span>}
     </span>
   );
 }
 
-function Meter({ label, used, total }: { label: string; used: number; total: number }) {
-  const shown = used > 0 && used < 100 ? "<0.1" : gb(used);
+// The one spring (critically damped, so it never overshoots), long enough that readings a second apart blend into
+// one movement. Under reduced motion a reading lands at once.
+const GLIDE = { visualDuration: 0.8, bounce: 0 };
+const fmt = (mb: number) => (mb > 0 && mb < 100 ? "<0.1" : (mb / 1024).toFixed(1));
+
+function useGlide(target: number) {
+  const reduce = useReducedMotion();
+  const v = useSpring(target, GLIDE);
+  useEffect(() => { if (reduce) v.jump(target); else v.set(target); }, [target, reduce, v]);
+  return v;
+}
+
+function Figure({ mb, unit = true }: { mb: number; unit?: boolean }) {
+  const text = useTransform(useGlide(mb), (x) => `${fmt(x)}${unit ? " GB" : ""}`);
+  return <motion.span className="tabular-nums">{text}</motion.span>;
+}
+
+function Seg({ mb, total, i }: { mb: number; total: number; i: number }) {
+  const width = useTransform(useGlide(mb), (x) => `${Math.max(0, Math.min(100, (x / total) * 100))}%`);
+  return <motion.span className="gpu-seg" data-i={i} style={{ width }} />;
+}
+
+function Meter({ label, total, parts, below }: { label: string; total: number; parts: { mb: number; i: number }[]; below: React.ReactNode }) {
+  const used = parts.reduce((a, p) => a + p.mb, 0);
   return (
     <span className="mem-meter">
       <span>{label}</span>
-      <span className="gpu-bar" role="img" aria-label={`${label}: ${shown} of ${gb(total)} GB`}>
-        <span className="gpu-seg" data-i={0} style={{ width: `${Math.min(100, (used / total) * 100)}%` }} />
+      <span className="gpu-bar" role="img" aria-label={`${label}: ${fmt(used)} of ${gb(total)} GB in use`}>
+        {parts.map((p) => <Seg key={p.i} mb={p.mb} total={total} i={p.i} />)}
       </span>
-      <span className="mem-num">{shown} <span>of {gb(total)} GB</span></span>
+      <span className="mem-num"><Figure mb={used} unit={false} /> <span>of {gb(total)} GB</span></span>
+      <span className="mem-below">{below}</span>
     </span>
   );
 }

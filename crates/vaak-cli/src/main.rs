@@ -525,14 +525,20 @@ async fn run_daemon(
         let gpu_cache_bg = Arc::clone(&gpu_cache);
         let refresh_bg = Arc::clone(&gpu_refresh);
         tokio::spawn(async move {
+            // A model fills graphics memory over a few seconds, so after a load or unload read every second for a
+            // while (one reading at the start said 0 GB for 8 s); otherwise every 12 s.
+            let mut burst_until = Instant::now();
             loop {
                 let sampled = tokio::task::spawn_blocking(query_gpu_status).await.ok().flatten();
                 if let Ok(mut g) = gpu_cache_bg.lock() {
                     *g = sampled;
                 }
+                let wait = if Instant::now() < burst_until { Duration::from_secs(1) } else { Duration::from_secs(12) };
                 tokio::select! {
-                    _ = tokio::time::sleep(Duration::from_secs(12)) => {}
-                    _ = refresh_bg.notified() => {}
+                    _ = tokio::time::sleep(wait) => {}
+                    _ = refresh_bg.notified() => {
+                        burst_until = Instant::now() + Duration::from_secs(10);
+                    }
                 }
             }
         });
@@ -717,14 +723,16 @@ async fn run_daemon(
                             wsl_bridge.is_connected(),
                             hotkeys.is_paused(),
                             typical_ms,
-                            Some(vaak_core::ipc::MemoryStatus {
-                                used_mb: {
-                                    let mut pids = sidecars.pids();
-                                    pids.push(std::process::id());
-                                    vaak_win32::memory::processes_mb(&pids)
-                                },
-                                total_mb: vaak_win32::memory::total_mb(),
-                            }),
+                            {
+                                let mut pids = sidecars.pids();
+                                pids.push(std::process::id());
+                                let (in_use_mb, total_mb) = vaak_win32::memory::system_mb();
+                                (total_mb > 0).then(|| vaak_core::ipc::MemoryStatus {
+                                    in_use_mb,
+                                    vaak_mb: vaak_win32::memory::processes_mb(&pids),
+                                    total_mb,
+                                })
+                            },
                         );
                         if let Ok(mut last) = last_status.lock() {
                             *last = Some(status.clone());
@@ -776,8 +784,10 @@ async fn run_daemon(
                                 if cfg.llm.provider == "local" && !sidecars.is_llama_running() {
                                     println!("[CFG]  Local Clean-up enabled — starting llama-server...");
                                     models_loading.store(true, Ordering::Relaxed);
-                                    if let Err(e) = sidecars.ensure_started(&cfg, root) {
-                                        eprintln!("[ERR]  failed to start llama-server on reload: {e}");
+                                    // ensure_started also brings Whisper back if it was paused
+                                    match sidecars.ensure_started(&cfg, root) {
+                                        Ok(()) => sidecars_sleeping = false,
+                                        Err(e) => eprintln!("[ERR]  failed to start llama-server on reload: {e}"),
                                     }
                                 } else if cfg.llm.provider != "local" && sidecars.is_llama_running() {
                                     println!("[CFG]  Local Clean-up disabled — stopping llama-server to free VRAM.");

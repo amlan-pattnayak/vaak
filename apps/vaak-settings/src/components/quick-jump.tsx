@@ -21,6 +21,8 @@ type JumpItem = {
   title: string;
   sub: string;
   page: PageId;
+  /** A sub-page of `page`, such as "apps" for #/modes/apps. */
+  subPage?: string;
   icon: typeof House;
   keywords: string;
 };
@@ -37,7 +39,10 @@ const ITEMS: JumpItem[] = [
   { id: "diagnostics", title: "Diagnostics", sub: "Health checks, WSL bridge status, logs, reset", page: "diagnostics", icon: Stethoscope, keywords: "doctor check bridge wsl reset clear" },
   { id: "act-hotkey", title: "See your hotkeys", sub: "Input · Hotkeys", page: "input", icon: Keyboard, keywords: "shortcut keybind change right alt shift esc" },
   { id: "act-teach", title: "Teach a word by voice", sub: "Dictionary · Pronunciation calibration", page: "dictionary", icon: BookA, keywords: "record accent name place calibration" },
-  { id: "act-custom-mode", title: "Create a custom mode", sub: "Modes · Custom prompt & clean-up", page: "modes", icon: WandSparkles, keywords: "new mode prompt custom" },
+  { id: "act-custom-mode", title: "Create a custom mode", sub: "Modes · Your modes", page: "modes", subPage: "list", icon: WandSparkles, keywords: "new mode prompt custom instructions" },
+  { id: "act-app-rules", title: "Pick a mode for an app", sub: "Modes · Apps and terminals", page: "modes", subPage: "apps", icon: WandSparkles, keywords: "app rule terminal wezterm chrome slack routing" },
+  { id: "act-pane-rules", title: "Pick a mode for a terminal command", sub: "Modes · Inside terminal panes", page: "modes", subPage: "panes", icon: WandSparkles, keywords: "claude codex nvim tmux herdr pane command wsl" },
+  { id: "act-voice", title: "Voice actions", sub: "Modes · Spoken commands", page: "modes", subPage: "voice", icon: WandSparkles, keywords: "plugins youtube spotify search pause commands" },
   { id: "act-groq", title: "Configure Groq API key", sub: "Privacy & cloud · Optional cloud tier", page: "privacy", icon: ShieldCheck, keywords: "cloud api key groq" },
   { id: "act-vram", title: "Idle graphics memory unload", sub: "Models · Advanced timing & memory", page: "models", icon: Cpu, keywords: "vram timeout memory free" },
 ];
@@ -49,7 +54,7 @@ export function QuickJump({
 }: {
   open: boolean;
   onClose: () => void;
-  onSelect: (p: PageId) => void;
+  onSelect: (p: PageId, sub?: string) => void;
 }) {
   const [query, setQuery] = useState("");
   const [idx, setIdx] = useState(0);
@@ -81,7 +86,7 @@ export function QuickJump({
   if (!open) return null;
 
   const pick = (item: JumpItem) => {
-    onSelect(item.page);
+    onSelect(item.page, item.subPage);
     onClose();
   };
 

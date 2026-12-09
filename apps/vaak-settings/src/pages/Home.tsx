@@ -29,7 +29,7 @@ const CLEANUP_SUB: Record<Status["cleanup"]["provider"], string> = {
   groq: "With Groq, using your key. Each mode tidies the text its own way.",
 };
 
-export function Home({ go }: { go: (p: PageId) => void }) {
+export function Home({ go }: { go: (p: PageId, sub?: string) => void }) {
   const b = useBridge();
   const [status] = useLoad((b) => b.status());
   const [input] = useLoad((b) => b.input());
@@ -187,7 +187,7 @@ function speechValue(s: Status) {
   return sp.typicalMs ? `${(sp.typicalMs[0] / 1000).toFixed(2)}–${(sp.typicalMs[1] / 1000).toFixed(2)} s` : "Not measured yet";
 }
 
-function IssueRow({ issue: i, status, go }: { issue: Issue; status: Status; go: (p: PageId) => void }) {
+function IssueRow({ issue: i, status, go }: { issue: Issue; status: Status; go: (p: PageId, sub?: string) => void }) {
   const b = useBridge();
   const Icon = ICON[i.id];
   const act = () => {
@@ -196,7 +196,7 @@ function IssueRow({ issue: i, status, go }: { issue: Issue; status: Status; go: 
     else if (i.id === "speech-stopped") b.restartSpeech();
     else if (i.id === "mic-missing") go("input");
     else if (i.id === "no-gpu") go("models");
-    else if (i.id === "wsl") go("modes");
+    else if (i.id === "wsl") go("modes", "panes");
   };
   const ActIcon = i.id === "speech-stopped" ? RotateCw : null;
   return (

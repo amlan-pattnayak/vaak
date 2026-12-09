@@ -15,6 +15,7 @@ export const SCENARIOS = {
   "history-off": "History turned off",
   long: "A very long dictation",
   "wsl-off": "WSL not set up",
+  full: "Long history and dictionary",
 } as const;
 export type Scenario = keyof typeof SCENARIOS;
 
@@ -121,6 +122,21 @@ const DICTIONARY: DictionarySettings = {
     { heard: "wez term", written: "WezTerm" }, { heard: "spec dot md", written: "SPEC.md" }, { heard: "varc", written: "vaak" },
   ],
 };
+
+/** Extra words for the "full" scenario: places, people and tools someone in Bengaluru might dictate. */
+const MANY_WORDS = (
+  "Koramangala Indiranagar Jayanagar Malleswaram Whitefield Hebbal Yelahanka Basavanagudi Banashankari Marathahalli " +
+  "Sarjapur Bellandur Domlur Ulsoor Shivajinagar Rajajinagar Bhubaneswar Cuttack Konark Sambalpur Rourkela Berhampur " +
+  "Balasore Kendrapara Dhenkanal Koraput Chilika Gopalpur Visakhapatnam Vijayawada Gachibowli Madhapur Mylapore " +
+  "Velachery Coimbatore Madurai Mysuru Mangaluru Udupi Hubballi Dharwad Belagavi Hinjewadi Powai Guwahati Shillong " +
+  "Darjeeling Thiruvananthapuram Kozhikode Panaji Anirudh Aishwarya Chaitanya Debashish Ishaan Jagannath Jyotirmayee " +
+  "Krishnendu Madhusmita Mrinalini Nivedita Pratyush Rajashree Sabyasachi Sanjukta Saswat Smruti Subhashree Sudeshna " +
+  "Swagatika Tejaswini Yashaswini Mohapatra Tripathy Senapati Routray Satpathy Kubernetes kubectl Terraform Postgres " +
+  "pgvector DuckDB Grafana Prometheus Supabase Cloudflare Caddy GraphQL tRPC Prisma Drizzle Zod SolidJS Astro Deno " +
+  "Turborepo esbuild Vitest Playwright Storybook Penpot Obsidian Zulip Forgejo serde tokio axum reqwest thiserror " +
+  "rayon wgpu winit egui Tauri Gesso Phosphor Fontsource WebAuthn WebGPU WASI Faust JUCE PipeWire WASAPI ffmpeg " +
+  "yt-dlp rubberband Essentia librosa ONNX OpenVINO Ollama vLLM LangGraph Langfuse PostHog Razorpay DigiLocker"
+).split(" ");
 
 // sizes from huggingface.co/ggerganov/whisper.cpp and unsloth/Qwen3-1.7B-GGUF, in MB (10^6 bytes)
 const MODELS: ModelSettings = {
@@ -235,7 +251,17 @@ function scenarioData(s: Scenario) {
       break;
   }
   const modes = structuredClone(MODES);
-  return { status, input, history, models, privacy, modes, dictionary: structuredClone(DICTIONARY), pill: { ...PILL } };
+  let dictionary = structuredClone(DICTIONARY);
+  if (s === "full") {
+    // History at Privacy's largest cap, and a big dictionary: what "Show more" and the pager are for
+    privacy.keepText = 50; privacy.keepAudio = 10;
+    history = Array.from({ length: 50 }, (_, i) => {
+      const h = HISTORY[i % HISTORY.length];
+      return { ...h, id: `f${i}`, at: ago(4 + i * 47), audioMs: i < 10 ? h.audioMs ?? 4000 : undefined };
+    });
+    dictionary = { terms: [...dictionary.terms, ...MANY_WORDS], corrections: dictionary.corrections };
+  }
+  return { status, input, history, models, privacy, modes, dictionary, pill: { ...PILL } };
 }
 
 /** A mock vaak in the given scenario. */

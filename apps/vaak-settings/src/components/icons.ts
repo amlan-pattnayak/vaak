@@ -14,6 +14,7 @@ export {
   RobotIcon as Bot,
   CheckIcon as Check,
   CaretDownIcon as ChevronDown,
+  CaretLeftIcon as ChevronLeft,
   CaretRightIcon as ChevronRight,
   CircleIcon as Circle,
   XCircleIcon as CircleX,

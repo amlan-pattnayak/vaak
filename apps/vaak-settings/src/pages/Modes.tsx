@@ -1,5 +1,6 @@
-// Modes: first explain and manage the modes themselves (with concrete before → after examples and custom mode creation),
-// then configure where each mode runs (default, apps/terminals, and multiplexer/shell commands).
+// Modes: an overview (how vaak picks a mode, a row for each list, and the fallback mode) that fits one window, and a
+// sub-page per list: your modes (examples, instructions, custom modes), app rules, terminal-command rules, voice
+// actions. A sub-page's title carries "Modes /" as the way back; its address is #/modes/<sub>.
 import { useMemo, useState } from "react";
 import { Confirm } from "@/components/confirm";
 import {
@@ -39,6 +40,7 @@ import {
 } from "@/data";
 import { useLoad } from "@/lib/use";
 import { Group, PageHeader, Row } from "@/components/rows";
+import type { PageId } from "@/components/shell";
 import { PageSkeleton } from "@/components/skeleton";
 import { Choice } from "@/components/choice";
 import { KeyChips } from "@/components/hotkey";
@@ -92,7 +94,16 @@ function ruleIcon(r: ModeRule): LucideIcon {
 
 type ModeFilter = "all" | "active" | "custom";
 
-export function Modes() {
+export type ModesSub = "list" | "apps" | "panes" | "voice";
+const SUBS: Record<ModesSub, { title: string; sub: string }> = {
+  list: { title: "Your modes", sub: "What each mode does to your words, and the instructions it sends with them. Create your own." },
+  apps: { title: "Apps and terminals", sub: "Which mode each app uses." },
+  panes: { title: "Inside terminal panes", sub: "Which mode a program running inside a terminal uses, such as claude or nvim. It beats the terminal's own rule." },
+  voice: { title: "Voice actions", sub: "Spoken commands, such as “search …” in YouTube." },
+};
+const count = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
+
+export function Modes({ sub: subRoute, go }: { sub?: string; go: (p: PageId, sub?: string) => void }) {
   const b = useBridge();
   const [s, setS] = useLoad((x) => x.modes());
   const [plugins, setPlugins] = useLoad((x) => x.plugins());
@@ -145,6 +156,129 @@ export function Modes() {
   const apps = s.rules.filter((r) => r.kind === "app");
   const bridgeReady = status.wsl === "connected";
 
+  const sub = (subRoute && subRoute in SUBS && (subRoute !== "voice" || (plugins?.length ?? 0) > 0) ? subRoute : null) as ModesSub | null;
+  const pluginsOn = plugins?.filter((p) => p.enabled).length ?? 0;
+
+  if (sub)
+    return (
+      <>
+        <PageHeader title={SUBS[sub].title} parent={{ label: "Modes", onClick: () => go("modes") }} sub={SUBS[sub].sub} />
+        {sub === "list" && (
+          <Group
+            note={
+              status.cleanup.provider === "none"
+                ? "Clean-up model is currently off in Models — modes still remove fillers and apply your Dictionary, and their instructions take effect as soon as you turn clean-up on."
+                : "Click any mode to see an example and edit the instructions sent with your words."
+            }
+          >
+          <div className="filter-bar">
+            <div className="relative flex-1 min-w-[180px]">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-subtle-foreground" weight="bold" />
+              <Input
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Filter modes…"
+                aria-label="Filter modes"
+                className="h-8 pl-8 text-[13px]"
+              />
+            </div>
+            {([
+              ["all", "All"],
+              ["active", "In use"],
+              ["custom", "Custom"],
+            ] as [ModeFilter, string][]).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                className="filter-pill"
+                data-active={filter === id || undefined}
+                onClick={() => setFilter(id)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          {filteredModes.length === 0 && (
+            <div className="row">
+              <span className="row-sub">No modes match that filter.</span>
+              <button type="button" className="text-btn" onClick={() => { setQuery(""); setFilter("all"); }}>Reset</button>
+            </div>
+          )}
+          {filteredModes.map((m) => (
+            <ModeRow
+              key={m.id}
+              m={m}
+              label={modeLabel(m.id, s.modes)}
+              open={open === m.id}
+              onToggle={() => setOpen(open === m.id ? null : m.id)}
+              uses={s.rules.filter((r) => r.mode === m.id).length}
+              isDefault={s.defaultMode === m.id}
+              how={
+                m.id === "agent-structured" ? (
+                  <>Hold <KeyChips keys={input.structured.keys} /> to use Structured mode in any app.</>
+                ) : undefined
+              }
+              onChange={(instructions) =>
+                save({
+                  ...s,
+                  modes: s.modes.map((x) => (x.id === m.id ? { ...x, instructions, edited: instructions !== x.original } : x)),
+                })
+              }
+              onDelete={m.custom ? () => deleteCustomMode(m.id) : undefined}
+            />
+          ))}
+          <AddCustomMode existingIds={s.modes.map((m) => m.id)} onAdd={addCustomMode} />
+          </Group>
+        )}
+        {sub === "apps" && (
+          <Group note="Matches any desktop app or terminal (Rex, WezTerm, Windows Terminal, Ghostty, Chrome, VS Code, etc.).">
+          {apps.map((r) => (
+            <RuleRow key={r.match} r={r} modeItems={modeItems} onMode={(m) => setRule(r, m)} onRemove={() => removeRule(r)} />
+          ))}
+          <AddApp modeItems={modeItems} onAdd={addRule} taken={apps.map((a) => a.match.toLowerCase())} />
+          </Group>
+        )}
+        {sub === "panes" && (
+          <Group
+            note={
+              bridgeReady
+                ? "Matches the foreground command running inside your terminal session (e.g. claude, codex, nvim, herdr). Overrides the terminal's rule."
+                : undefined
+            }
+          >
+          {!bridgeReady && (
+            <Row
+              icon={SquareTerminal}
+              className="row-issue"
+              title="Connect the WSL / Linux bridge to match inner commands"
+              sub="Without the bridge, vaak matches the terminal window above instead of the specific tool running inside it."
+            />
+          )}
+          {panes.map((r) => (
+            <RuleRow key={r.match} r={r} modeItems={modeItems} disabled={!bridgeReady} onMode={(m) => setRule(r, m)} onRemove={() => removeRule(r)} />
+          ))}
+          <AddPane modeItems={modeItems} disabled={!bridgeReady} onAdd={addRule} />
+          </Group>
+        )}
+        {sub === "voice" && plugins && (
+          <Group note="Declarative packs loaded from %APPDATA%\vaak\plugins\. App-specific packs match first; Global works from any app. Editing focus stays safe.">
+          {plugins.map((p) => (
+            <PluginRow
+              key={p.id}
+              p={p}
+              open={openPlugin === p.id}
+              onToggleOpen={() => setOpenPlugin(openPlugin === p.id ? null : p.id)}
+              onToggleEnabled={(enabled) => {
+                setPlugins(plugins.map((x) => (x.id === p.id ? { ...x, enabled } : x)));
+                b.setPluginEnabled(p.id, enabled);
+              }}
+            />
+          ))}
+          </Group>
+        )}
+      </>
+    );
+
   return (
     <>
       <PageHeader
@@ -178,77 +312,23 @@ export function Modes() {
         </div>
       </Group>
 
-      <Group
-        label="Your modes"
-        note={
-          status.cleanup.provider === "none"
-            ? "Clean-up model is currently off in Models — modes still remove fillers and apply your Dictionary, and their instructions take effect as soon as you turn clean-up on."
-            : "Click any mode to see an example and edit the instructions sent with your words."
-        }
-      >
-        <div className="filter-bar">
-          <div className="relative flex-1 min-w-[180px]">
-            <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-subtle-foreground" weight="bold" />
-            <Input
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Filter modes…"
-              aria-label="Filter modes"
-              className="h-8 pl-8 text-[13px]"
-            />
-          </div>
-          {([
-            ["all", "All"],
-            ["active", "In use"],
-            ["custom", "Custom"],
-          ] as [ModeFilter, string][]).map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              className="filter-pill"
-              data-active={filter === id || undefined}
-              onClick={() => setFilter(id)}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-        {filteredModes.length === 0 && (
-          <div className="row">
-            <span className="row-sub">No modes match that filter.</span>
-            <button type="button" className="text-btn" onClick={() => { setQuery(""); setFilter("all"); }}>Reset</button>
-          </div>
+      <Group label="Set up">
+        <Row icon={WandSparkles} title="Your modes" sub="What each mode writes, and its instructions. Create your own."
+          value={count(s.modes.length, "mode")} onOpen={() => go("modes", "list")} />
+        <Row icon={AppWindow} title="Apps and terminals" sub="Which mode each app uses."
+          value={count(apps.length, "rule")} onOpen={() => go("modes", "apps")} />
+        <Row icon={SquareTerminal} title="Inside terminal panes" sub="Which mode claude, nvim or another program in a terminal uses."
+          value={bridgeReady ? count(panes.length, "rule") : "Needs the WSL bridge"} onOpen={() => go("modes", "panes")} />
+        {plugins && plugins.length > 0 && (
+          <Row icon={Zap} title="Voice actions" sub="Spoken commands, such as “search …” in YouTube."
+            value={`${pluginsOn} of ${plugins.length} on`} onOpen={() => go("modes", "voice")} />
         )}
-        {filteredModes.map((m) => (
-          <ModeRow
-            key={m.id}
-            m={m}
-            label={modeLabel(m.id, s.modes)}
-            open={open === m.id}
-            onToggle={() => setOpen(open === m.id ? null : m.id)}
-            uses={s.rules.filter((r) => r.mode === m.id).length}
-            isDefault={s.defaultMode === m.id}
-            how={
-              m.id === "agent-structured" ? (
-                <>Hold <KeyChips keys={input.structured.keys} /> to use Structured mode in any app.</>
-              ) : undefined
-            }
-            onChange={(instructions) =>
-              save({
-                ...s,
-                modes: s.modes.map((x) => (x.id === m.id ? { ...x, instructions, edited: instructions !== x.original } : x)),
-              })
-            }
-            onDelete={m.custom ? () => deleteCustomMode(m.id) : undefined}
-          />
-        ))}
-        <AddCustomMode existingIds={s.modes.map((m) => m.id)} onAdd={addCustomMode} />
       </Group>
 
       <Group label="Fallback mode">
         <Row
           title="When no app or command rule matches"
-          sub="Used in every app not listed below."
+          sub="Used in every app and command without a rule."
           control={
             <Choice
               label="Default mode"
@@ -260,55 +340,6 @@ export function Modes() {
           }
         />
       </Group>
-
-      <Group label="Apps and terminals" note="Matches any desktop app or terminal (Rex, WezTerm, Windows Terminal, Ghostty, Chrome, VS Code, etc.).">
-        {apps.map((r) => (
-          <RuleRow key={r.match} r={r} modeItems={modeItems} onMode={(m) => setRule(r, m)} onRemove={() => removeRule(r)} />
-        ))}
-        <AddApp modeItems={modeItems} onAdd={addRule} taken={apps.map((a) => a.match.toLowerCase())} />
-      </Group>
-
-      <Group
-        label="Inside terminal panes & multiplexers"
-        note={
-          bridgeReady
-            ? "Matches the foreground command running inside your terminal session (e.g. claude, codex, nvim, herdr). Overrides the terminal's rule."
-            : undefined
-        }
-      >
-        {!bridgeReady && (
-          <Row
-            icon={SquareTerminal}
-            className="row-issue"
-            title="Connect the WSL / Linux bridge to match inner commands"
-            sub="Without the bridge, vaak matches the terminal window above instead of the specific tool running inside it."
-          />
-        )}
-        {panes.map((r) => (
-          <RuleRow key={r.match} r={r} modeItems={modeItems} disabled={!bridgeReady} onMode={(m) => setRule(r, m)} onRemove={() => removeRule(r)} />
-        ))}
-        <AddPane modeItems={modeItems} disabled={!bridgeReady} onAdd={addRule} />
-      </Group>
-
-      {plugins && plugins.length > 0 && (
-        <Group
-          label="Voice actions (Plugins)"
-          note="Declarative packs loaded from %APPDATA%\vaak\plugins\. App-specific packs match first; Global works from any app. Editing focus stays safe."
-        >
-          {plugins.map((p) => (
-            <PluginRow
-              key={p.id}
-              p={p}
-              open={openPlugin === p.id}
-              onToggleOpen={() => setOpenPlugin(openPlugin === p.id ? null : p.id)}
-              onToggleEnabled={(enabled) => {
-                setPlugins(plugins.map((x) => (x.id === p.id ? { ...x, enabled } : x)));
-                b.setPluginEnabled(p.id, enabled);
-              }}
-            />
-          ))}
-        </Group>
-      )}
     </>
   );
 }
@@ -401,9 +432,14 @@ function RuleRow({
       control={
         <span className="flex items-center gap-1">
           <Choice label={`Mode for ${r.name}`} width={140} value={r.mode} items={modeItems} onChange={(v) => onMode(v as ModeId)} disabled={disabled} />
-          <button type="button" className="icon-btn" aria-label={`Remove ${r.name}`} onClick={onRemove} disabled={disabled}>
+          <Confirm trigger={<button type="button" className="icon-btn" aria-label={`Remove ${r.name}`} disabled={disabled} />}
+            action="Remove" title={`Remove the rule for ${r.name}?`}
+            body={r.kind === "app"
+              ? `${r.name} goes back to your fallback mode.`
+              : `In a terminal running ${r.match}, vaak goes back to the app's rule, then your fallback mode.`}
+            onConfirm={onRemove}>
             <X className="size-4" />
-          </button>
+          </Confirm>
         </span>
       }
     />

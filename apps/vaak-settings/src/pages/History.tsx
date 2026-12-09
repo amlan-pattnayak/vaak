@@ -1,6 +1,7 @@
-// History: the dictations vaak keeps (10), newest first, grouped by day. Audio is kept for the newest 5, so only
-// those rows have a play chip. A row opens in place. Empty has two meanings and two states: nothing yet, or history
-// turned off.
+// History: the dictations vaak keeps (up to 50), newest first, grouped by day. Audio is kept for the newest few, so
+// only those rows have a play chip. A row opens in place. The newest 25 show, then "Show more" adds the next 25 below
+// (not pages: each new dictation would shift every page). Empty has two meanings and two states: nothing yet, or
+// history turned off.
 import { useMemo, useState } from "react";
 import { History as HistoryIcon, Search } from "@/components/icons";
 import { type Dictation } from "@/data";
@@ -13,6 +14,7 @@ import { Pill } from "@/components/pill";
 import { KeyChips } from "@/components/hotkey";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { PAGE_SIZE, ShowMore } from "@/components/pager";
 import type { PageId } from "@/components/shell";
 
 type HistoryFilter = "all" | "audio" | "pasted" | "clipboard";
@@ -31,6 +33,7 @@ export function History({ go, initialOpen = "d8" }: { go: (p: PageId) => void; i
   const [open, setOpen] = useState<string | null>(initialOpen);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<HistoryFilter>("all");
+  const [shown, setShown] = useState(PAGE_SIZE);
 
   const filtered = useMemo(() => {
     if (!items) return [];
@@ -50,8 +53,10 @@ export function History({ go, initialOpen = "d8" }: { go: (p: PageId) => void; i
   }, [items, query, filter]);
 
   if (!items || !limits) return <PageSkeleton title="History" groups={[5]} />;
+  // a dictation opened from elsewhere (Home) is always within what shows
+  const limit = Math.max(shown, filtered.findIndex((d) => d.id === initialOpen) + 1);
   const days = new Map<string, Dictation[]>();
-  filtered.forEach((d) => { const k = dayLabel(d.at); days.set(k, [...(days.get(k) ?? []), d]); });
+  filtered.slice(0, limit).forEach((d) => { const k = dayLabel(d.at); days.set(k, [...(days.get(k) ?? []), d]); });
 
   if (limits.text === 0)
     return (
@@ -75,7 +80,7 @@ export function History({ go, initialOpen = "d8" }: { go: (p: PageId) => void; i
             <Search className="filter-search-icon size-3.5" weight="bold" />
             <Input
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
+              onChange={(e) => { setQuery(e.target.value); setShown(PAGE_SIZE); }}
               placeholder="Filter by text, app, or mode…"
               aria-label="Filter history"
             />
@@ -94,7 +99,7 @@ export function History({ go, initialOpen = "d8" }: { go: (p: PageId) => void; i
                 type="button"
                 className="filter-pill"
                 data-active={filter === id ? "" : undefined}
-                onClick={() => setFilter(id)}
+                onClick={() => { setFilter(id); setShown(PAGE_SIZE); }}
               >
                 {label}
               </button>
@@ -123,6 +128,7 @@ export function History({ go, initialOpen = "d8" }: { go: (p: PageId) => void; i
           </div>
         </section>
       ))}
+      <ShowMore left={filtered.length - limit} onMore={() => setShown(limit + PAGE_SIZE)} />
     </>
   );
 }

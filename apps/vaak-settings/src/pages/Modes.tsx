@@ -721,23 +721,25 @@ function ModeRow({
                 rows={4}
                 className="text-[13px] leading-relaxed"
               />
-              <div className="drow-actions">
-                <span className="drow-meta">Saved automatically when you click away.</span>
-                {m.edited && !m.custom && (
-                  <button type="button" className="text-btn" onClick={() => { setDraft(m.original); onChange(m.original); }}>
-                    Back to vaak's wording
-                  </button>
-                )}
-                {onDelete && (
-                  <Confirm trigger={<button type="button" className="text-btn" />} action="Delete mode"
-                    title={`Delete the ${label} mode?`}
-                    body="Its instructions are deleted, and apps and commands that used it switch to your fallback mode. This can't be undone."
-                    onConfirm={onDelete}>
-                    <Trash2 className="size-3.5" weight="bold" />Delete mode
-                  </Confirm>
-                )}
-              </div>
             </>
+          )}
+          {(m.tier !== "none" || onDelete) && (
+            <div className="drow-actions">
+              {m.tier !== "none" && <span className="drow-meta">Saved automatically when you click away.</span>}
+              {m.tier !== "none" && m.edited && !m.custom && (
+                <button type="button" className="text-btn" onClick={() => { setDraft(m.original); onChange(m.original); }}>
+                  Back to vaak's wording
+                </button>
+              )}
+              {onDelete && (
+                <Confirm trigger={<button type="button" className="text-btn" />} action="Delete mode"
+                  title={`Delete the ${label} mode?`}
+                  body="Its instructions are deleted, and apps and commands that used it switch to your fallback mode. This can't be undone."
+                  onConfirm={onDelete}>
+                  <Trash2 className="size-3.5" weight="bold" />Delete mode
+                </Confirm>
+              )}
+            </div>
           )}
         </div>
       </Collapse>

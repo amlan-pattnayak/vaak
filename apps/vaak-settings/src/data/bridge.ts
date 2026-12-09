@@ -148,6 +148,7 @@ export type ModelSettings = {
   speech: { chosen: string; options: ModelFile[]; language: string };
   cleanup: {
     provider: "none" | "local" | "groq";
+    /** The clean-up model on this PC; state "missing" when its file isn't there (Home's "This PC" can't be picked). */
     local: ModelFile;
     skipUnderWords: number;
     /** When false (default), normal dictation stays pure Whisper + Tier-0; AI model runs only on demand. */

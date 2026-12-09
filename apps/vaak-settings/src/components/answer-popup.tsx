@@ -3,14 +3,54 @@ import { Check, Copy, Sparkles, X } from "@/components/icons";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 
 export interface AnswerData {
   title: string;
   body: string;
 }
 
+/** The page's border colour as plain RGB: the token composited over the background on a 1×1 canvas, since the
+ *  window border takes no alpha and the token may be translucent or oklch. */
+function borderRgb(): [number, number, number] | null {
+  // a probe with the border and background tokens (the popup's own border goes transparent once Windows draws one)
+  const probe = document.createElement("span");
+  probe.className = "border border-border bg-background";
+  probe.style.position = "fixed";
+  document.body.appendChild(probe);
+  const cs = getComputedStyle(probe);
+  const [bg, line] = [cs.backgroundColor, cs.borderTopColor];
+  probe.remove();
+  const ctx = document.createElement("canvas").getContext("2d");
+  if (!ctx) return null;
+  ctx.canvas.width = ctx.canvas.height = 1;
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, 1, 1);
+  ctx.fillStyle = line;
+  ctx.fillRect(0, 0, 1, 1);
+  const [r, g, b] = ctx.getImageData(0, 0, 1, 1).data;
+  return [r, g, b];
+}
+
 export function AnswerPopup({ data }: { data: AnswerData }) {
   const [copied, setCopied] = useState(false);
+  // Windows 11 rounds the window and draws a 1 px border along the curve; given the page's colour, that border is
+  // the one edge, the same weight all round. A CSS border would be cut at the corners and look faded there. Where
+  // Windows can't (Windows 10, other systems) the page keeps its own border.
+  const [nativeBorder, setNativeBorder] = useState(false);
+  useEffect(() => {
+    const apply = () => {
+      const rgb = borderRgb();
+      if (!rgb) return;
+      invoke<boolean>("set_window_border", { r: rgb[0], g: rgb[1], b: rgb[2] }).then(setNativeBorder).catch(() => setNativeBorder(false));
+    };
+    apply();
+    const dark = window.matchMedia("(prefers-color-scheme: dark)");
+    const seen = new MutationObserver(apply);
+    seen.observe(document.documentElement, { attributes: true, attributeFilter: ["class", "style", "data-theme"] });
+    dark.addEventListener("change", apply);
+    return () => { seen.disconnect(); dark.removeEventListener("change", apply); };
+  }, []);
 
   const close = () => {
     invoke("close_window").catch(() => window.close());
@@ -41,7 +81,7 @@ export function AnswerPopup({ data }: { data: AnswerData }) {
   }, [data.body]);
 
   return (
-    <div className="box-border flex h-screen w-screen flex-col border border-border bg-background text-foreground select-none overflow-hidden">
+    <div className={cn("box-border flex h-screen w-screen flex-col border border-border bg-background text-foreground select-none overflow-hidden", nativeBorder && "border-transparent")}>
       <div
         data-tauri-drag-region
         onMouseDown={(e) => {

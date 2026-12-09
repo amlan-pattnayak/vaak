@@ -22,6 +22,8 @@
 
 @layer base {
   html, body, #root { height: 100%; }
+  /* A desktop window: a sideways swipe never slides the page, goes back a page, or bounces it. */
+  html, body { overscroll-behavior: none; overflow: hidden; }
   body { @apply bg-background text-foreground font-body antialiased; overflow: hidden; font-size: 14px; }
   :root[data-direction=tally] body { font-feature-settings: "cv11", "ss01"; }
   button { cursor: default; }
@@ -63,6 +65,8 @@
 .segmented { background: var(--gesso-raised); }
 .segmented [data-slot=toggle-group-item] { height: 28px; }
 .segmented [data-slot=toggle-group-item][data-pressed] { --gesso-key-down: 0; background: transparent; color: var(--gesso-on-accent); }
+/* An option that can't be picked stays still under the pointer (it takes the pointer only for its tooltip). */
+.segmented [data-slot=toggle-group-item][data-disabled]:not([data-pressed]) { --gesso-key-down: 0; background: transparent; color: var(--gesso-text-3); }
 .segmented-pill { position: absolute; inset: 0; border-radius: var(--gesso-radius-control); background: var(--gesso-accent); box-shadow: 0 1px 3px rgb(0 0 0 / 0.18); }
 
 /* ── Wordmarks ───────────────────────────────────────────────────────────────────────────────── */
@@ -563,3 +567,7 @@ button.pipeline-step:hover { background: var(--gesso-fill); }
 .mem-below { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--gesso-text-3); }
 .mem-below .tabular-nums { color: var(--gesso-text-2); }
 .mem-note { font-size: 12px; color: var(--gesso-text-3); }
+.mem-name { margin-left: auto; text-align: right; }
+
+/* The page scrolls up and down only: wide content wraps or scrolls inside its own box. */
+.page-viewport { overflow-x: hidden !important; overscroll-behavior: none; }

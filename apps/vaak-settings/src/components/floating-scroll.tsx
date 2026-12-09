@@ -10,7 +10,7 @@ export function FloatingScroll({ className, resetKey, children }: { className?: 
   useEffect(() => { viewport.current?.scrollTo({ top: 0 }); }, [resetKey]);
   return (
     <SA.Root className={cn("relative min-h-0 overflow-hidden", className)}>
-      <SA.Viewport ref={viewport} className="size-full outline-none">{children}</SA.Viewport>
+      <SA.Viewport ref={viewport} className="page-viewport size-full outline-none">{children}</SA.Viewport>
       <ScrollBar className="z-40" />
     </SA.Root>
   );

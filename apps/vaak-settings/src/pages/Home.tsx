@@ -42,8 +42,10 @@ export function Home({ go }: { go: (p: PageId, sub?: string) => void }) {
   const [openId, setOpenId] = useState<string | null>(null);
   const [stopping, setStopping] = useState(false);
   const saveModels = (next: ModelSettings) => { setModels(next); b.setModels(next); };
-  // Cloud clean-up needs a key; without one, choosing Cloud opens Privacy & cloud, where the key is added
+  // A clean-up choice that isn't set up shows but can't be picked: Cloud needs a key (Privacy & cloud), This PC
+  // needs the model's file
   const cloudReady = Boolean(privacy?.groq.keySaved);
+  const localReady = models?.cleanup.local.state === "ready";
   const hotkey = input?.dictate.keys.map((k) => k.label).join(" + ") ?? "your hotkey";
   const sim = useSim();
   const handleStop = async () => {
@@ -141,10 +143,12 @@ export function Home({ go }: { go: (p: PageId, sub?: string) => void }) {
           <Row icon={Sparkles} title="Clean-up"
             sub={status.cleanup.provider === "groq" ? <span className="text-cloud">{CLEANUP_SUB.groq}</span> : CLEANUP_SUB[status.cleanup.provider]}
             control={models && <Segmented id="home-cleanup" label="Clean-up" value={models.cleanup.provider} className="w-[220px]"
-              options={[{ value: "none", label: "Off" }, { value: "local", label: "This PC" },
-                { value: "groq", label: "Cloud", name: cloudReady ? "Cloud (Groq, with your key)" : "Cloud: add a key in Privacy & cloud first" }]}
-              onValueChange={(v) => v === "groq" && !cloudReady ? go("privacy")
-                : saveModels({ ...models, cleanup: { ...models.cleanup, provider: v as ModelSettings["cleanup"]["provider"] } })} />} />
+              options={[{ value: "none", label: "Off" },
+                { value: "local", label: "This PC", disabled: !localReady,
+                  name: localReady ? "On this PC" : "Not on this PC: the clean-up model isn't downloaded" },
+                { value: "groq", label: "Cloud", disabled: !cloudReady,
+                  name: cloudReady ? "In the cloud, with your Groq key" : "Cloud isn't set up: add a key in Privacy & cloud" }]}
+              onValueChange={(v) => saveModels({ ...models, cleanup: { ...models.cleanup, provider: v as ModelSettings["cleanup"]["provider"] } })} />} />
           <Row icon={Memory} title="Memory in use" sub={<MemoryMeters gpu={status.gpu} memory={status.memory} />}
             control={status.speech.state === "sleeping"
               ? <Button variant="outline" size="sm" onClick={() => b.restartSpeech()}>Wake now</Button>

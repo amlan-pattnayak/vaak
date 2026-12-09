@@ -39,7 +39,9 @@ fn check_gpu() -> String {
 }
 
 #[cfg(windows)]
-fn query_gpu_status() -> Option<vaak_core::ipc::GpuStatus> {
+/// The graphics card's memory in use, split into vaak's share (`vaak_pids`: itself and its model servers) and other
+/// apps when Windows' per-process counters say; one "In use" figure when they don't.
+fn query_gpu_status(vaak_pids: &[u32]) -> Option<vaak_core::ipc::GpuStatus> {
     use std::os::windows::process::CommandExt;
     use vaak_core::ipc::{GpuPart, GpuStatus};
 
@@ -62,14 +64,22 @@ fn query_gpu_status() -> Option<vaak_core::ipc::GpuStatus> {
     let name = parts[0].to_string();
     let total_mb = parts[1].parse::<u64>().ok()?;
     let used_mb = parts[2].parse::<u64>().unwrap_or(0);
-    Some(GpuStatus {
-        name,
-        total_mb,
-        parts: vec![GpuPart {
-            label: "In use".to_string(),
-            mb: used_mb,
-        }],
-    })
+    let by_process = vaak_win32::memory::gpu_bytes_by_process();
+    let parts = if by_process.is_empty() {
+        vec![GpuPart { label: "In use".to_string(), mb: used_mb }]
+    } else {
+        let vaak_bytes: u64 = by_process
+            .iter()
+            .filter(|(pid, _)| vaak_pids.contains(*pid))
+            .map(|(_, b)| *b)
+            .sum();
+        let vaak_mb = (vaak_bytes / (1024 * 1024)).min(used_mb);
+        vec![
+            GpuPart { label: "vaak".to_string(), mb: vaak_mb },
+            GpuPart { label: "Other apps".to_string(), mb: used_mb - vaak_mb },
+        ]
+    };
+    Some(GpuStatus { name, total_mb, parts })
 }
 
 fn run_doctor(root: &Path) -> Result<()> {
@@ -521,15 +531,19 @@ async fn run_daemon(
     let gpu_cache: Arc<std::sync::Mutex<Option<vaak_core::ipc::GpuStatus>>> =
         Arc::new(std::sync::Mutex::new(None));
     let gpu_refresh = Arc::new(tokio::sync::Notify::new());
+    // vaak's own process ids (itself and its model servers), kept current by the main loop for the sampler
+    let vaak_pids: Arc<std::sync::Mutex<Vec<u32>>> = Arc::new(std::sync::Mutex::new(vec![std::process::id()]));
     {
         let gpu_cache_bg = Arc::clone(&gpu_cache);
         let refresh_bg = Arc::clone(&gpu_refresh);
+        let pids_bg = Arc::clone(&vaak_pids);
         tokio::spawn(async move {
             // A model fills graphics memory over a few seconds, so after a load or unload read every second for a
             // while (one reading at the start said 0 GB for 8 s); otherwise every 12 s.
             let mut burst_until = Instant::now();
             loop {
-                let sampled = tokio::task::spawn_blocking(query_gpu_status).await.ok().flatten();
+                let pids = pids_bg.lock().map(|p| p.clone()).unwrap_or_default();
+                let sampled = tokio::task::spawn_blocking(move || query_gpu_status(&pids)).await.ok().flatten();
                 if let Ok(mut g) = gpu_cache_bg.lock() {
                     *g = sampled;
                 }
@@ -624,6 +638,11 @@ async fn run_daemon(
     println!("  • Press Escape to cancel, or Ctrl+C here to quit.\n");
 
     loop {
+        if let Ok(mut p) = vaak_pids.lock() {
+            let mut now = sidecars.pids();
+            now.push(std::process::id());
+            *p = now;
+        }
         if models_loading.swap(false, Ordering::Relaxed) {
             gpu_refresh.notify_one();
         }

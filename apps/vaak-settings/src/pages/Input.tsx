@@ -40,12 +40,12 @@ export function Input() {
         ? "These keys do nothing until vaak starts. Changing them isn't supported yet."
         : "Changing these keys isn't supported yet. They don't reach windows running as administrator unless vaak runs as administrator too."}>
         <Row icon={Keyboard} title="Dictate" sub="Primary hotkey. Hold to talk, let go to paste." control={hotkey("dictate")} />
-        <Row icon={Repeat} title="Hands-free" sub={<>Double-tap <KeyChips keys={s.dictate.keys} /> to keep listening; tap again to stop.</>}
+        <Row icon={Repeat} title="Hands-free" sub={<>Tap <KeyChips keys={s.dictate.keys} /> twice, quickly, to keep listening; tap again to stop.</>}
           control={
-            <Select items={[200, 300, 400, 500].map((ms) => ({ value: String(ms), label: `${ms} ms` }))} value={String(s.doubleTapMs)} onValueChange={(v) => save("doubleTapMs", Number(v))}>
-              <SelectTrigger className="w-[112px]" aria-label="Double-tap speed"><SelectValue /></SelectTrigger>
+            <Select items={[200, 300, 400, 500].map((ms) => ({ value: String(ms), label: `Within ${ms} ms` }))} value={String(s.doubleTapMs)} onValueChange={(v) => save("doubleTapMs", Number(v))}>
+              <SelectTrigger className="w-[140px]" aria-label="Time allowed between the two taps"><SelectValue /></SelectTrigger>
               <SelectContent>
-                {[200, 300, 400, 500].map((ms) => <SelectItem key={ms} value={String(ms)}>{ms} ms</SelectItem>)}
+                {[200, 300, 400, 500].map((ms) => <SelectItem key={ms} value={String(ms)}>Within {ms} ms</SelectItem>)}
               </SelectContent>
             </Select>
           } />

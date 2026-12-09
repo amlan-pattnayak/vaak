@@ -51,14 +51,19 @@ that were turned down are in `../../../docs/05-ui-stack-and-design-research.md` 
     - Speech to text: a list of the Whisper models on disk, plus "Get more models…", which opens Models. Choosing one
       saves it, and vaak reloads Whisper. The line says where it runs and how fast, or that it's paused or loading.
     - Clean-up: Off / This PC / Cloud. "Cloud", not "Groq": any cloud provider fits behind it (owner, 2026-12-09).
-      Without a key, choosing Cloud opens Privacy & cloud. Its line names the provider, in amber.
+      A choice that isn't set up shows but can't be picked, and its tooltip says why: Cloud needs a key (Privacy &
+      cloud), This PC needs the clean-up model's file (owner, 2026-12-09). If the current choice stops being set up it
+      stays marked, and the others still move off it. Cloud's line names the provider, in amber.
     - Memory in use (also on Models, under the Active stack): two meters.
-      - Graphics card: one figure, as Windows gives it for the whole card, not one per program. The card's name sits
-        under its own bar.
+      - Graphics card: vaak's share (vaak and its model servers, by process id) shaded apart from other apps, like
+        Memory, from the per-process counters Task Manager reads (nvidia-smi says N/A per program on Windows). One
+        figure where the system can't say. The card's name sits under its own bar, at the right of the key.
       - Memory: this PC's memory in use, with vaak's share shaded apart (ink) from other apps (grey) on the same bar,
         and a key under it. The owner flagged "vaak's memory … of 16 GB" as wrong: 16 GB is the PC's.
       - Readings glide on the spring; they never jump (see Motion). After a load or unload the daemon reads the card
         every second for 10 s, because a model fills graphics memory over seconds.
+      - Elsewhere: Linux with NVIDIA can split the card per program through `nvidia-smi --query-compute-apps`;
+        on a Mac the models use the shared memory, so the Memory meter covers them. Neither is wired yet.
       - The RAM's make or type is not shown: Windows only gives it through WMI, Linux through root-only tools, and
         macOS through system_profiler, so there is no safe way that works everywhere.
     - While paused, "Wake now" sits on the memory row.
@@ -303,6 +308,13 @@ something Rune can draw.
   - `?view=pages` shows every page at full length.
   - `?view=meter` and `?view=pill` show the meter and pill sheets.
 - **Popups render outside the zoomed frames,** so check an open Select or dialog in a real window.
+- **The Explain popup's edge is drawn by Windows 11** (DWM border colour set to the border token), so it is one
+  weight along the rounded corners; a CSS border was cut at the corners and looked faded (owner, 2026-12-09). Where
+  Windows can't, the page keeps its CSS border.
+- **Pages scroll up and down only.** The page viewport hides sideways overflow, and the window never overscrolls,
+  so a sideways swipe on a touchpad doesn't slide the page or go back a page (owner, 2026-12-09).
+- **Hands-free timing reads "Within 300 ms"**, with the row saying "tap … twice, quickly": a bare "300 ms" didn't say
+  what it timed (owner, 2026-12-09).
 - **Measure alignment instead of eyeballing it:** element edges, line widths, and the text start against the page
   title.
 - **Designed but not built** in the vaak process yet: listed in `README.md`. Each item needs the owner's decision

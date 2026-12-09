@@ -123,7 +123,7 @@ export function createTauriBridge(): Bridge {
         wsl: "connected" | "not-set-up";
         gpu: { name: string; total_mb: number; parts: { label: string; mb: number }[] } | null;
         mic: { chosen: string; connected: boolean; using_instead?: string };
-        memory?: { used_mb: number; total_mb: number } | null;
+        memory?: { in_use_mb: number; vaak_mb: number; total_mb: number } | null;
       }>("get_status");
       const next: Status = {
         running: s.running,
@@ -143,11 +143,11 @@ export function createTauriBridge(): Bridge {
           connected: s.mic.connected,
           usingInstead: s.mic.using_instead,
         },
-        memory: s.memory ? { usedMb: s.memory.used_mb, totalMb: s.memory.total_mb } : null,
+        memory: s.memory ? { inUseMb: s.memory.in_use_mb, vaakMb: s.memory.vaak_mb, totalMb: s.memory.total_mb } : null,
       };
       // graphics memory in use, to the 0.1 GB Home shows, so the bar follows models loading and unloading
       const gpuUsed = Math.round((next.gpu?.parts.reduce((a, p) => a + p.mb, 0) ?? 0) / 100);
-      const ramUsed = Math.round((next.memory?.usedMb ?? 0) / 100);
+      const ramUsed = `${Math.round((next.memory?.inUseMb ?? 0) / 100)}/${Math.round((next.memory?.vaakMb ?? 0) / 100)}`;
       const sig = `${next.running}|${next.speech.state}|${next.speech.model}|${next.mic.connected}|${next.mic.chosen}|${next.wsl}|${gpuUsed}|${ramUsed}|${next.cleanup.provider}`;
       if (lastSig && sig !== lastSig) notify();
       lastSig = sig;

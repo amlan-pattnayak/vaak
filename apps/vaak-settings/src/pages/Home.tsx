@@ -28,7 +28,7 @@ const ICON: Record<Issue["id"], typeof Gauge> = {
 const CLEANUP_SUB: Record<Status["cleanup"]["provider"], string> = {
   none: "Off. Filler words are removed and your dictionary still applies.",
   local: "On this PC. Each mode tidies the text its own way.",
-  groq: "With Groq, using your key. Each mode tidies the text its own way.",
+  groq: "In the cloud, with Groq and your key. Each mode tidies the text its own way.",
 };
 
 export function Home({ go }: { go: (p: PageId, sub?: string) => void }) {
@@ -42,8 +42,8 @@ export function Home({ go }: { go: (p: PageId, sub?: string) => void }) {
   const [openId, setOpenId] = useState<string | null>(null);
   const [stopping, setStopping] = useState(false);
   const saveModels = (next: ModelSettings) => { setModels(next); b.setModels(next); };
-  // Groq is offered once its key is saved (Privacy), or while it is the choice
-  const groqOffered = Boolean(privacy?.groq.keySaved) || models?.cleanup.provider === "groq";
+  // Cloud clean-up needs a key; without one, choosing Cloud opens Privacy & cloud, where the key is added
+  const cloudReady = Boolean(privacy?.groq.keySaved);
   const hotkey = input?.dictate.keys.map((k) => k.label).join(" + ") ?? "your hotkey";
   const sim = useSim();
   const handleStop = async () => {
@@ -140,10 +140,11 @@ export function Home({ go }: { go: (p: PageId, sub?: string) => void }) {
                 : saveModels({ ...models, speech: { ...models.speech, chosen: v, language: englishOnly(v) ? "en" : models.speech.language } })} />} />
           <Row icon={Sparkles} title="Clean-up"
             sub={status.cleanup.provider === "groq" ? <span className="text-cloud">{CLEANUP_SUB.groq}</span> : CLEANUP_SUB[status.cleanup.provider]}
-            control={models && <Segmented id="home-cleanup" label="Clean-up" value={models.cleanup.provider}
-              className={groqOffered ? "w-[220px]" : "w-[150px]"}
-              options={[{ value: "none", label: "Off" }, { value: "local", label: "This PC" }, ...(groqOffered ? [{ value: "groq", label: "Groq" }] : [])]}
-              onValueChange={(v) => saveModels({ ...models, cleanup: { ...models.cleanup, provider: v as ModelSettings["cleanup"]["provider"] } })} />} />
+            control={models && <Segmented id="home-cleanup" label="Clean-up" value={models.cleanup.provider} className="w-[220px]"
+              options={[{ value: "none", label: "Off" }, { value: "local", label: "This PC" },
+                { value: "groq", label: "Cloud", name: cloudReady ? "Cloud (Groq, with your key)" : "Cloud: add a key in Privacy & cloud first" }]}
+              onValueChange={(v) => v === "groq" && !cloudReady ? go("privacy")
+                : saveModels({ ...models, cleanup: { ...models.cleanup, provider: v as ModelSettings["cleanup"]["provider"] } })} />} />
           <Row icon={Memory} title="Memory in use" sub={<MemoryMeters gpu={status.gpu} memory={status.memory} />}
             control={status.speech.state === "sleeping"
               ? <Button variant="outline" size="sm" onClick={() => b.restartSpeech()}>Wake now</Button>

@@ -5,11 +5,16 @@
 import { ChevronRight, type LucideIcon } from "@/components/icons";
 import { cn } from "@/lib/utils";
 
-export function PageHeader({ title, sub, action }: { title: string; sub?: React.ReactNode; action?: React.ReactNode }) {
+/** `parent`: a sub-page's title reads "Modes / Apps and terminals", and "Modes" goes back. It stays on the title's
+ *  line, so the title still hangs from the headline rule. */
+export function PageHeader({ title, sub, action, parent }: { title: string; sub?: React.ReactNode; action?: React.ReactNode; parent?: { label: string; onClick: () => void } }) {
   return (
     <header className="page-header flex items-end gap-4 pb-5">
       <div className="flex min-w-0 flex-1 flex-col gap-1">
-        <h1 className="page-title">{title}</h1>
+        <h1 className="page-title">
+          {parent && <><button type="button" className="page-crumb" onClick={parent.onClick} aria-label={`Back to ${parent.label}`}>{parent.label}</button><span className="page-crumb-sep" aria-hidden>/</span></>}
+          {title}
+        </h1>
         {sub && <p className="text-sm text-muted-foreground">{sub}</p>}
       </div>
       {action}

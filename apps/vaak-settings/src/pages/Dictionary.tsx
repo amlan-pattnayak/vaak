@@ -9,6 +9,7 @@ import { Collapse } from "@/components/collapse";
 import { Group, PageHeader } from "@/components/rows";
 import { PageSkeleton } from "@/components/skeleton";
 import { Button } from "@/components/ui/button";
+import { PAGE_SIZE, Pager } from "@/components/pager";
 import { Input } from "@/components/ui/input";
 
 type WordEntry = {
@@ -31,6 +32,9 @@ export function Dictionary() {
 
   const [newWord, setNewWord] = useState("");
   const [filter, setFilter] = useState("");
+  // A–Z in pages; words added while the page is open stay at the top of page 1 until you leave it
+  const [page, setPage] = useState(1);
+  const [justAdded, setJustAdded] = useState<string[]>([]);
   const [openKey, setOpenKey] = useState<string | null>(null);
 
   // Per-word voice calibration session state (keyed by word.toLowerCase()).
@@ -97,6 +101,9 @@ export function Dictionary() {
     const res = ensureWordExists(newWord);
     if (!res) return;
     setNewWord("");
+    setJustAdded((prev) => [res.key, ...prev.filter((k) => k !== res.key)]);
+    setPage(1);
+    setFilter("");
     setOpenKey(res.key);
     setManualHeard("");
     setSampleError(null);
@@ -180,11 +187,23 @@ export function Dictionary() {
   };
 
   const q = filter.trim().toLowerCase();
+  const az = [...entries].sort((a, b) => a.word.localeCompare(b.word, undefined, { sensitivity: "base" }));
+  const ordered = [
+    ...justAdded.flatMap((k) => az.filter((e) => e.key === k)),
+    ...az.filter((e) => !justAdded.includes(e.key)),
+  ];
   const visibleEntries = q
-    ? entries.filter(
+    ? ordered.filter(
         (e) => e.key.includes(q) || e.variants.some((v) => v.includes(q)),
       )
-    : entries;
+    : ordered;
+  const pages = Math.max(1, Math.ceil(visibleEntries.length / PAGE_SIZE));
+  const at = Math.min(page, pages);
+  const pageEntries = visibleEntries.slice((at - 1) * PAGE_SIZE, at * PAGE_SIZE);
+  const turnPage = (p: number) => {
+    setPage(p);
+    requestAnimationFrame(() => document.getElementById("dict-words")?.scrollIntoView({ block: "start", behavior: "smooth" }));
+  };
 
   const verifyChanged =
     verifyResult !== null &&
@@ -287,13 +306,13 @@ export function Dictionary() {
         note="Click any word to record voice samples or manage the mishearings vaak automatically fixes."
       >
         {entries.length > 6 && (
-          <div className="px-3 py-2.5">
+          <div id="dict-words" className="scroll-mt-4 px-3 py-2.5">
             <div className="relative">
               <Search
                 className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-subtle-foreground" weight="bold" />
               <Input
                 value={filter}
-                onChange={(e) => setFilter(e.target.value)}
+                onChange={(e) => { setFilter(e.target.value); setPage(1); }}
                 placeholder="Filter words or mishearings…"
                 aria-label="Filter dictionary"
                 className="h-8 pl-8 text-xs"
@@ -310,7 +329,7 @@ export function Dictionary() {
           </div>
         ) : (
           <div className="rows-flush">
-            {visibleEntries.map((entry) => {
+            {pageEntries.map((entry) => {
               const isOpen = openKey === entry.key;
               const isRecording = recordingKey === entry.key;
               const count = sampleCounts[entry.key] ?? 0;
@@ -483,6 +502,7 @@ export function Dictionary() {
             })}
           </div>
         )}
+        <Pager total={visibleEntries.length} page={at} onPage={turnPage} label="Pages of your words" />
       </Group>
 
       <div className="disclose">

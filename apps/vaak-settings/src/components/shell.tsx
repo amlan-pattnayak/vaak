@@ -132,7 +132,7 @@ function OffBand() {
   );
 }
 
-export function Shell({ page, onPage, children }: { page: PageId; onPage: (p: PageId) => void; children: React.ReactNode }) {
+export function Shell({ page, route = page, onPage, children }: { page: PageId; route?: string; onPage: (p: PageId, sub?: string) => void; children: React.ReactNode }) {
   const [a, setA] = useAppearance();
   const [collapsed, setCollapsed] = useCollapsed();
   const [jumpOpen, setJumpOpen] = useState(false);
@@ -204,7 +204,7 @@ export function Shell({ page, onPage, children }: { page: PageId; onPage: (p: Pa
         </div>
       </nav>
       <main className="page-pane">
-        <FloatingScroll className="h-full">
+        <FloatingScroll className="h-full" resetKey={route}>
           {/* Home says it in its own headline, with the Start button there; every other page gets the band */}
           <div className="page-col">{page !== "home" && <OffBand />}{children}</div>
         </FloatingScroll>

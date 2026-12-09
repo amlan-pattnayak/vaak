@@ -62,8 +62,8 @@ that were turned down are in `../../../docs/05-ui-stack-and-design-research.md` 
   means live and amber means cloud.
 - **Destructive actions** ask once, through `Confirm` (`src/components/confirm.tsx`), and the dialog's confirm button
   is ink. Gesso's `danger` red is never used. That covers Clear history and Reset settings (outline buttons), deleting
-  one dictation, removing a dictionary word, and deleting a custom mode (owner's ask, 2026-12-09). Removing one
-  mishearing or one routing rule doesn't ask: each is one small item, quick to add back.
+  one dictation, removing a dictionary word, deleting a custom mode, and removing an app or terminal-command rule
+  (owner's ask, 2026-12-09). Removing one mishearing doesn't ask: it is one small item, quick to add back.
 - **No other colour enters.** Greys come from Gesso's text tiers and lines.
 
 ## 4. Type and words
@@ -114,6 +114,15 @@ that were turned down are in `../../../docs/05-ui-stack-and-design-research.md` 
 - **Row anatomy:** an 18 px icon, a title, and one grey line of detail on the left; the control or a summary value on
   the right.
   - A row that opens a page ends in a right chevron.
+  - **Sub-pages** (owner's choice, 2026-12-09) keep a long page to one window: the page becomes an overview of rows
+    that open sub-pages (`#/page/sub`). A sub-page's title reads "Modes / Apps and terminals"; the parent is the way
+    back and sits on the title's line, so the title still hangs from the headline rule. The sidebar never lists
+    sub-pages, and every route change starts at the top of the page.
+- **Long lists** (owner's choice, 2026-12-09): a list whose order stays put (the Dictionary, A–Z) shows 25 rows a
+  page with a pager under it ("26–50 of 149", previous, next, page numbers). A newest-first log (History) shows the
+  newest 25 and "Show 25 more" below, because each new entry would shift every page. A filter always searches the
+  whole list and goes back to the first page. Words added while the Dictionary is open stay at the top of page 1 until
+  you leave it, so a new word never vanishes into its A–Z page.
   - A row that expands in place ends in a down chevron that turns when the row opens. The owner asked for this
     chevron: rows that open need a visible sign that they do.
 - **One width per group.** The group's top and bottom lines, the dividers between rows, and every hover, open or
@@ -174,12 +183,14 @@ that were turned down are in `../../../docs/05-ui-stack-and-design-research.md` 
 - **Loading states & page transitions:** Never flash a blank page (`return null`) while `useLoad` fetches from the
   bridge. Show row-matched loading skeletons (`--gesso-raised`) and a subtle, short page-enter transition (respecting
   `prefers-reduced-motion`).
-- **Modes page (shipped):** Makes each mode immediately understandable at a glance (plain-English purpose +
-  concrete *"What you say → What vaak writes"* example), displays the precedence strip, allows creating/editing custom
-  modes alongside built-ins, and hosts live toggles for **Voice actions (Plugins)**.
+- **Modes page (shipped):** An overview that fits one window: the precedence strip, a **Set up** group of four rows
+  that open sub-pages (Your modes, Apps and terminals, Inside terminal panes, Voice actions; each shows its count), and
+  the fallback mode. **Your modes** makes each mode understandable at a glance (plain-English purpose + concrete
+  *"What you say → What vaak writes"* example) and creates or edits custom modes alongside built-ins; **Voice actions**
+  holds the plugin toggles. Chosen from four layouts in `docs/prototypes/modes-ia.html`.
 - **Dictionary page (shipped — unified single list):** Merges terms, 1–3 spoken voice calibration samples (smart VAD
-  auto-stop), and auto-learned or manual mishearings into a single expandable **Your words** list (one row per word),
-  with a top **Add / Add & teach** bar and live **Test sentence** before/after verification (`Whisper heard → vaak wrote ✓`).
+  auto-stop), and auto-learned or manual mishearings into a single expandable **Your words** list (one row per word,
+  A–Z, in pages; see Long lists; the options are in `docs/prototypes/lists-ia.html`), with a top **Add / Add & teach** bar and live **Test sentence** before/after verification (`Whisper heard → vaak wrote ✓`).
 
 ## 7. Motion
 
@@ -216,7 +227,7 @@ that were turned down are in `../../../docs/05-ui-stack-and-design-research.md` 
 - **Empty states** use the real pill as their picture, never a hand-drawn illustration. "No history yet" and
   "history is off" are different states.
 - **Scenarios** (`?s=`): `ok`, `first-run`, `downloading`, `no-gpu`, `speech-stopped`, `mic-missing`, `vaak-off`,
-  `history-off`, `long`, `wsl-off`. A new state gets a scenario, and every page has to read right in it.
+  `history-off`, `long`, `wsl-off`, `full` (History at its cap of 50, a 149-word Dictionary). A new state gets a scenario, and every page has to read right in it.
 
 ## 9. The pill
 

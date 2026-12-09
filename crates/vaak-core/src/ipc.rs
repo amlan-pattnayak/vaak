@@ -57,7 +57,7 @@ pub struct SpeechStatus {
     pub model: String,
     pub size_mb: u64,
     pub device: String, // "GPU" | "CPU"
-    pub state: String,  // "ready" | "missing" | "downloading" | "stopped"
+    pub state: String,  // "ready" | "sleeping" | "loading" | "missing" | "downloading" | "stopped"
     #[serde(skip_serializing_if = "Option::is_none")]
     pub typical_ms: Option<[u64; 2]>,
 }

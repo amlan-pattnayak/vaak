@@ -16,6 +16,8 @@ export const SCENARIOS = {
   long: "A very long dictation",
   "wsl-off": "WSL not set up",
   full: "Long history and dictionary",
+  "models-loading": "Models loading",
+  sleeping: "Models asleep (idle)",
 } as const;
 export type Scenario = keyof typeof SCENARIOS;
 
@@ -243,6 +245,14 @@ function scenarioData(s: Scenario) {
       break;
     case "long":
       history = [LONG, ...HISTORY.slice(0, 9)];
+      break;
+    case "models-loading":
+      status.speech = { ...status.speech, state: "loading" };
+      status.gpu!.parts = [{ label: "Other apps", mb: 760 }];
+      break;
+    case "sleeping":
+      status.speech = { ...status.speech, state: "sleeping" };
+      status.gpu!.parts = [{ label: "Other apps", mb: 760 }];
       break;
     case "wsl-off":
       // without the WSL bridge vaak only sees the terminal window, never the pane

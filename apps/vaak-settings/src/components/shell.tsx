@@ -58,8 +58,10 @@ function Tip({ label, side, children }: { label?: string; side?: "right" | "top"
   );
 }
 
-/** One line: what vaak is doing, or the worst thing wrong. It never says "Ready" while something needs a look. */
-function StatusLine() {
+/** One line: what vaak is doing, or the worst thing wrong. It never says "Ready" while something needs a look, or
+ *  while the models are still loading. Collapsed, only its mark shows, so the whole line becomes its tooltip; sleeping
+ *  is the grey ring the strips use (a moon read as the theme button below it). */
+function StatusLine({ collapsed }: { collapsed: boolean }) {
   const { phase } = useSim();
   const [status] = useLoad((b) => b.status());
   const startup = useStartup();
@@ -67,44 +69,43 @@ function StatusLine() {
   const problem = issues.find((i) => i.kind === "problem");
   const busy = phase === "listening" || phase === "processing" || phase === "warming";
   const starting = startup.stage === "launching" || startup.stage === "ipc" || startup.stage === "speech";
+  const speech = status?.running ? status.speech.state : undefined;
+  const sleeping = !busy && speech === "sleeping";
+  const loading = !busy && speech === "loading";
 
+  let mark: React.ReactNode, text: string, detail: string | undefined;
   if (starting) {
-    return (
-      <div className="status-line">
-        <Loader2 className="size-3.5 shrink-0 animate-spin text-muted-foreground" weight="bold" />
-        <span className="status-text font-medium text-foreground">Starting…</span>
-      </div>
-    );
-  }
-  if (status && !status.running)
-    return <div className="status-line"><Power className="size-3.5 text-subtle-foreground" weight="bold" /><span className="status-text font-medium text-foreground">Not running</span></div>;
-  if (problem && !busy)
-    return (
-      <div className="status-line">
-        <TriangleAlert className="size-3.5" weight="bold" />
-        <span className="status-text font-medium text-foreground">{problem.blocking ? "Can't dictate" : "Needs a look"}</span>
-      </div>
-    );
-  const sleeping = !busy && status?.running && status.speech.state === "sleeping";
-  const text = phase === "listening"
-    ? "Listening"
-    : phase === "processing"
-      ? "Writing"
-      : phase === "warming"
-        ? "Loading models"
-        : sleeping
-          ? "Sleeping"
-          : "Ready";
-  return (
-    <div className="status-line" data-phase={phase}>
-      {sleeping
-        ? <Moon className="size-3.5 shrink-0 text-muted-foreground" weight="bold" />
+    mark = <Loader2 className="size-3.5 shrink-0 animate-spin text-muted-foreground" weight="bold" />;
+    text = "Starting…";
+  } else if (status && !status.running) {
+    mark = <Power className="size-3.5 text-subtle-foreground" weight="bold" />;
+    text = "Not running";
+  } else if (problem && !busy && !loading) {
+    mark = <TriangleAlert className="size-3.5" weight="bold" />;
+    text = problem.blocking ? "Can't dictate" : "Needs a look";
+  } else {
+    text = phase === "listening" ? "Listening"
+      : phase === "processing" ? "Writing"
+        : phase === "warming" || loading ? "Loading models"
+          : sleeping ? "Sleeping"
+            : "Ready";
+    detail = sleeping ? "wakes on dictation" : text === "Ready" ? "on this PC" : undefined; // longer labels would wrap
+    mark = sleeping
+      ? <span className="status-dot-off" aria-hidden />
+      : loading
+        ? <Lamp phase="warming" />
         : !busy && status?.running
           ? <span className="status-dot-ok" aria-hidden />
-          : <Lamp phase={phase === "done" || phase === "warning" ? "ready" : phase} />}
-      <span className="status-text font-medium text-foreground">{text}</span>
-      <span className="status-text text-subtle-foreground">{sleeping ? "· wakes on dictation" : "· on this PC"}</span>
-    </div>
+          : <Lamp phase={phase === "done" || phase === "warning" ? "ready" : phase} />;
+  }
+  return (
+    <Tip label={collapsed ? (detail ? `${text} · ${detail}` : text) : undefined} side="right">
+      <div className="status-line" data-phase={phase} tabIndex={collapsed ? 0 : undefined}>
+        {mark}
+        <span className="status-text font-medium text-foreground">{text}</span>
+        {detail && <span className="status-text text-subtle-foreground">· {detail}</span>}
+      </div>
+    </Tip>
   );
 }
 
@@ -193,7 +194,7 @@ export function Shell({ page, route = page, onPage, children }: { page: PageId; 
           ))}
         </div>
         <div className="sidebar-foot">
-          <StatusLine />
+          <StatusLine collapsed={collapsed} />
           {collapsed
             ? <Tip label={`${THEME[a].label} theme · click to change`} side="right">
                 <button type="button" className="icon-btn theme-cycle" aria-label={`Theme: ${THEME[a].label}. Change`}

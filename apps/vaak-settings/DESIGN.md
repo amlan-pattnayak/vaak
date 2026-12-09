@@ -32,8 +32,10 @@ that were turned down are in `../../../docs/05-ui-stack-and-design-research.md` 
   rejected clever layouts as too complex, so keep plain rows on plain pages.
 - **The sidebar collapses** to a 60 px icon rail.
   - A button at the top and Ctrl+B both toggle it, and the choice is remembered (`vaak:sidebar`).
-  - In the rail, every control stays usable. Page names show as tooltips, the status line shrinks to its dot or
-    icon, and the theme becomes one button that cycles through the three themes.
+  - In the rail, every control stays usable. Page names show as tooltips, the status line shrinks to its mark (the
+    whole line becomes its tooltip), and the theme becomes one button that cycles through the three themes.
+  - The status mark never borrows a theme icon: sleeping is the strips' grey ring, not a moon, because a moon above
+    the dark-theme button read as a second theme switcher.
 - **Home** starts with the stage. The stage is one centred column, read top to bottom:
   - what to do, with the hotkey as a key chip that fills while the key is held;
   - a text line with a blinking cursor, which is where your words land and also the "try it" control (hold it with
@@ -155,6 +157,10 @@ that were turned down are in `../../../docs/05-ui-stack-and-design-research.md` 
   - Every Select gets `items`, so the field shows the label and not the value. `Choice` (`src/components/choice.tsx`)
     wraps this for short lists.
   - Re-vendor with `pnpm vendor:gesso`. After that, diff `src/components/ui`, because local changes are overwritten.
+    Local changes to keep: `select.tsx` gives the list's scroll root the popup's height (`h-full`). Without it, a
+    list longer than its popup never scrolled: each wheel turn grew the popup instead, up to the window's height.
+  - A two-line Select item (name over detail) grows past the 32 px row (`h-auto py-1.5`, lines `gap-px leading-tight`),
+    in `Choice` and in Input's microphone list.
 - **A dropdown opens over its own field, 6 px past it on every side**, so it reads as the field opening up. The owner
   rejected a sliver of field showing behind the list. This is done with CSS on `[data-side=none]`, and it holds for
   any Select. Next to the window's top or bottom edge, Base UI falls back to opening above or below the field.
@@ -221,13 +227,18 @@ that were turned down are in `../../../docs/05-ui-stack-and-design-research.md` 
   - `blocking`: whether you can still dictate. It changes Home's headline and makes the pill show the reason when you
     try.
   - `kind`: problem or decision. No NVIDIA graphics card is a decision, not an error.
-- **The sidebar never says "Ready" while something is wrong.**
+- **The sidebar never says "Ready" while something is wrong, or while the models load.**
+- **Models loading** (speech state `loading`: vaak starting up, or waking its models for a dictation or Wake now):
+  Home's headline says "Loading models", the stage pill shows the sweep, and the sidebar says it with the warming
+  lamp. The daemon's IPC server answers a status request itself when the daemon is busy for more than 600 ms (the last
+  status, marked `loading` while models load), so the window never keeps showing "Ready" while the real pill says
+  otherwise, and never decides vaak isn't running because it was busy.
 - **vaak not running:** settings still open and save. Home says it once, with a Start button; every other page shows
   a band. The hotkey chips are dimmed, with the reason given.
 - **Empty states** use the real pill as their picture, never a hand-drawn illustration. "No history yet" and
   "history is off" are different states.
 - **Scenarios** (`?s=`): `ok`, `first-run`, `downloading`, `no-gpu`, `speech-stopped`, `mic-missing`, `vaak-off`,
-  `history-off`, `long`, `wsl-off`, `full` (History at its cap of 50, a 149-word Dictionary). A new state gets a scenario, and every page has to read right in it.
+  `history-off`, `long`, `wsl-off`, `full` (History at its cap of 50, a 149-word Dictionary), `models-loading`, `sleeping`. A new state gets a scenario, and every page has to read right in it.
 
 ## 9. The pill
 

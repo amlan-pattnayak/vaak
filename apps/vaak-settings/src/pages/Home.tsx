@@ -53,17 +53,21 @@ export function Home({ go }: { go: (p: PageId, sub?: string) => void }) {
   if (!status) return <PageSkeleton stage groups={[3, 2]} />;
 
   const starting = startup.stage === "launching" || startup.stage === "ipc" || startup.stage === "speech";
+  // vaak is putting its models into memory: starting up, or waking them for a dictation or "Wake now"
+  const loading = status.running && status.speech.state === "loading";
   const showStartup = starting || startup.stage === "done" || (!status.running && startup.stage === "failed");
   const headline = showStartup
     ? (startup.stage === "done" ? "vaak is running" : startup.stage === "failed" ? "Couldn't start vaak" : "Starting vaak…")
     : !status.running
       ? "vaak isn't running"
-      : block?.id === "downloading"
+      : loading
+        ? "Loading models"
+        : block?.id === "downloading"
         ? "Almost ready"
         : block
           ? "Not ready to dictate"
           : "Ready to dictate";
-  const stagePhase = sim.phase !== "ready" ? sim.phase : block && status.running ? "warning" : "ready";
+  const stagePhase = sim.phase !== "ready" ? sim.phase : loading ? "warming" : block && status.running ? "warning" : "ready";
   const problems = issues.filter((i) => i.kind === "problem" && i.id !== "not-running"); // vaak off: the stage says it
   const decisions = issues.filter((i) => i.kind === "decision");
 
@@ -81,7 +85,9 @@ export function Home({ go }: { go: (p: PageId, sub?: string) => void }) {
                   : "Bringing up the daemon, microphone, and local speech engine.")
               : !status.running
                 ? "Your hotkey does nothing until vaak starts. You can still change settings."
-                : block
+                : loading
+                  ? "The speech model is going into graphics memory. It takes a few seconds; what you dictate meanwhile waits for it."
+                  : block
                   ? block.lead
                   : <>Click the line below, hold {input ? <KeyChips keys={input.dictate.keys} pressed={held} /> : "Right Alt"}, speak, and let go.<br />Your real dictation lands right here.</>}
           </p>
@@ -90,7 +96,7 @@ export function Home({ go }: { go: (p: PageId, sub?: string) => void }) {
             <div className="mt-3"><Button size="sm" onClick={() => launchVaakWithProgress(b)}>Start vaak</Button></div>
           )}
         </div>
-        {status.running && !block && !showStartup && (
+        {status.running && !block && !loading && !showStartup && (
           <LiveTestLine keyLabel={input?.dictate.keys.map((k) => k.label).join(" + ") ?? "Right Alt"} />
         )}
         {status.running && !showStartup && (
@@ -176,6 +182,7 @@ function speechSub(s: Status) {
   if (sp.state === "missing") return `${sp.model} · not downloaded`;
   if (sp.state === "downloading") return `${sp.model} · downloading`;
   if (sp.state === "sleeping") return `${sp.model} · sleeping to save graphics memory (wakes on next dictation)`;
+  if (sp.state === "loading") return `${sp.model} · loading into ${sp.device === "GPU" ? "graphics memory" : "memory"}`;
   if (sp.state === "stopped") return `${sp.model} · stopped`;
   return `${sp.model} · on the ${sp.device === "GPU" ? "graphics card" : "processor"}`;
 }
@@ -183,6 +190,7 @@ function speechValue(s: Status) {
   const sp = s.speech;
   if (sp.state === "downloading") return `${pct(sp)}%`;
   if (sp.state === "sleeping") return "Sleeping";
+  if (sp.state === "loading") return "Loading";
   if (sp.state !== "ready") return "—";
   return sp.typicalMs ? `${(sp.typicalMs[0] / 1000).toFixed(2)}–${(sp.typicalMs[1] / 1000).toFixed(2)} s` : "Not measured yet";
 }

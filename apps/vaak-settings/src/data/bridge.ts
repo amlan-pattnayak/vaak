@@ -26,7 +26,8 @@ export type SpeechModel = {
   sizeMb: number;
   /** Where it runs. "CPU" when no NVIDIA graphics card was found. */
   device: "GPU" | "CPU";
-  state: "ready" | "sleeping" | "missing" | "downloading" | "stopped";
+  /** "loading": vaak is putting the models into memory (starting up, or waking after sleeping). */
+  state: "ready" | "sleeping" | "loading" | "missing" | "downloading" | "stopped";
   download?: { doneMb: number; mbPerS: number };
   typicalMs?: [number, number]; // measured on this PC; absent until there is something to measure
 };

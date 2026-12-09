@@ -115,7 +115,7 @@ export function createTauriBridge(): Bridge {
           model: string;
           size_mb: number;
           device: "GPU" | "CPU";
-          state: "ready" | "sleeping" | "missing" | "downloading" | "stopped";
+          state: "ready" | "sleeping" | "loading" | "missing" | "downloading" | "stopped";
           typical_ms?: [number, number];
         };
         cleanup: { provider: "none" | "local" | "groq"; model?: string };

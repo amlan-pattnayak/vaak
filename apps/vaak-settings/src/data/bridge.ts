@@ -42,7 +42,12 @@ export type Status = {
   /** null: no NVIDIA graphics card. */
   gpu: { name: string; totalMb: number; parts: { label: string; mb: number }[] } | null;
   mic: { chosen: string; connected: boolean; usingInstead?: string };
+  /** Memory (RAM) used by vaak and its model servers, and the PC's total. null: an older vaak that doesn't say. */
+  memory: { usedMb: number; totalMb: number } | null;
 };
+
+/** Whisper's English-only models end in ".en" (small.en, ggml-small.en-q5_1.bin). */
+export const englishOnly = (modelId: string) => /\.en([.-]|$)/.test(modelId);
 
 /** A key as the keyboard hook reports it: side matters (Right Alt is not Left Alt). */
 export type Key = { code: string; label: string };
@@ -214,8 +219,6 @@ export interface Bridge {
   stopVaak(): Promise<void>;
   downloadModel(): Promise<void>;
   restartSpeech(): Promise<void>;
-  /** Unload the local models now to free (graphics) memory; vaak keeps listening and the next dictation loads them. */
-  pauseModels(): Promise<void>;
 
   modes(): Promise<ModesSettings>;
   setModes(v: ModesSettings): Promise<void>;

@@ -22,10 +22,14 @@ export function PageHeader({ title, sub, action, parent }: { title: string; sub?
   );
 }
 
-export function Group({ label, note, children, className }: { label?: string; note?: React.ReactNode; children: React.ReactNode; className?: string }) {
+export function Group({ label, note, action, children, className }: {
+  label?: string; note?: React.ReactNode; children: React.ReactNode; className?: string;
+  /** a quiet link on the label's line, such as "All history" */
+  action?: React.ReactNode;
+}) {
   return (
     <section className={cn("group-block", className)}>
-      {label && <h2 className="group-label">{label}</h2>}
+      {label && (action ? <div className="group-head"><h2 className="group-label">{label}</h2>{action}</div> : <h2 className="group-label">{label}</h2>)}
       <div className="rows">{children}</div>
       {note && <p className="group-note">{note}</p>}
     </section>

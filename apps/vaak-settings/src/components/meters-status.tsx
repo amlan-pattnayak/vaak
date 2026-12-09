@@ -32,3 +32,29 @@ export function GpuBar({ gpu }: { gpu: NonNullable<Status["gpu"]> }) {
   );
 }
 
+
+/** Home's "Memory in use": the graphics card (one figure, as Windows gives it) and vaak's own memory (RAM). */
+export function MemoryMeters({ gpu, memory }: { gpu: Status["gpu"]; memory: Status["memory"] }) {
+  return (
+    <span className="mem-meters">
+      {gpu && <Meter label="Graphics card" used={gpu.parts.reduce((a, p) => a + p.mb, 0)} total={gpu.totalMb} />}
+      {memory && memory.totalMb > 0 && <Meter label="vaak's memory" used={memory.usedMb} total={memory.totalMb} />}
+      <span className="text-xs text-subtle-foreground">
+        {gpu ? gpu.name : "No NVIDIA graphics card, so the models run on the processor and use memory instead."}
+      </span>
+    </span>
+  );
+}
+
+function Meter({ label, used, total }: { label: string; used: number; total: number }) {
+  const shown = used > 0 && used < 100 ? "<0.1" : gb(used);
+  return (
+    <span className="mem-meter">
+      <span>{label}</span>
+      <span className="gpu-bar" role="img" aria-label={`${label}: ${shown} of ${gb(total)} GB`}>
+        <span className="gpu-seg" data-i={0} style={{ width: `${Math.min(100, (used / total) * 100)}%` }} />
+      </span>
+      <span className="mem-num">{shown} <span>of {gb(total)} GB</span></span>
+    </span>
+  );
+}

@@ -547,3 +547,16 @@ button.pipeline-step:hover { background: var(--gesso-fill); }
   font-size: 12.5px; color: var(--gesso-text-2); transition: background-color 120ms, color 120ms; }
 .filter-pill:hover { background: var(--gesso-fill); color: var(--gesso-text-1); }
 .filter-pill[data-active] { background: var(--vaak-select); color: var(--gesso-text-1); font-weight: 500; }
+
+/* A group label with a quiet link on its line (Home: "Recent dictations" … "All history"). */
+.group-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.group-action { height: 22px; margin-top: -3px; padding: 0 6px; gap: 4px; font-size: 12.5px; color: var(--gesso-text-2); }
+.group-action:hover { color: var(--gesso-text-1); }
+.group-action svg { width: 12px; height: 12px; }
+
+/* Home's "Memory in use": one bar per meter, label left, figure right. */
+.mem-meters { display: flex; flex-direction: column; gap: 6px; padding-top: 4px; }
+.mem-meter { display: grid; grid-template-columns: 96px minmax(0, 1fr) 104px; align-items: center; gap: 10px; font-size: 12px; color: var(--gesso-text-2); }
+.mem-meter .gpu-bar { max-width: none; }
+.mem-num { font-variant-numeric: tabular-nums; color: var(--gesso-text-1); white-space: nowrap; text-align: right; }
+.mem-num span { color: var(--gesso-text-2); }

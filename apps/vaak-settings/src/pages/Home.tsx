@@ -2,15 +2,17 @@
 // headline says so, the pill shows what you'd see, and the fix sits directly below. Then the status rows (each opens
 // its page), then decisions, then the last dictation. Problems are never tucked away on another page.
 import { useState } from "react";
-import { ArrowRight, Check, Circle, Cpu, Download, Gauge, Info, Loader2, Mic, Pause, Power, RotateCw, ShieldCheck, Sparkles, SquareTerminal, TriangleAlert, X } from "@/components/icons";
-import { MODE_LABEL, useBridge, type Status } from "@/data";
+import { Check, ChevronRight, Circle, Download, Gauge, Info, Loader2, Memory, Mic, Power, RotateCw, Sparkles, SquareTerminal, TriangleAlert, X } from "@/components/icons";
+import { MODE_LABEL, englishOnly, useBridge, type Device, type ModelSettings, type Status } from "@/data";
 import { useLoad } from "@/lib/use";
 import { direction } from "@/lib/direction";
 import { blockingOf, issuesOf, pct, type Issue } from "@/lib/issues";
 import { useSim } from "@/lib/sim";
 import { launchVaakWithProgress, useStartup, type StartupStage } from "@/lib/startup";
 import { Pill } from "@/components/pill";
-import { DownloadProgress, GpuBar, gb } from "@/components/meters-status";
+import { DownloadProgress, MemoryMeters } from "@/components/meters-status";
+import { Choice } from "@/components/choice";
+import { Segmented } from "@/components/segmented";
 import { Group, Row } from "@/components/rows";
 import { PageSkeleton } from "@/components/skeleton";
 import { KeyChips } from "@/components/hotkey";
@@ -34,13 +36,15 @@ export function Home({ go }: { go: (p: PageId, sub?: string) => void }) {
   const [status] = useLoad((b) => b.status());
   const [input] = useLoad((b) => b.input());
   const [history] = useLoad((b) => b.history());
-  const [open, setOpen] = useState(false);
+  const [models, setModels] = useLoad((b) => b.models());
+  const [devices] = useLoad((b) => b.devices());
+  const [privacy] = useLoad((b) => b.privacy());
+  const [openId, setOpenId] = useState<string | null>(null);
   const [stopping, setStopping] = useState(false);
-  const [pausing, setPausing] = useState(false);
-  const handlePause = async () => {
-    setPausing(true);
-    try { await b.pauseModels(); } finally { setPausing(false); }
-  };
+  const saveModels = (next: ModelSettings) => { setModels(next); b.setModels(next); };
+  // Groq is offered once its key is saved (Privacy), or while it is the choice
+  const groqOffered = Boolean(privacy?.groq.keySaved) || models?.cleanup.provider === "groq";
+  const hotkey = input?.dictate.keys.map((k) => k.label).join(" + ") ?? "your hotkey";
   const sim = useSim();
   const handleStop = async () => {
     setStopping(true);
@@ -53,7 +57,6 @@ export function Home({ go }: { go: (p: PageId, sub?: string) => void }) {
   const startup = useStartup();
   const issues = status ? issuesOf(status) : [];
   const block = blockingOf(issues);
-  const last = history?.[0];
   const held = sim.phase === "warming" || sim.phase === "listening";
   if (!status) return <PageSkeleton stage groups={[3, 2]} />;
 
@@ -119,52 +122,33 @@ export function Home({ go }: { go: (p: PageId, sub?: string) => void }) {
       )}
 
       {status.running && (
-        <Group label="Active setup">
-          <div className="pipeline-strip" role="list" aria-label="Active dictation pipeline">
-            <button type="button" className="pipeline-step" onClick={() => go("input")} title={status.mic.chosen}>
-              {status.mic.connected
-                ? <span className="status-dot-ok" aria-hidden />
-                : <TriangleAlert className="size-3.5 shrink-0 text-foreground" aria-hidden weight="bold" />}
-              <Mic className="size-3.5 shrink-0 text-muted-foreground" weight="bold" />
-              <span className="pipeline-val truncate max-w-[115px]">{status.mic.chosen}</span>
-            </button>
-            <ArrowRight className="size-3 shrink-0 text-subtle-foreground" aria-hidden weight="bold" />
-            <button type="button" className="pipeline-step" onClick={() => go("models")} title={status.speech.model}>
-              {status.speech.state === "ready" && <span className="status-dot-ok" aria-hidden />}
-              <Gauge className="size-3.5 shrink-0 text-muted-foreground" weight="bold" />
-              <span className="pipeline-val truncate max-w-[140px]">{status.speech.model.replace(/^ggml-|\.bin$/g, "")}</span>
-              <span className="hw-chip shrink-0">{status.speech.device}</span>
-            </button>
-            <ArrowRight className="size-3 shrink-0 text-subtle-foreground" aria-hidden weight="bold" />
-            <button type="button" className="pipeline-step" onClick={() => go("models")}>
-              {status.cleanup.provider === "groq" && <span className="status-dot-cloud" aria-hidden />}
-              <Sparkles className="size-3.5 shrink-0 text-muted-foreground" weight="bold" />
-              <span className="pipeline-val">
-                {status.cleanup.provider === "none" ? "Clean-up off" : status.cleanup.provider === "groq" ? <span className="text-cloud">Groq</span> : "Local LLM"}
-              </span>
-            </button>
-            <ArrowRight className="size-3 shrink-0 text-subtle-foreground" aria-hidden weight="bold" />
-            <button type="button" className="pipeline-step" onClick={() => go("privacy")}>
-              <span className={status.cloud ? "status-dot-cloud" : "status-dot-ok"} aria-hidden />
-              <ShieldCheck className="size-3.5 shrink-0 text-muted-foreground" weight="bold" />
-              <span className="pipeline-val">{status.cloud ? <span className="text-cloud">Cloud</span> : "Local"}</span>
-            </button>
-          </div>
-          <Row icon={Gauge} title="Speech to text" sub={speechSub(status)}
-            value={<span className="ready-tag">{status.speech.state === "ready" && <span className="status-dot-ok" aria-hidden />}{speechValue(status)}</span>}
-            onOpen={() => go("models")} />
-          <Row icon={Sparkles} title="Clean-up" sub={CLEANUP_SUB[status.cleanup.provider]}
-            value={status.cleanup.provider === "none" ? "Off" : status.cleanup.provider === "local" ? status.cleanup.model : <span className="text-cloud">Groq</span>} onOpen={() => go("models")} />
-          {status.gpu
-            ? <Row icon={Cpu} title="Graphics memory" sub={<GpuBar gpu={status.gpu} />} value={`${gb(status.gpu.parts.reduce((a, p) => a + p.mb, 0))} of ${gb(status.gpu.totalMb)} GB`} onOpen={() => go("models")} />
-            : <Row icon={Cpu} title="Graphics memory" sub="No NVIDIA graphics card found, so vaak doesn't use one." value="Not used" disabled />}
-          {modelsRow(status) && (
-            <Row icon={Pause} title="AI models" sub={modelsRow(status)}
-              control={status.speech.state === "ready"
-                ? <Button variant="outline" size="sm" disabled={pausing} onClick={handlePause}>{pausing ? "Pausing…" : "Pause models"}</Button>
-                : <Button variant="outline" size="sm" disabled={status.speech.state === "loading"} onClick={() => b.restartSpeech()}>{status.speech.state === "loading" ? "Loading…" : "Wake now"}</Button>} />
-          )}
-          <Row icon={Power} title="Background daemon" sub="Listening for your hotkey in the background. Stopping quits vaak and its tray icon, and frees all memory."
+        <Group label="Setup">
+          <Row icon={Mic} title="Microphone"
+            sub={status.mic.connected
+              ? <span className="ready-tag"><span className="status-dot-ok" aria-hidden />Connected</span>
+              : <span className="ready-tag"><TriangleAlert className="size-3.5 shrink-0" weight="bold" aria-hidden />Not connected{status.mic.usingInstead ? `, using ${status.mic.usingInstead}` : ""}</span>}
+            control={input && devices && <Choice label="Microphone" width={220} value={input.device} items={micItems(devices, input.device)}
+              onChange={(v) => b.setInput("device", v)} />} />
+          <Row icon={Gauge} title="Speech to text" sub={speechLine(status, models?.idleUnloadMin)}
+            control={models && <Choice label="Speech model" width={220} value={models.speech.chosen}
+              items={[
+                ...models.speech.options.filter((o) => o.state === "ready" || o.id === models.speech.chosen)
+                  .map((o) => ({ value: o.id, label: o.name, detail: modelBrief(o.id) })),
+                { value: MORE_MODELS, label: "Get more models…", detail: "On the Models page" },
+              ]}
+              onChange={(v) => v === MORE_MODELS ? go("models")
+                : saveModels({ ...models, speech: { ...models.speech, chosen: v, language: englishOnly(v) ? "en" : models.speech.language } })} />} />
+          <Row icon={Sparkles} title="Clean-up"
+            sub={status.cleanup.provider === "groq" ? <span className="text-cloud">{CLEANUP_SUB.groq}</span> : CLEANUP_SUB[status.cleanup.provider]}
+            control={models && <Segmented id="home-cleanup" label="Clean-up" value={models.cleanup.provider}
+              className={groqOffered ? "w-[220px]" : "w-[150px]"}
+              options={[{ value: "none", label: "Off" }, { value: "local", label: "This PC" }, ...(groqOffered ? [{ value: "groq", label: "Groq" }] : [])]}
+              onValueChange={(v) => saveModels({ ...models, cleanup: { ...models.cleanup, provider: v as ModelSettings["cleanup"]["provider"] } })} />} />
+          <Row icon={Memory} title="Memory in use" sub={<MemoryMeters gpu={status.gpu} memory={status.memory} />}
+            control={status.speech.state === "sleeping"
+              ? <Button variant="outline" size="sm" onClick={() => b.restartSpeech()}>Wake now</Button>
+              : loading ? <Button variant="outline" size="sm" disabled>Loading…</Button> : undefined} />
+          <Row icon={Power} title="vaak" sub={`Listening for ${hotkey}. Stopping quits vaak and its tray icon, and frees all its memory.`}
             control={<Button variant="outline" size="sm" disabled={stopping} onClick={handleStop}>{stopping ? "Stopping…" : "Stop vaak"}</Button>} />
         </Group>
       )}
@@ -175,23 +159,41 @@ export function Home({ go }: { go: (p: PageId, sub?: string) => void }) {
         </Group>
       )}
 
-      {last && (
-        <Group label="Last dictation">
-          <div className="rows-flush"><DictationRow d={last} open={open} onToggle={() => setOpen(!open)} /></div>
-          <Row title="All history" value={`${history!.length} kept`} onOpen={() => go("history")} />
+      {history && history.length > 0 && (
+        <Group label="Recent dictations"
+          action={<button type="button" className="text-btn group-action" onClick={() => go("history")}>All history · {history.length} kept<ChevronRight aria-hidden /></button>}>
+          <div className="rows-flush">
+            {history.slice(0, 3).map((d) => <DictationRow key={d.id} d={d} open={openId === d.id} onToggle={() => setOpenId(openId === d.id ? null : d.id)} />)}
+          </div>
         </Group>
       )}
     </>
   );
 }
 
-/** The AI models row's line, or nothing when there are no models to pause (not downloaded, or stopped). */
-function modelsRow(s: Status) {
-  const mem = s.speech.device === "GPU" ? "graphics memory" : "memory";
-  if (s.speech.state === "ready") return `Loaded in ${mem}. Pausing frees it; vaak keeps listening, and your next dictation loads them again.`;
-  if (s.speech.state === "sleeping") return `Paused, so they use no ${mem}. Your next dictation loads them again, in a few seconds.`;
-  if (s.speech.state === "loading") return `Loading into ${mem}.`;
-  return undefined;
+const MORE_MODELS = "__more";
+
+/** A few words on a speech model for Home's list (Models has the full note). */
+function modelBrief(id: string) {
+  const what = /large/.test(id) ? "the most accurate" : /small/.test(id) ? "quicker on the processor" : /base|tiny/.test(id) ? "the quickest" : "";
+  return [englishOnly(id) ? "English only" : "Any language", what].filter(Boolean).join(" · ");
+}
+
+/** The microphones to pick from; the chosen one stays listed when it is unplugged. */
+function micItems(devices: Device[], chosen: string) {
+  const items = devices.map((d) => ({ value: d.id, label: d.connected === false ? `${d.name} · not connected` : d.name, detail: d.detail }));
+  return items.some((i) => i.value === chosen) ? items : [{ value: chosen, label: `${chosen} · not connected`, detail: undefined }, ...items];
+}
+
+/** The speech row's line: where it runs and how fast, or why it isn't loaded. */
+function speechLine(s: Status, idleMin?: number) {
+  const sp = s.speech, mem = sp.device === "GPU" ? "graphics memory" : "memory";
+  if (sp.state === "ready") {
+    return <span className="ready-tag"><span className="status-dot-ok" aria-hidden />{sp.device === "GPU" ? "On the graphics card" : "On the processor"} · {speechValue(s)}</span>;
+  }
+  if (sp.state === "sleeping") return `Paused${idleMin ? ` after ${idleMin} minutes idle` : ""} to free ${mem}. Your next dictation loads it again.`;
+  if (sp.state === "loading") return `Loading into ${mem}…`;
+  return speechSub(s);
 }
 
 function speechSub(s: Status) {

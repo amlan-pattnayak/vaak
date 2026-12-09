@@ -198,6 +198,7 @@ async fn get_status() -> Result<DaemonStatus, String> {
             && (cfg.stt.provider == "groq" || cfg.llm.provider == "groq"),
         wsl: "not-set-up".to_string(),
         gpu: None::<GpuStatus>,
+        memory: None,
         mic: MicStatus {
             chosen: if cfg.audio.device == "default" {
                 mic_name.clone().unwrap_or_else(|| "System default".into())
@@ -463,13 +464,38 @@ async fn paste_again(id: String) -> Result<(), String> {
     }
 }
 
-/// Unloads the local models now; vaak keeps listening, and the next dictation loads them again.
+#[derive(Serialize)]
+struct SpeechModelFile {
+    file: String,
+    size_mb: u64,
+}
+
+/// The Whisper models in vaak's models folder (the folder of the configured one), largest first.
 #[tauri::command]
-async fn pause_models() -> Result<(), String> {
-    match ipc_call(IpcRequest::PauseModels).await? {
-        IpcMessage::Error { message } => Err(message),
-        _ => Ok(()),
-    }
+fn list_speech_models() -> Vec<SpeechModelFile> {
+    let root = config_root();
+    let Ok(cfg) = load_cfg(&root) else {
+        return Vec::new();
+    };
+    let configured = root.join(&cfg.stt.local_model);
+    let Some(dir) = configured.parent() else {
+        return Vec::new();
+    };
+    let mut out: Vec<SpeechModelFile> = std::fs::read_dir(dir)
+        .map(|entries| {
+            entries
+                .filter_map(|e| e.ok())
+                .filter_map(|e| {
+                    let file = e.file_name().to_string_lossy().into_owned();
+                    let whisper = file.starts_with("ggml-") && file.ends_with(".bin") && !file.contains("silero");
+                    let size_mb = e.metadata().ok()?.len() / 1_000_000;
+                    whisper.then_some(SpeechModelFile { file, size_mb })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    out.sort_by(|a, b| b.size_mb.cmp(&a.size_mb));
+    out
 }
 
 #[tauri::command]
@@ -810,7 +836,7 @@ fn main() {
             replay_dictation,
             paste_again,
             restart_speech,
-            pause_models,
+            list_speech_models,
             record_pronunciation_sample,
             test_dictionary_sentence,
             get_about,

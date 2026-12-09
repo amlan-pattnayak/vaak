@@ -36,8 +36,10 @@ const STATUS: Status = {
   cleanup: { provider: "none" },
   cloud: false,
   wsl: "connected",
-  gpu: { name: "RTX 4050 Laptop", totalMb: 6141, parts: [{ label: "Speech model", mb: 1180 }, { label: "Other apps", mb: 760 }] },
+  // Windows gives one figure for the whole card, so the daemon reports one part
+  gpu: { name: "NVIDIA GeForce RTX 4050 Laptop GPU", totalMb: 6141, parts: [{ label: "In use", mb: 880 }] },
   mic: { chosen: "default", connected: true },
+  memory: { usedMb: 410, totalMb: 16384 },
 };
 
 const DEVICES: Device[] = [
@@ -147,7 +149,7 @@ const MODELS: ModelSettings = {
     options: [
       { id: "large-v3-turbo", name: "Whisper large-v3 turbo", file: "ggml-large-v3-turbo-q5_0.bin", sizeMb: 574, state: "ready",
         note: "The most accurate. Fast on an NVIDIA graphics card, slow on the processor. Any language." },
-      { id: "small.en", name: "Whisper small", file: "ggml-small.en-q5_1.bin", sizeMb: 190, state: "missing",
+      { id: "small.en", name: "Whisper small", file: "ggml-small.en-q5_1.bin", sizeMb: 190, state: "ready",
         note: "English only. Good for everyday dictation and much quicker on the processor." },
       { id: "base.en", name: "Whisper base", file: "ggml-base.en-q5_1.bin", sizeMb: 60, state: "missing",
         note: "English only. The quickest; gets more names and jargon wrong." },
@@ -311,13 +313,12 @@ export function createMockBridge(s: Scenario): Bridge {
     stopVaak: async () => { d.status.running = false; changed(); },
     downloadModel: async () => {},
     restartSpeech: async () => {
+      d.status.speech = { ...d.status.speech, state: "loading" };
+      changed();
+      await new Promise((r) => setTimeout(r, 1500));
       d.status.speech = { ...d.status.speech, state: "ready" };
       if (d.status.gpu) d.status.gpu.parts = structuredClone(STATUS.gpu!.parts);
-      changed();
-    },
-    pauseModels: async () => {
-      d.status.speech = { ...d.status.speech, state: "sleeping" };
-      if (d.status.gpu) d.status.gpu.parts = [{ label: "Other apps", mb: 760 }];
+      if (d.status.memory) d.status.memory.usedMb = STATUS.memory!.usedMb;
       changed();
     },
     modes: () => wait(d.modes),
@@ -345,7 +346,23 @@ export function createMockBridge(s: Scenario): Bridge {
     },
     whisperPrompt: (terms) => (terms.length ? `Developer dictating notes and coding instructions mentioning ${terms.join(", ")}.` : ""),
     models: () => wait(d.models),
-    setModels: async (v) => { d.models = structuredClone(v); changed(); },
+    setModels: async (v) => {
+      const was = d.models;
+      d.models = structuredClone(v);
+      d.status.cleanup = { provider: v.cleanup.provider, model: v.cleanup.provider === "local" ? v.cleanup.local.name : undefined };
+      // as vaak does: clean-up on this PC loads Qwen (about 1.3 GB), and a new speech model reloads Whisper
+      const llm = v.cleanup.provider === "local" ? 1300 : 0;
+      if (d.status.gpu) d.status.gpu.parts = [{ label: "In use", mb: STATUS.gpu!.parts[0].mb + llm }];
+      if (d.status.memory) d.status.memory.usedMb = STATUS.memory!.usedMb + (llm ? 300 : 0);
+      const opt = v.speech.options.find((o) => o.id === v.speech.chosen);
+      if (opt && v.speech.chosen !== was.speech.chosen && d.status.running) {
+        d.status.speech = { ...d.status.speech, model: opt.name, state: "loading" };
+        changed();
+        setTimeout(() => { d.status.speech = { ...d.status.speech, state: "ready" }; changed(); }, 1500);
+        return;
+      }
+      changed();
+    },
     privacy: () => wait(d.privacy),
     setPrivacy: async (v) => { d.privacy = structuredClone(v); changed(); },
     saveGroqKey: async (key) => {

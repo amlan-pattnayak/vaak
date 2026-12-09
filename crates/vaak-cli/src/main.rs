@@ -398,6 +398,7 @@ fn daemon_status(
     wsl_connected: bool,
     paused: bool,
     typical_ms: Option<[u64; 2]>,
+    memory: Option<vaak_core::ipc::MemoryStatus>,
 ) -> vaak_core::ipc::DaemonStatus {
     use vaak_core::ipc::{CleanupStatus, DaemonStatus, MicStatus, SpeechStatus};
     let size_mb = std::fs::metadata(root.join(&cfg.stt.local_model))
@@ -437,6 +438,7 @@ fn daemon_status(
         cloud: cfg.byok.groq.enabled && (cfg.stt.provider == "groq" || cfg.llm.provider == "groq"),
         wsl: if wsl_connected { "connected".to_string() } else { "not-set-up".to_string() },
         gpu,
+        memory,
         mic: MicStatus {
             connected: mic_name.is_some(),
             chosen: if cfg.audio.device == "default" {
@@ -547,7 +549,7 @@ async fn run_daemon(
         "loading"
     };
     let last_status: Arc<std::sync::Mutex<Option<DaemonStatus>>> = Arc::new(std::sync::Mutex::new(Some(
-        daemon_status(&cfg, root, boot_speech, None, false, false, None),
+        daemon_status(&cfg, root, boot_speech, None, false, false, None, None),
     )));
     let models_loading = Arc::new(AtomicBool::new(true));
     let status_when_busy = {
@@ -559,11 +561,9 @@ async fn run_daemon(
             if loading.load(Ordering::Relaxed) && st.speech.state != "missing" {
                 st.speech.state = "loading".to_string();
             }
-            if st.gpu.is_none() {
-                st.gpu = gpu.lock().ok().and_then(|g| g.clone());
-                if st.gpu.is_some() {
-                    st.speech.device = "GPU".to_string();
-                }
+            if let Some(g) = gpu.lock().ok().and_then(|g| g.clone()) {
+                st.gpu = Some(g);
+                st.speech.device = "GPU".to_string();
             }
             Some(IpcMessage::Status(st))
         }
@@ -717,6 +717,14 @@ async fn run_daemon(
                             wsl_bridge.is_connected(),
                             hotkeys.is_paused(),
                             typical_ms,
+                            Some(vaak_core::ipc::MemoryStatus {
+                                used_mb: {
+                                    let mut pids = sidecars.pids();
+                                    pids.push(std::process::id());
+                                    vaak_win32::memory::processes_mb(&pids)
+                                },
+                                total_mb: vaak_win32::memory::total_mb(),
+                            }),
                         );
                         if let Ok(mut last) = last_status.lock() {
                             *last = Some(status.clone());
@@ -730,6 +738,8 @@ async fn run_daemon(
                             load_modes(&root.join("modes")),
                         ) {
                             (Ok(new_cfg), Ok(new_dict), Ok(new_modes)) => {
+                                let speech_changed = new_cfg.stt.local_model != cfg.stt.local_model
+                                    || new_cfg.stt.language != cfg.stt.language;
                                 hotkeys.set_double_tap_ms(new_cfg.hotkeys.double_tap_ms);
                                 // Settings edits history.json directly (clear, delete) and then asks for this reload:
                                 // re-read it first, or set_limits would write the old records back.
@@ -751,14 +761,28 @@ async fn run_daemon(
                                     plugins = new_plugins;
                                 }
                                 // Keep llama-server lifecycle aligned with live Settings changes.
+                                if speech_changed && sidecars.is_whisper_running() {
+                                    println!("[CFG]  Speech model or language changed — reloading whisper-server...");
+                                    models_loading.store(true, Ordering::Relaxed);
+                                    match sidecars.restart_speech(&cfg, root) {
+                                        Ok(()) => {
+                                            if let Err(e) = sidecars.wait_ready(Duration::from_secs(45)).await {
+                                                eprintln!("[ERR]  whisper-server not ready after the change: {e}");
+                                            }
+                                        }
+                                        Err(e) => eprintln!("[ERR]  failed to reload whisper-server: {e}"),
+                                    }
+                                }
                                 if cfg.llm.provider == "local" && !sidecars.is_llama_running() {
                                     println!("[CFG]  Local Clean-up enabled — starting llama-server...");
+                                    models_loading.store(true, Ordering::Relaxed);
                                     if let Err(e) = sidecars.ensure_started(&cfg, root) {
                                         eprintln!("[ERR]  failed to start llama-server on reload: {e}");
                                     }
                                 } else if cfg.llm.provider != "local" && sidecars.is_llama_running() {
                                     println!("[CFG]  Local Clean-up disabled — stopping llama-server to free VRAM.");
                                     sidecars.stop_llama();
+                                    gpu_refresh.notify_one();
                                 }
                                 println!("[CFG]  Reloaded config, dictionary, modes, and plugins.");
                                 IpcMessage::Ok
@@ -780,13 +804,6 @@ async fn run_daemon(
                         println!("[IPC]  quitting vaak...");
                         let _ = cmd.reply.send(IpcMessage::Ok);
                         break Ok(());
-                    }
-                    IpcRequest::PauseModels => {
-                        sidecars.unload_idle();
-                        sidecars_sleeping = true;
-                        gpu_refresh.notify_one();
-                        println!("[IPC]  models paused (unloaded); the next dictation loads them again");
-                        IpcMessage::Ok
                     }
                     IpcRequest::RestartSpeech => {
                         last_activity = Instant::now();

@@ -89,7 +89,7 @@ function StatusLine({ collapsed }: { collapsed: boolean }) {
         : phase === "warming" || loading ? "Loading models"
           : sleeping ? "Paused"
             : "Ready";
-    detail = sleeping ? "wakes on dictation" : text === "Ready" ? "on this PC" : undefined; // longer labels would wrap
+    detail = sleeping ? "idle" : text === "Ready" ? "on this PC" : undefined; // longer labels would wrap
     mark = sleeping
       ? <span className="status-dot-off" aria-hidden />
       : loading

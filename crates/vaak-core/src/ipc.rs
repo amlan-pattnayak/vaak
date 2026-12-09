@@ -14,9 +14,6 @@ pub enum IpcRequest {
     Replay { id: String },
     PasteAgain { id: String },
     RestartSpeech,
-    /// Unloads the local models now, to free (graphics) memory. vaak keeps listening: the next dictation, or
-    /// `RestartSpeech` ("Wake now"), loads them again. Not `SetPaused`, which pauses the hotkey.
-    PauseModels,
     SetPaused { paused: bool },
     /// Gracefully stops the `vaak` daemon and its local sidecars.
     Quit,
@@ -53,6 +50,15 @@ pub struct DaemonStatus {
     pub wsl: String, // "connected" | "not-set-up"
     pub gpu: Option<GpuStatus>,
     pub mic: MicStatus,
+    /// Memory (RAM) used by vaak and its model servers, and the PC's total. Absent from older daemons.
+    #[serde(default)]
+    pub memory: Option<MemoryStatus>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MemoryStatus {
+    pub used_mb: u64,
+    pub total_mb: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

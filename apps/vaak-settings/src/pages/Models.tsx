@@ -3,7 +3,7 @@
 // always marked in the cloud colour; it needs a key from Privacy & cloud first.
 import { useRef, useState } from "react";
 import { ArrowRight, ChevronDown, Cpu, Download, Gauge, Languages, Scissors, SlidersHorizontal, Sparkles, Timer, WandSparkles } from "@/components/icons";
-import { useBridge, type ModelFile, type ModelSettings } from "@/data";
+import { useBridge, type ModelFile, type ModelSettings, englishOnly } from "@/data";
 import { useLoad } from "@/lib/use";
 import { Group, PageHeader, Row } from "@/components/rows";
 import { PageSkeleton } from "@/components/skeleton";
@@ -29,7 +29,7 @@ export function Models({ go }: { go: (p: PageId) => void }) {
 
   const save = (next: ModelSettings) => { setM(next); b.setModels(next); };
   const chosen = m.speech.options.find((o) => o.id === m.speech.chosen) ?? m.speech.options[0];
-  const englishOnly = chosen.id.endsWith(".en");
+  const enOnly = englishOnly(chosen.id);
   const hw = status.gpu ? "GPU" : "CPU";
   const gpuUsedMb = status.gpu ? status.gpu.parts.reduce((a, p) => a + p.mb, 0) : 0;
   const advancedSummary = m.cleanup.skipUnderWords
@@ -96,7 +96,7 @@ export function Models({ go }: { go: (p: PageId) => void }) {
       <Group label="Speech to text" note={status.gpu
         ? `Runs on the graphics card (${status.gpu.name}).`
         : "No NVIDIA graphics card, so speech runs on the processor. The smaller models are much quicker there."}>
-        <RadioGroup value={m.speech.chosen} onValueChange={(v) => save({ ...m, speech: { ...m.speech, chosen: v as string, language: (v as string).endsWith(".en") ? "en" : m.speech.language } })}
+        <RadioGroup value={m.speech.chosen} onValueChange={(v) => save({ ...m, speech: { ...m.speech, chosen: v as string, language: englishOnly(v as string) ? "en" : m.speech.language } })}
           className="gap-0" aria-label="Speech model">
           {m.speech.options.map((o) => (
             <label key={o.id} className="row radio-row" data-disabled={o.state !== "ready" || undefined}>
@@ -105,7 +105,7 @@ export function Models({ go }: { go: (p: PageId) => void }) {
                 <span className="row-title">
                   {o.name}
                   <span className="hw-chip">{hw}</span>
-                  {!status.gpu && o.id === "large-v3-turbo" && <span className="row-tag">Slow without a graphics card</span>}
+                  {!status.gpu && o.id.includes("large") && <span className="row-tag">Slow without a graphics card</span>}
                 </span>
                 <span className="row-sub">{o.note}</span>
               </span>
@@ -114,8 +114,8 @@ export function Models({ go }: { go: (p: PageId) => void }) {
             </label>
           ))}
         </RadioGroup>
-        <Row icon={Languages} title="Language" sub={englishOnly ? `${chosen.name} understands English only.` : "Choosing your language is more accurate than detecting it."}
-          control={<Choice label="Language" width={190} value={m.speech.language} disabled={englishOnly}
+        <Row icon={Languages} title="Language" sub={enOnly ? `${chosen.name} understands English only.` : "Choosing your language is more accurate than detecting it."}
+          control={<Choice label="Language" width={190} value={m.speech.language} disabled={enOnly}
             items={[{ value: "en", label: "English" }, { value: "hi", label: "Hindi" }, { value: "auto", label: "Detect automatically" }]}
             onChange={(v) => save({ ...m, speech: { ...m.speech, language: v } })} />} />
       </Group>

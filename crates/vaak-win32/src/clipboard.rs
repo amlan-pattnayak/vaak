@@ -220,11 +220,8 @@ pub fn read_clipboard_text() -> Option<String> {
 /// app whose selection was meant (it interrupts the program in a terminal).
 #[cfg(windows)]
 pub fn capture_selection_text(expected_hwnd: isize) -> Option<String> {
-    if expected_hwnd != 0 {
-        let current = unsafe { GetForegroundWindow().0 as isize };
-        if current != expected_hwnd {
-            return None;
-        }
+    if !foreground_unchanged(expected_hwnd) {
+        return None;
     }
 
     let (prev_text, seq_before) = unsafe {
@@ -283,8 +280,39 @@ pub fn write_clipboard_only(text: &str) -> Result<()> {
     }
 }
 
+/// True if `expected_hwnd` (the window in front when dictation started) is still in front.
+/// 0 means the window wasn't known, which always passes.
+#[cfg(windows)]
+pub fn foreground_unchanged(expected_hwnd: isize) -> bool {
+    expected_hwnd == 0 || unsafe { GetForegroundWindow().0 as isize } == expected_hwnd
+}
+
 #[cfg(windows)]
 pub struct Win32ClipboardInjector;
+
+#[cfg(windows)]
+impl Win32ClipboardInjector {
+    /// `inject`, but only into the window that was in front when dictation started (`ctx.hwnd`).
+    /// If a different window is in front at paste time (the user switched while speaking or
+    /// while Whisper/the LLM ran), the text is copied to the clipboard instead of pasted. The
+    /// check runs just before the paste keystroke; a switch inside the same window (a browser
+    /// or terminal tab, a herdr pane) is not detected.
+    ///
+    /// Plugin steps keep using plain `inject`: `Win32ActionExecutor` checks the window once
+    /// before its steps, and a pack may switch windows itself (e.g. `Ctrl+N`, then paste).
+    pub fn inject_into_start_window(
+        &self,
+        text: &str,
+        ctx: &TargetContext,
+        auto_send: bool,
+    ) -> Result<InjectOutcome> {
+        if !foreground_unchanged(ctx.hwnd) {
+            write_clipboard_only(text)?;
+            return Ok(InjectOutcome::ForegroundChangedFallbackClipboard);
+        }
+        self.inject(text, ctx, auto_send)
+    }
+}
 
 #[cfg(windows)]
 impl TextInjector for Win32ClipboardInjector {

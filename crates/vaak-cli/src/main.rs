@@ -1304,7 +1304,7 @@ async fn run_daemon(
                                         )
                                     }
                                     vaak_core::plugins::TransformOutput::Replace => {
-                                        match injector.inject(&transformed, &active_ctx, false) {
+                                        match injector.inject_into_start_window(&transformed, &active_ctx, false) {
                                             Ok(InjectOutcome::Injected { method }) => {
                                                 println!(
                                                     "[EDIT] {} | {total_ms}ms (stt {stt_ms}ms, llm {llm_ms}ms) via {method}\n       -> {transformed}",
@@ -1324,6 +1324,20 @@ async fn run_daemon(
                                                     "clipboard".to_string(),
                                                     plan.method_name(),
                                                     Some("Admin window — copied to clipboard instead".to_string()),
+                                                )
+                                            }
+                                            Ok(InjectOutcome::ForegroundChangedFallbackClipboard) => {
+                                                println!(
+                                                    "[WARN] {} | window changed before the edit was pasted; copied to clipboard\n       -> {transformed}",
+                                                    plan.detail_label()
+                                                );
+                                                hud.set_state(HudState::Warning {
+                                                    message: "Window changed — copied to clipboard".to_string(),
+                                                });
+                                                (
+                                                    "clipboard".to_string(),
+                                                    plan.method_name(),
+                                                    Some("Window changed — copied to clipboard instead".to_string()),
                                                 )
                                             }
                                             Err(e) => {
@@ -1525,15 +1539,15 @@ async fn run_daemon(
                                 Ok(Ok(Ok(method))) => Ok(InjectOutcome::Injected { method }),
                                 Ok(Ok(Err(e))) => {
                                     eprintln!("[WARN] WSL bridge inject failed ({e}); falling back to clipboard");
-                                    injector.inject(&final_text, &active_ctx, auto_send)
+                                    injector.inject_into_start_window(&final_text, &active_ctx, auto_send)
                                 }
                                 _ => {
                                     eprintln!("[WARN] WSL bridge inject timed out; falling back to clipboard");
-                                    injector.inject(&final_text, &active_ctx, auto_send)
+                                    injector.inject_into_start_window(&final_text, &active_ctx, auto_send)
                                 }
                             }
                         } else {
-                            injector.inject(&final_text, &active_ctx, auto_send)
+                            injector.inject_into_start_window(&final_text, &active_ctx, auto_send)
                         };
                         let total_ms = t_all.elapsed().as_millis() as u64;
 
@@ -1580,6 +1594,20 @@ async fn run_daemon(
                                     "clipboard".to_string(),
                                     "clipboard_uipi_fallback".to_string(),
                                     Some("Admin window — copied to clipboard instead".to_string()),
+                                )
+                            }
+                            Ok(InjectOutcome::ForegroundChangedFallbackClipboard) => {
+                                println!(
+                                    "[WARN] {badge} · {} | window changed before paste; copied to clipboard\n       -> {final_text}",
+                                    mode.label
+                                );
+                                hud.set_state(HudState::Warning {
+                                    message: "Window changed — copied to clipboard".to_string(),
+                                });
+                                (
+                                    "clipboard".to_string(),
+                                    "clipboard_window_changed".to_string(),
+                                    Some("Window changed — copied to clipboard instead".to_string()),
                                 )
                             }
                             Err(e) => {

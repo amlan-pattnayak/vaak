@@ -25,21 +25,19 @@ const ICON: Record<Issue["id"], typeof Gauge> = {
   "mic-missing": Mic, "no-gpu": Info, wsl: SquareTerminal,
 };
 
-function cleanupSubText(cleanup: Status["cleanup"]): { text: string; cloud: boolean } {
+function cleanupSubText(cleanup: Status["cleanup"], localName?: string): { text: string; cloud: boolean } {
   if (cleanup.provider === "none") {
-    return { text: "Off. Filler words are removed and your dictionary still applies.", cloud: false };
+    return { text: "Removes filler words and applies your dictionary.", cloud: false };
   }
   if (cleanup.leavesPc) {
     const who = cleanup.providerLabel ?? cleanup.provider;
-    const detail = cleanup.model ? `${who} (${cleanup.model})` : who;
-    return { text: `In the cloud, with ${detail}. Each mode tidies the text its own way.`, cloud: true };
+    return { text: cleanup.model ? `${who} (${cleanup.model})` : who, cloud: true };
   }
   if (cleanup.provider === "local") {
-    return { text: "On this PC. Each mode tidies the text its own way.", cloud: false };
+    return { text: localName ?? "Local model", cloud: false };
   }
   const who = cleanup.providerLabel ?? cleanup.provider;
-  const detail = cleanup.model ? `${who} (${cleanup.model})` : who;
-  return { text: `On this PC · ${detail}. Each mode tidies the text its own way.`, cloud: false };
+  return { text: cleanup.model ? `${who} (${cleanup.model})` : who, cloud: false };
 }
 
 export function Home({ go }: { go: (p: PageId, sub?: string) => void }) {
@@ -68,7 +66,7 @@ export function Home({ go }: { go: (p: PageId, sub?: string) => void }) {
         : models.cleanup.provider === "local"
           ? "local"
           : "cloud";
-  const cleanupSub = cleanupSubText(status?.cleanup ?? { provider: "none" });
+  const cleanupSub = cleanupSubText(status?.cleanup ?? { provider: "none" }, models?.cleanup.local.name);
   const hotkey = input?.dictate.keys.map((k) => k.label).join(" + ") ?? "your hotkey";
   const sim = useSim();
   const handleStop = async () => {

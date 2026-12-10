@@ -1,6 +1,6 @@
 // Input: the hotkeys (shown, not yet changeable), the microphone, and what happens after pasting. Every change saves at once.
 import { useEffect, useState } from "react";
-import { CircleX, CornerDownLeft, Keyboard, Lock, Mic, Power, Repeat, Sparkles, Volume2 } from "lucide-react";
+import { CircleX, CornerDownLeft, Keyboard, Lock, Mic, Power, Repeat, Sparkles, Volume2 } from "@/components/icons";
 import { useBridge, type HotkeyName, type InputSettings } from "@/data";
 import { useLoad } from "@/lib/use";
 import { Group, PageHeader, Row } from "@/components/rows";
@@ -40,12 +40,12 @@ export function Input() {
         ? "These keys do nothing until vaak starts. Changing them isn't supported yet."
         : "Changing these keys isn't supported yet. They don't reach windows running as administrator unless vaak runs as administrator too."}>
         <Row icon={Keyboard} title="Dictate" sub="Primary hotkey. Hold to talk, let go to paste." control={hotkey("dictate")} />
-        <Row icon={Repeat} title="Hands-free" sub={<>Double-tap <KeyChips keys={s.dictate.keys} /> to keep listening; tap again to stop.</>}
+        <Row icon={Repeat} title="Hands-free" sub={<>Tap <KeyChips keys={s.dictate.keys} /> twice, quickly, to keep listening; tap again to stop.</>}
           control={
-            <Select items={[200, 300, 400, 500].map((ms) => ({ value: String(ms), label: `${ms} ms` }))} value={String(s.doubleTapMs)} onValueChange={(v) => save("doubleTapMs", Number(v))}>
-              <SelectTrigger className="w-[112px]" aria-label="Double-tap speed"><SelectValue /></SelectTrigger>
+            <Select items={[200, 300, 400, 500].map((ms) => ({ value: String(ms), label: `Within ${ms} ms` }))} value={String(s.doubleTapMs)} onValueChange={(v) => save("doubleTapMs", Number(v))}>
+              <SelectTrigger className="w-[140px]" aria-label="Time allowed between the two taps"><SelectValue /></SelectTrigger>
               <SelectContent>
-                {[200, 300, 400, 500].map((ms) => <SelectItem key={ms} value={String(ms)}>{ms} ms</SelectItem>)}
+                {[200, 300, 400, 500].map((ms) => <SelectItem key={ms} value={String(ms)}>Within {ms} ms</SelectItem>)}
               </SelectContent>
             </Select>
           } />
@@ -62,8 +62,9 @@ export function Input() {
               <SelectTrigger className="w-[260px]" aria-label="Microphone"><SelectValue /></SelectTrigger>
               <SelectContent>
                 {devices.map((d) => (
-                  <SelectItem key={d.id} value={d.id}>
-                    <span className="flex flex-col"><span>{d.name}</span>{(d.connected === false || d.detail) && <span className="text-xs text-muted-foreground">{d.connected === false ? "Not connected" : d.detail}</span>}</span>
+                  // a two-line item grows past the list's 32 px row, with the detail tucked under the name
+                  <SelectItem key={d.id} value={d.id} className={d.connected === false || d.detail ? "h-auto py-1.5" : undefined}>
+                    <span className="flex flex-col gap-px leading-tight"><span>{d.name}</span>{(d.connected === false || d.detail) && <span className="text-xs text-muted-foreground">{d.connected === false ? "Not connected" : d.detail}</span>}</span>
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -83,7 +84,7 @@ export function Input() {
             <span className="flex flex-col gap-1">
               <span>Sends a chat message or submits a prompt in one go.</span>
               <span className="lock-line">
-                <Lock className="size-3" strokeWidth={2.2} />
+                <Lock className="size-3" weight="bold" />
                 Shell mode is always locked off — commands are never auto-run.
               </span>
             </span>

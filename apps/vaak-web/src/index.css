@@ -1,0 +1,47 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --canvas-light: #f9f8f4;
+    --canvas-warm: #f2f0e8;
+    --ink: #131417;
+    --ink-muted: #565a63;
+    --rule-light: #e2dfd5;
+    --canvas-dark: #0d0e11;
+    --rule-dark: rgba(255, 255, 255, 0.1);
+    --vaak-live: #f2463a;
+    --vaak-level: #3ccb6b;
+    --vaak-amber: #e69d2c;
+  }
+
+  html {
+    scroll-behavior: smooth;
+    background: var(--canvas-light);
+    color: var(--ink);
+    font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    font-feature-settings: "ss01", "cv01";
+  }
+
+  body {
+    margin: 0;
+    overflow-x: hidden;
+  }
+}
+
+.font-serif-display {
+  font-family: "Newsreader", Georgia, "Times New Roman", serif;
+  font-optical-sizing: auto;
+}
+
+.font-mono-code {
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.dark-studio {
+  background-color: var(--canvas-dark);
+  background-image:
+    radial-gradient(ellipse 75% 45% at 50% 0%, rgba(60, 203, 107, 0.07), transparent 65%),
+    linear-gradient(180deg, #0d0e11 0%, #111318 55%, #0d0e11 100%);
+}

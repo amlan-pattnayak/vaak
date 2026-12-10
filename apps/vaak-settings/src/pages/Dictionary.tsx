@@ -1,13 +1,15 @@
 // Dictionary: one unified list of your custom words. Each word row holds its Whisper priming entry,
 // 1–3 voice calibration samples, and auto-learned or manual mishearings — all in one place.
 import { useMemo, useState } from "react";
-import { ArrowRight, Check, ChevronDown, Mic, Play, Plus, Search, X } from "lucide-react";
+import { Confirm } from "@/components/confirm";
+import { ArrowRight, Check, ChevronDown, Mic, Play, Plus, Search, X } from "@/components/icons";
 import { useBridge, type DictionarySettings } from "@/data";
 import { useLoad } from "@/lib/use";
 import { Collapse } from "@/components/collapse";
 import { Group, PageHeader } from "@/components/rows";
 import { PageSkeleton } from "@/components/skeleton";
 import { Button } from "@/components/ui/button";
+import { PAGE_SIZE, Pager } from "@/components/pager";
 import { Input } from "@/components/ui/input";
 
 type WordEntry = {
@@ -30,6 +32,9 @@ export function Dictionary() {
 
   const [newWord, setNewWord] = useState("");
   const [filter, setFilter] = useState("");
+  // A–Z in pages; words added while the page is open stay at the top of page 1 until you leave it
+  const [page, setPage] = useState(1);
+  const [justAdded, setJustAdded] = useState<string[]>([]);
   const [openKey, setOpenKey] = useState<string | null>(null);
 
   // Per-word voice calibration session state (keyed by word.toLowerCase()).
@@ -96,6 +101,9 @@ export function Dictionary() {
     const res = ensureWordExists(newWord);
     if (!res) return;
     setNewWord("");
+    setJustAdded((prev) => [res.key, ...prev.filter((k) => k !== res.key)]);
+    setPage(1);
+    setFilter("");
     setOpenKey(res.key);
     setManualHeard("");
     setSampleError(null);
@@ -179,11 +187,23 @@ export function Dictionary() {
   };
 
   const q = filter.trim().toLowerCase();
+  const az = [...entries].sort((a, b) => a.word.localeCompare(b.word, undefined, { sensitivity: "base" }));
+  const ordered = [
+    ...justAdded.flatMap((k) => az.filter((e) => e.key === k)),
+    ...az.filter((e) => !justAdded.includes(e.key)),
+  ];
   const visibleEntries = q
-    ? entries.filter(
+    ? ordered.filter(
         (e) => e.key.includes(q) || e.variants.some((v) => v.includes(q)),
       )
-    : entries;
+    : ordered;
+  const pages = Math.max(1, Math.ceil(visibleEntries.length / PAGE_SIZE));
+  const at = Math.min(page, pages);
+  const pageEntries = visibleEntries.slice((at - 1) * PAGE_SIZE, at * PAGE_SIZE);
+  const turnPage = (p: number) => {
+    setPage(p);
+    requestAnimationFrame(() => document.getElementById("dict-words")?.scrollIntoView({ block: "start", behavior: "smooth" }));
+  };
 
   const verifyChanged =
     verifyResult !== null &&
@@ -216,7 +236,7 @@ export function Dictionary() {
               className="min-w-[220px] flex-1"
             />
             <Button type="submit" variant="outline" size="sm" disabled={!newWord.trim() || busy}>
-              <Plus className="size-3.5" strokeWidth={2} />
+              <Plus className="size-3.5" weight="bold" />
               Add
             </Button>
             <Button
@@ -225,7 +245,7 @@ export function Dictionary() {
               disabled={!newWord.trim() || busy || !status.running}
               onClick={() => handleAdd(true)}
             >
-              <Mic className="size-3.5" strokeWidth={2} />
+              <Mic className="size-3.5" weight="bold" />
               Add &amp; teach
             </Button>
             {entries.length > 0 && (
@@ -236,7 +256,7 @@ export function Dictionary() {
                 disabled={busy || !status.running}
                 onClick={runVerifySentence}
               >
-                <Play className="size-3.5" strokeWidth={2} />
+                <Play className="size-3.5" weight="bold" />
                 {verifying ? "Listening…" : "Test sentence"}
               </Button>
             )}
@@ -266,14 +286,12 @@ export function Dictionary() {
                   <span className="mode-example-label">Whisper heard</span>
                   <span className="mode-example-said">{verifyResult.raw}</span>
                 </div>
-                <ArrowRight className="mt-4 size-3.5 text-subtle-foreground" strokeWidth={1.8} />
+                <ArrowRight className="mt-4 size-3.5 text-subtle-foreground" weight="bold" />
                 <div>
                   <span className="mode-example-label-row">
                     <span>vaak wrote</span>
                     <Check
-                      className={`size-3.5 ${verifyChanged ? "text-[var(--vaak-level)]" : "text-subtle-foreground"}`}
-                      strokeWidth={2.5}
-                    />
+                      className={`size-3.5 ${verifyChanged ? "text-[var(--vaak-level)]" : "text-subtle-foreground"}`} weight="bold" />
                   </span>
                   <span className="mode-example-out">{verifyResult.corrected}</span>
                 </div>
@@ -288,15 +306,13 @@ export function Dictionary() {
         note="Click any word to record voice samples or manage the mishearings vaak automatically fixes."
       >
         {entries.length > 6 && (
-          <div className="px-3 pt-2.5 pb-1">
+          <div id="dict-words" className="scroll-mt-4 px-3 py-2.5">
             <div className="relative">
               <Search
-                className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-subtle-foreground"
-                strokeWidth={1.8}
-              />
+                className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-subtle-foreground" weight="bold" />
               <Input
                 value={filter}
-                onChange={(e) => setFilter(e.target.value)}
+                onChange={(e) => { setFilter(e.target.value); setPage(1); }}
                 placeholder="Filter words or mishearings…"
                 aria-label="Filter dictionary"
                 className="h-8 pl-8 text-xs"
@@ -313,7 +329,7 @@ export function Dictionary() {
           </div>
         ) : (
           <div className="rows-flush">
-            {visibleEntries.map((entry) => {
+            {pageEntries.map((entry) => {
               const isOpen = openKey === entry.key;
               const isRecording = recordingKey === entry.key;
               const count = sampleCounts[entry.key] ?? 0;
@@ -358,17 +374,17 @@ export function Dictionary() {
                         disabled={busy || !status.running}
                         onClick={() => void recordSampleFor(entry.word, entry.key)}
                       >
-                        <Mic className="size-3.5" strokeWidth={1.9} />
+                        <Mic className="size-3.5" weight="bold" />
                         {isRecording ? "Listening…" : "Teach"}
                       </Button>
-                      <button
-                        type="button"
-                        className="icon-btn"
-                        aria-label={`Remove ${entry.word}`}
-                        onClick={() => removeWord(entry)}
+                      <Confirm
+                        trigger={<button type="button" className="icon-btn" aria-label={`Remove ${entry.word}`} />}
+                        action="Remove" title={`Remove “${entry.word}”?`}
+                        body="vaak stops priming speech to text with it, and its fixes are deleted. This can't be undone."
+                        onConfirm={() => removeWord(entry)}
                       >
-                        <X className="size-3.5" strokeWidth={1.9} />
-                      </button>
+                        <X className="size-3.5" weight="bold" />
+                      </Confirm>
                       <button
                         type="button"
                         className="icon-btn"
@@ -380,7 +396,7 @@ export function Dictionary() {
                           setSampleError(null);
                         }}
                       >
-                        <ChevronDown className="row-chevron" strokeWidth={1.8} />
+                        <ChevronDown className="row-chevron" />
                       </button>
                     </div>
                   </div>
@@ -411,7 +427,7 @@ export function Dictionary() {
                             ) : heardInfo ? (
                               heardInfo.matched ? (
                                 <span className="inline-flex items-center gap-1.5 text-foreground">
-                                  <Check className="size-3.5 text-[var(--vaak-level)]" strokeWidth={2.4} />
+                                  <Check className="size-3.5 text-[var(--vaak-level)]" weight="bold" />
                                   Whisper heard “{heardInfo.heard}” accurately
                                 </span>
                               ) : (
@@ -433,7 +449,7 @@ export function Dictionary() {
                           disabled={busy || !status.running}
                           onClick={() => void recordSampleFor(entry.word, entry.key)}
                         >
-                          <Mic className="size-3" strokeWidth={2} />
+                          <Mic className="size-3" weight="bold" />
                           {isRecording
                             ? "Listening…"
                             : count === 0
@@ -460,7 +476,7 @@ export function Dictionary() {
                               aria-label={`Remove mishearing ${v}`}
                               onClick={() => removeVariant(v)}
                             >
-                              <X className="size-3" strokeWidth={2.2} />
+                              <X className="size-3" weight="bold" />
                             </button>
                           </span>
                         ))}
@@ -486,6 +502,7 @@ export function Dictionary() {
             })}
           </div>
         )}
+        <Pager total={visibleEntries.length} page={at} onPage={turnPage} label="Pages of your words" />
       </Group>
 
       <div className="disclose">

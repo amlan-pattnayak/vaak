@@ -118,6 +118,11 @@ impl SidecarManager {
         false
     }
 
+    /// Process ids of the model servers that are running, for adding up vaak's memory.
+    pub fn pids(&self) -> Vec<u32> {
+        self.whisper.iter().chain(self.llama.iter()).map(|c| c.id()).collect()
+    }
+
     /// Gracefully stops both local GPU sidecars to return VRAM to Windows.
     pub fn unload_idle(&mut self) {
         if let Some(mut c) = self.whisper.take() {

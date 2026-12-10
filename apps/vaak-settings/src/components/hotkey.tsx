@@ -1,6 +1,6 @@
 // Hotkeys: flat key chips ("Right Alt" · hold), never keycaps. They show the keys vaak listens for and are read-only:
 // vaak's keyboard hook has its keys fixed, so there is nothing to rebind yet (DESIGN.md, "Hotkeys").
-import { TriangleAlert } from "lucide-react";
+import { TriangleAlert } from "@/components/icons";
 import type { Binding, Key } from "@/data";
 import { cn } from "@/lib/utils";
 
@@ -23,5 +23,5 @@ export function KeyChips({ keys, gesture, className, pressed }: { keys: Key[]; g
 
 export function ProblemLine({ text }: { text?: string }) {
   if (!text) return null;
-  return <p className="row-below" role="alert"><TriangleAlert className="size-3.5 shrink-0" strokeWidth={2} />{text}</p>;
+  return <p className="row-below" role="alert"><TriangleAlert className="size-3.5 shrink-0" weight="bold" />{text}</p>;
 }

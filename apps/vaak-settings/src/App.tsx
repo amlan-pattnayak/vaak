@@ -19,7 +19,12 @@ import { invoke } from "@tauri-apps/api/core";
 import { view } from "@/lib/direction";
 import { isTauri, SCENARIOS, scenario, type Scenario } from "@/data";
 
-const fromHash = (): PageId => { const h = location.hash.slice(2) as PageId; return PAGES.some((p) => p.id === h) ? h : "home"; };
+/** #/page or #/page/sub (a page's own sub-page, such as #/modes/apps). */
+type Route = { page: PageId; sub?: string };
+const fromHash = (): Route => {
+  const [page, sub] = location.hash.slice(2).split("/");
+  return PAGES.some((p) => p.id === page) ? { page: page as PageId, sub: sub || undefined } : { page: "home" };
+};
 
 /** Mock-up only: switch scenario (reloads with ?s=). Hidden in Tauri and with ?dock=0. */
 function ScenarioDock() {
@@ -35,11 +40,11 @@ function ScenarioDock() {
   );
 }
 
-export function PageView({ page, go, historyOpen }: { page: PageId; go: (p: PageId) => void; historyOpen?: string }) {
+export function PageView({ page, sub, go, historyOpen }: { page: PageId; sub?: string; go: (p: PageId, sub?: string) => void; historyOpen?: string }) {
   switch (page) {
     case "home": return <Home go={go} />;
     case "history": return <History go={go} initialOpen={historyOpen} />;
-    case "modes": return <Modes />;
+    case "modes": return <Modes sub={sub} go={go} />;
     case "dictionary": return <Dictionary />;
     case "input": return <Input />;
     case "models": return <Models go={go} />;
@@ -50,9 +55,9 @@ export function PageView({ page, go, historyOpen }: { page: PageId; go: (p: Page
 }
 
 export function App() {
-  const [page, setPage] = useState<PageId>(fromHash);
+  const [{ page, sub }, setRoute] = useState<Route>(fromHash);
   const [answer, setAnswer] = useState<AnswerData | null | undefined>(isTauri ? undefined : null);
-  useEffect(() => { const f = () => setPage(fromHash()); window.addEventListener("hashchange", f); return () => window.removeEventListener("hashchange", f); }, []);
+  useEffect(() => { const f = () => setRoute(fromHash()); window.addEventListener("hashchange", f); return () => window.removeEventListener("hashchange", f); }, []);
   useEffect(() => {
     if (isTauri) {
       invoke<AnswerData | null>("get_answer_popup")
@@ -63,7 +68,7 @@ export function App() {
         });
     }
   }, []);
-  const go = (p: PageId) => { location.hash = `/${p}`; };
+  const go = (p: PageId, s?: string) => { location.hash = s ? `/${p}/${s}` : `/${p}`; };
   if (answer === undefined) return null;
   if (answer) return <AnswerPopup data={answer} />;
   if (view === "pill") return <PillReview />;
@@ -72,9 +77,9 @@ export function App() {
   if (view === "pages") return <PagesReview />;
   return (
     <TooltipProvider>
-      <Shell page={page} onPage={go}>
-        <div key={page} className="page-enter">
-          <PageView page={page} go={go} historyOpen={scenario === "long" ? "d11" : "d8"} />
+      <Shell page={page} route={`${page}/${sub ?? ""}`} onPage={go}>
+        <div key={`${page}/${sub ?? ""}`} className="page-enter">
+          <PageView page={page} sub={sub} go={go} historyOpen={scenario === "long" ? "d11" : "d8"} />
         </div>
       </Shell>
       <ScenarioDock />

@@ -1,21 +1,13 @@
-// Input: the hotkeys, the microphone, and what happens after pasting. Every change saves at once.
+// Input: the hotkeys (shown, not yet changeable), the microphone, and what happens after pasting. Every change saves at once.
 import { useEffect, useState } from "react";
 import { CircleX, CornerDownLeft, Keyboard, Lock, Mic, Power, Repeat, Sparkles, Volume2 } from "lucide-react";
-import { useBridge, type Binding, type InputSettings, type Key } from "@/data";
+import { useBridge, type HotkeyName, type InputSettings } from "@/data";
 import { useLoad } from "@/lib/use";
 import { Group, PageHeader, Row } from "@/components/rows";
 import { PageSkeleton } from "@/components/skeleton";
-import { HotkeyControl, KeyChips, ProblemLine } from "@/components/hotkey";
+import { KeyChips, ProblemLine } from "@/components/hotkey";
 import { Switch } from "@/components/ui/switch";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-
-const DEFAULTS: Pick<InputSettings, "dictate" | "structured" | "cancel"> = {
-  dictate: { keys: [{ code: "AltRight", label: "Right Alt" }], gesture: "hold" },
-  structured: { keys: [{ code: "AltRight", label: "Right Alt" }, { code: "ShiftLeft", label: "Shift" }], gesture: "hold" },
-  cancel: { keys: [{ code: "Escape", label: "Esc" }], gesture: "press" },
-};
-const NAMES = { dictate: "Dictate", structured: "Structured dictation", cancel: "Cancel" } as const;
-type HK = keyof typeof NAMES;
 
 /** A small live level next to the microphone picker, so you can see it hears you. */
 function MiniLevel() {
@@ -30,20 +22,14 @@ export function Input() {
   const [s, setS] = useLoad((b) => b.input());
   const [devices] = useLoad((b) => b.devices());
   const [status] = useLoad((b) => b.status());
-  const [problems, setProblems] = useState<Partial<Record<HK, string>>>({});
   if (!s || !status) return <PageSkeleton title="Input" groups={[4, 2, 2]} />;
   const off = !status.running;
   const chosen = devices?.find((d) => d.id === s.device);
 
-  const save = <K extends keyof InputSettings>(k: K, v: InputSettings[K]) => { setS({ ...s, [k]: v }); bridge.setInput(k, v); };
-  const sameKeys = (a: Key[], b: Key[]) => a.map((k) => k.code).sort().join() === b.map((k) => k.code).sort().join();
-  const clash = (self: HK) => (keys: Key[]) => {
-    const other = (Object.keys(NAMES) as HK[]).find((o) => o !== self && sameKeys((s[o] as Binding).keys, keys));
-    return other && NAMES[other];
-  };
-  const hotkey = (k: HK) => (
-    <HotkeyControl disabled={off} value={s[k]} defaultValue={DEFAULTS[k]} onChange={(b) => save(k, b)} conflictWith={clash(k)}
-      onProblem={(t) => setProblems((p) => ({ ...p, [k]: t }))} />
+  const save = <K extends Exclude<keyof InputSettings, HotkeyName>>(k: K, v: InputSettings[K]) => { setS({ ...s, [k]: v }); bridge.setInput(k, v); };
+  // Read-only: the keys vaak listens for, dimmed while vaak isn't running to hear them.
+  const hotkey = (k: Exclude<HotkeyName, "handsFree">) => (
+    <KeyChips keys={s[k].keys} gesture={s[k].gesture} className={off ? "opacity-50" : undefined} />
   );
 
   return (
@@ -51,9 +37,9 @@ export function Input() {
       <PageHeader title="Input" sub="Changes save as you make them." />
 
       <Group label="Hotkeys" note={off
-        ? "Start vaak to change hotkeys: vaak is what listens to the keyboard, so it has to be running to hear the new keys."
-        : "Hotkeys don't reach windows running as administrator unless vaak runs as administrator too."}>
-        <Row icon={Keyboard} title="Dictate" sub="Primary hotkey. Hold to talk, let go to paste." control={hotkey("dictate")} below={<ProblemLine text={problems.dictate} />} />
+        ? "These keys do nothing until vaak starts. Changing them isn't supported yet."
+        : "Changing these keys isn't supported yet. They don't reach windows running as administrator unless vaak runs as administrator too."}>
+        <Row icon={Keyboard} title="Dictate" sub="Primary hotkey. Hold to talk, let go to paste." control={hotkey("dictate")} />
         <Row icon={Repeat} title="Hands-free" sub={<>Double-tap <KeyChips keys={s.dictate.keys} /> to keep listening; tap again to stop.</>}
           control={
             <Select items={[200, 300, 400, 500].map((ms) => ({ value: String(ms), label: `${ms} ms` }))} value={String(s.doubleTapMs)} onValueChange={(v) => save("doubleTapMs", Number(v))}>
@@ -63,8 +49,8 @@ export function Input() {
               </SelectContent>
             </Select>
           } />
-        <Row icon={Sparkles} title="Structured dictation" sub="Turns rambling into a goal and a list, for coding agents." control={hotkey("structured")} below={<ProblemLine text={problems.structured} />} />
-        <Row icon={CircleX} title="Cancel" sub="Stops listening and throws the recording away." control={hotkey("cancel")} below={<ProblemLine text={problems.cancel} />} />
+        <Row icon={Sparkles} title="Structured dictation" sub="Turns rambling into a goal and a list, for coding agents." control={hotkey("structured")} />
+        <Row icon={CircleX} title="Cancel" sub="Stops listening and throws the recording away." control={hotkey("cancel")} />
       </Group>
 
       <Group label="Microphone">

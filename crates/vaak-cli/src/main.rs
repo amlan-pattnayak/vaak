@@ -272,6 +272,20 @@ fn hide_hud_after(hud: &std::sync::Arc<dyn vaak_core::ports::HudOverlay>, ms: u6
     });
 }
 
+/// Silence after speech that ends a Dictionary voice sample: `audio.vad_min_silence_ms`, kept
+/// within 250–3000 ms (a note is logged when the configured value is outside). "Test sentence"
+/// waits 150 ms longer. Called at the start of each recording, so a config reload applies to
+/// the next one.
+#[cfg(windows)]
+fn sample_end_silence_ms(cfg: &VaakConfig) -> u64 {
+    let ms = cfg.audio.vad_min_silence_ms;
+    let used = ms.clamp(250, 3000);
+    if used != ms {
+        println!("[VAD]  audio.vad_min_silence_ms = {ms} is outside 250-3000; using {used}");
+    }
+    used
+}
+
 #[cfg(windows)]
 fn friendly_app_name(ctx: &vaak_core::ports::TargetContext) -> (String, String) {
     let lower = ctx.process_name.to_ascii_lowercase();
@@ -852,7 +866,7 @@ async fn run_daemon(
                                     }
                                     Err(e) => {
                                         // Settings may have stopped waiting (its request times
-                                        // out after 3 s), so the pill reports the failure too.
+                                        // out after 90 s), so the pill reports the failure too.
                                         hud.set_state(HudState::Warning {
                                             message: "Replay failed — speech recognition error".to_string(),
                                         });
@@ -872,6 +886,7 @@ async fn run_daemon(
                         use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
                         last_activity = Instant::now();
                         let max_ms = duration_ms.clamp(1500, 4500);
+                        let end_silence_ms = sample_end_silence_ms(&cfg);
                         let heard_speech = Arc::new(AtomicBool::new(false));
                         let last_speech_ms = Arc::new(AtomicU64::new(0));
                         let started = Instant::now();
@@ -888,7 +903,8 @@ async fn run_daemon(
                                 message: format!("mic start failed: {e}"),
                             }
                         } else {
-                            // Smart VAD endpointing: auto-stop ~550 ms after speech ends, or at max_ms.
+                            // Smart VAD endpointing: auto-stop `audio.vad_min_silence_ms` after
+                            // speech ends, or at max_ms.
                             loop {
                                 tokio::time::sleep(Duration::from_millis(40)).await;
                                 let elapsed = started.elapsed().as_millis() as u64;
@@ -898,7 +914,7 @@ async fn run_daemon(
                                 if heard_speech.load(Ordering::Relaxed) && elapsed >= 850 {
                                     let since = elapsed
                                         .saturating_sub(last_speech_ms.load(Ordering::Relaxed));
-                                    if since >= 550 {
+                                    if since >= end_silence_ms {
                                         break;
                                     }
                                 }
@@ -953,6 +969,8 @@ async fn run_daemon(
                         use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
                         last_activity = Instant::now();
                         let max_ms = duration_ms.clamp(2000, 6000);
+                        // A sentence has longer pauses than a single word: wait 150 ms more.
+                        let end_silence_ms = sample_end_silence_ms(&cfg) + 150;
                         let heard_speech = Arc::new(AtomicBool::new(false));
                         let last_speech_ms = Arc::new(AtomicU64::new(0));
                         let started = Instant::now();
@@ -978,7 +996,7 @@ async fn run_daemon(
                                 if heard_speech.load(Ordering::Relaxed) && elapsed >= 1100 {
                                     let since = elapsed
                                         .saturating_sub(last_speech_ms.load(Ordering::Relaxed));
-                                    if since >= 700 {
+                                    if since >= end_silence_ms {
                                         break;
                                     }
                                 }
@@ -1292,18 +1310,58 @@ async fn run_daemon(
                         let mut selection = String::new();
                         if is_ai_action {
                             if needs_selection {
+                                use vaak_win32::clipboard::SelectionCapture;
                                 let hwnd = active_ctx.hwnd;
                                 match tokio::task::spawn_blocking(move || {
                                     vaak_win32::clipboard::capture_selection_text(hwnd)
                                 })
                                 .await
-                                .ok()
-                                .flatten()
+                                .unwrap_or(SelectionCapture::NothingSelected)
                                 {
-                                    Some(s) => selection = s,
-                                    None => {
+                                    SelectionCapture::Text(s) => selection = s,
+                                    SelectionCapture::NothingSelected => {
                                         println!("[EDIT] no text selected — pasting as dictation.");
                                         plugin_plan = None;
+                                    }
+                                    SelectionCapture::WindowChanged => {
+                                        // The words were a command for a selection in the window
+                                        // the user has left: don't paste them anywhere and don't
+                                        // copy them either.
+                                        println!(
+                                            "[EDIT] window changed before the selection was read; nothing edited"
+                                        );
+                                        hud.set_state(HudState::Warning {
+                                            message: "Window changed — nothing edited".to_string(),
+                                        });
+                                        hide_hud_after(&hud, 2400);
+                                        let total_ms = t_all.elapsed().as_millis() as u64;
+                                        let (app, kind) = friendly_app_name(&active_ctx);
+                                        let (detail, method) = plugin_plan
+                                            .as_ref()
+                                            .map(|p| (Some(p.detail_label()), p.method_name()))
+                                            .unwrap_or((None, "plugin".to_string()));
+                                        let _ = history.push(
+                                            DictationRecord {
+                                                id: new_record_id(),
+                                                at: now_iso_utc(),
+                                                app,
+                                                detail,
+                                                kind,
+                                                mode: mode.id.clone(),
+                                                text: tier0_text.clone(),
+                                                words: tier0_text.split_whitespace().count(),
+                                                outcome: "failed".to_string(),
+                                                method,
+                                                note: Some(
+                                                    "Window changed before the selection was read — nothing edited"
+                                                        .to_string(),
+                                                ),
+                                                audio_ms: Some(audio_ms),
+                                                total_ms,
+                                            },
+                                            Some(&wav),
+                                        );
+                                        continue;
                                     }
                                 }
                             } else if !llm_on {

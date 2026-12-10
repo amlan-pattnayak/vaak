@@ -9,12 +9,26 @@ Read this file first when starting a new coding session on **`vaak`**. It gives 
 **`vaak`** is a local-first, developer-focused voice dictation, selection voice-editing, and contextual voice-action app. It is currently shipped and live-verified on **Windows 11 + WSL2** (`Rex`, `Ghostty`, `WezTerm`, `Windows Terminal`, `herdr`, `tmux`, `Zellij`, `Neovim`, CLI coding agents + everyday Windows apps), with an OS-agnostic Rust core (`crates/vaak-core`: config, Tier-0, plugin matching, pipeline policies). The orchestration that drives it (`run_daemon` in `crates/vaak-cli/src/main.rs`) is `#[cfg(windows)]` and built on concrete Win32 types, so bare Linux or macOS support needs new adapters **and** a port of that loop.
 
 ### Three-Binary Topology
-1. **`vaak.exe`** (always-on Windows daemon): `WH_KEYBOARD_LL` hotkey hook (`Right Alt`; keys hard-coded in `vaak-win32/src/hotkey.rs`, only `hotkeys.double_tap_ms` is read from config), warm WASAPI capture, local `whisper-server.exe` (CUDA) + on-demand `llama-server.exe` (Vulkan) or Groq BYOK, single-pass Tier-0 Dictionary, 8 declarative TOML plugin packs, CPU-only **Rune** Tally floating pill (0 VRAM) + tray, named-pipe IPC (`\\.\pipe\vaak-ipc`), and `WslBridgeClient`.
+1. **`vaak.exe`** (always-on Windows daemon): `WH_KEYBOARD_LL` hotkey hook (`Right Alt`; keys hard-coded in `vaak-win32/src/hotkey.rs`, only `hotkeys.double_tap_ms` is read from config; Right Alt passes through to Windows while vaak is paused), warm WASAPI capture, local `whisper-server.exe` (CUDA) + on-demand `llama-server.exe` (Vulkan) or Groq BYOK, single-pass Tier-0 Dictionary, 8 declarative TOML plugin packs, CPU-only **Rune** Tally floating pill (0 VRAM) + tray, named-pipe IPC (`\\.\pipe\vaak-ipc`), and `WslBridgeClient`.
 2. **`vaak-settings.exe`** (on-demand Tauri v2 + React 19 + vendored Gesso UI): Opened from the tray and exits on close; also serves the frameless always-on-top Explain popup (`vaak-settings.exe --answer`).
 3. **`vaak-bridge`** (static Linux `x86_64-unknown-linux-musl` binary in WSL2): Spawned over `wsl.exe --stdio` (resolving `~/.local/bin/vaak-bridge` first) for native `herdr`, `tmux`, `Zellij`, direct PTY, git repo term priming, and Neovim MessagePack-RPC injection.
 
-### Current Status (2026-12-06)
-**Slices A through E are complete and live-verified:**
+### Current Status (2026-12-08)
+A code-versus-docs review fixed its findings in eight stacked PRs. **#1–#5 are merged into `main`. #6–#8 are open and stacked (#6 → `main`, #7 → #6, #8 → #7), waiting on hands-on testing on Windows.** One build of `fix/open-items` (#8's branch) contains all three.
+
+| PR | Branch | What it changes |
+| :--- | :--- | :--- |
+| #1, #2 | merged | The daemon survives clipboard and paste errors instead of exiting; a failed clipboard write never wipes the user's clipboard. |
+| #3 | merged | Plugin triggers no longer take over ordinary dictation in terminals: selection actions and one-word global triggers are skipped there, and a selection command with nothing selected is pasted as dictation. |
+| #4 | merged | Structured and Shell modes reach the local LLM; a rejected output pastes the spoken words, with the pill "Couldn't transform — pasted your words" and the reason in History (`CleanupVerdict`, `judge_cleanup`). |
+| #5 | merged | The bridge names a herdr pane's real foreground program (`herdr pane process-info`), so herdr panes get Agent and Shell modes. |
+| #6 | `fix/paste-window-guard` | Dictation is not pasted into a window the user switched to; it is copied, with the pill "Window changed — copied to clipboard" (`foreground_unchanged`, `inject_into_start_window`). |
+| #7 | `fix/review-batch` | Press Enter after pasting works in every app (never in Shell mode); Right Alt passes through while paused; History's Play and tray Replay copy instead of paste, in the original mode; transient warning pills hide after 2.4 s; a broken plugin file is skipped and logged; toggling a pack keeps its comments; atomic plugin writes; dead `PipelineState` / ring buffer / Silero download removed. |
+| #8 | `fix/open-items` | A selection command after a window switch edits nothing ("Window changed — nothing edited"); triggers ignore case and Whisper punctuation and accept a few first-word mishearings (`FIRST_WORD_ALIASES`); pausing cancels a recording in progress; Settings' Play waits 90 s; `audio.vad_min_silence_ms` is read; Settings → Input shows the hotkeys read-only; `docs/OPEN_ITEMS.md` added. |
+
+Known gaps and unfinished work are tracked in [`docs/OPEN_ITEMS.md`](OPEN_ITEMS.md) (IDs `OI-01` …), not in GitHub issues.
+
+**Earlier slices A through E are complete and live-verified:**
 - **Slice A & Stability:** Tally/Gesso UI polish (`Ctrl+K` Quick Jump, grouped sidebar, live test input, History search, Diagnostics sweep), kernel single-instance mutex (`Local\vaak-daemon-singleton`), silent `CREATE_NO_WINDOW` launch, `ERROR_PIPE_BUSY` retry loop, background-cached `nvidia-smi`.
 - **Slice B:** Declarative TOML plugin packs (`youtube`, `github`, `gmail`, `slack-discord`, `vscode`, `spotify`, `zz-global`) + `open_url` / `paste_template` / media keys + live toggles in Modes UI.
 - **Slice C:** Selection voice editing (`zz-edit.toml`: *"make this concise"*, *"fix grammar"*, *"make formal"*, *"explain this"*), frameless draggable Tally Explain popup, decoupled everyday dictation (`llm.apply_to_dictation = false`) vs on-demand AI, and local LLM anti-bleed/hallucination guards.
@@ -40,7 +54,7 @@ Read this file first when starting a new coding session on **`vaak`**. It gives 
 
 ## 3. GitHub Actions CI & Deployment Flow
 
-Every `git push origin main` triggers `.github/workflows/build.yml`, which runs 3 parallel jobs (~6–8 min warm-cached):
+Every `git push origin main` triggers `.github/workflows/build.yml`. On any other branch, start it by hand: `gh workflow run build.yml --repo amlan-pattnayak/vaak --ref <branch>`. It runs 3 parallel jobs (~6–8 min warm-cached):
 1. **Windows daemon (`vaak.exe`)** — runs `cargo test -p vaak-core -p vaak-bridge-proto -p vaak-win32` + builds `vaak-windows-x64/vaak.exe` (~30.9 MB).
 2. **Windows settings app (`vaak-settings.exe`)** — runs `pnpm build` (`tsc -b && vite build`: typecheck + bundle, no tests) + Tauri v2 release build → `vaak-settings-windows-x64/vaak-settings.exe` (~15.5 MB).
 3. **Linux WSL2 bridge (`vaak-bridge`)** — runs `cargo test -p vaak-core -p vaak-bridge-proto -p vaak-bridge` + builds static musl `vaak-bridge-linux-x64/vaak-bridge` (~1.05 MB).
@@ -52,11 +66,12 @@ There is no `cargo test --workspace` run. Not tested in CI: `vaak-cli` and `vaak
 # 1. Local frontend typecheck & bundle (whenever apps/vaak-settings/ changes)
 pnpm --dir /home/apatt/projects/vaak/apps/vaak-settings build
 
-# 2. Commit & push
-git -C /home/apatt/projects/vaak push origin main
+# 2. Commit on a branch & push, then start CI for that branch
+git -C /home/apatt/projects/vaak push -u origin <branch>
+gh workflow run build.yml --repo amlan-pattnayak/vaak --ref <branch>
 
-# 3. Watch CI run
-gh run list --repo amlan-pattnayak/vaak --limit 1 --json databaseId,status,displayTitle
+# 3. Watch CI run (read a failed job's log with: gh api repos/amlan-pattnayak/vaak/actions/jobs/<JOB_ID>/logs)
+gh run list --repo amlan-pattnayak/vaak --branch <branch> --limit 1 --json databaseId,status,displayTitle
 gh run watch <RUN_ID> --repo amlan-pattnayak/vaak --exit-status
 
 # 4. Clean old artifacts & download fresh ones into bin/alpha-alpha/ (gitignored)
@@ -75,6 +90,13 @@ stat -c "%s bytes %n" \
   /home/apatt/projects/vaak/bin/alpha-alpha/vaak-bridge-linux-x64/vaak-bridge
 ```
 
+A download of `vaak.exe` can take over 2 minutes; give `gh run download` a long timeout or run it in the background.
+
+### Branches & Pull Requests
+- Work on a branch, never on `main`. Each fix gets a branch, a CI build, a hands-on check on Windows against `daemon.log`, then a PR.
+- PRs may be stacked (each based on the previous branch). The repo deletes a branch when its PR merges (`delete_branch_on_merge = true`), and GitHub then retargets the next PR in the stack to `main`. Merge a stack in order.
+- Stage files by explicit path (`git add <file>…`), never a folder: the working tree holds untracked files that must not be committed (`apps/vaak-web/`, `docs/mobbin-landing-references.html`).
+
 ### Installing & Launching Updated Binaries
 
 **WSL2 Bridge (bash, only needed when `vaak-bridge` changes):**
@@ -84,7 +106,11 @@ cp /home/apatt/projects/vaak/bin/alpha-alpha/vaak-bridge-linux-x64/vaak-bridge ~
 chmod +x ~/.local/bin/vaak-bridge
 ```
 
-**Windows Binaries (PowerShell — copy from the WSL UNC path):**
+**Windows Binaries:** first keep the installed pair, so a bad build can be rolled back by copying the backups over the same names (WSL bash):
+```bash
+cd /mnt/c/Users/apatt/vaak-alpha && cp -p vaak.exe vaak.exe.bak-<label> && cp -p vaak-settings.exe vaak-settings.exe.bak-<label>
+```
+Then install (PowerShell — copy from the WSL UNC path):
 ```powershell
 Get-Process vaak, vaak-settings, whisper-server, llama-server -ErrorAction SilentlyContinue | Stop-Process -Force
 Copy-Item -Force "\\wsl.localhost\Ubuntu\home\apatt\projects\vaak\bin\alpha-alpha\vaak-windows-x64\vaak.exe" "C:\Users\apatt\vaak-alpha\vaak.exe"
@@ -105,8 +131,13 @@ Start-Process "C:\Users\apatt\vaak-alpha\vaak-settings.exe"
    - `never_auto_execute = true` on `shell-translate` (never auto-press Enter).
    - `llm.apply_to_dictation` defaults to `false` (everyday dictation stays pure Whisper + Tier-0).
    - `llama-server.exe` must run with `-np 1 --cache-reuse 0 --slot-prompt-similarity 0.0 --no-context-shift --flash-attn off` (prevents KV-cache bleed on `Qwen3-1.7B`).
-   - IPC read timeouts: 3 s default for status/reload, 20 s for `RecordSample` / `TestDictionary`.
-6. **Live logs for debugging:** Inspect `/mnt/c/Users/apatt/AppData/Roaming/vaak/logs/daemon.log` to see exact `[REC]` target badges, window titles, STT/LLM latencies, and injection methods.
+   - IPC read timeouts: 3 s default for status/reload, 20 s for `RecordSample` / `TestDictionary`, 90 s for `Replay` (it may wait for cold models). `RestartSpeech` still uses 3 s although the daemon can take 45 s (`OI-03`).
+   - Paste only into the window that was focused at key-down (`TargetContext.hwnd`); otherwise copy and say so.
+   - History's Play, the `PasteAgain` IPC request and the tray's Replay copy to the clipboard; they never paste into the window in front (that is usually Settings).
+   - Ctrl+C for a selection command is never sent to a terminal or an unidentified window (it interrupts the running program).
+6. **Live logs for debugging:** Inspect `/mnt/c/Users/apatt/AppData/Roaming/vaak/logs/daemon.log` to see exact `[REC]` target badges, window titles, STT/LLM latencies, and injection methods. Tags: `[REC]`, `[RAW]`, `[DONE]`, `[LLM]`, `[EDIT]`, `[PLUG]`, `[Plugin]`, `[IPC]`, `[TRAY]`, `[VAD]`, `[WARN]`, `[ERR]`, `[SKIP]`. Find a session's start with the last `Booting vaak sidecars` line. Log lines from builds before Slice E label every WSL window "WSL · tmux"; don't read them as tmux data.
+7. **Checking local-LLM behavior without Rust:** while vaak runs with `provider = "local"`, its llama-server answers on `http://127.0.0.1:18172/v1/chat/completions`, reachable from WSL. POST the body `cleanup_text_checked` builds (`crates/vaak-core/src/sidecar.rs`) to see what a mode or guard does. Never start llama-server yourself (over 1 GB of RAM); use it only while vaak is already running, for a handful of requests.
+8. **The laptop has 7.6 GB of RAM.** Never run more than one heavy job at a time (a CI-sized build, a browser, a model), and never install Rust locally.
 
 ---
 
@@ -120,6 +151,7 @@ Start-Process "C:\Users\apatt\vaak-alpha\vaak-settings.exe"
 | [`docs/TECHNICAL_ARCHITECTURE.md`](TECHNICAL_ARCHITECTURE.md) | Deep engineering & software architecture reference (for architects/engineers) |
 | [`docs/PRODUCT_VISION.md`](PRODUCT_VISION.md) | Product thesis, competitive positioning, open-source GTM, roadmap |
 | [`docs/HELP.md`](HELP.md) | Complete user manual: hotkeys, all 8 plugin packs & triggers, Dictionary, Modes, troubleshooting |
+| [`docs/OPEN_ITEMS.md`](OPEN_ITEMS.md) | Open-items tracker: known gaps and unfinished work, each with risk, work size and value |
 | [`apps/vaak-settings/DESIGN.md`](../apps/vaak-settings/DESIGN.md) | Locked visual & UX design rules (Tally tokens, Gesso, motion, unhappy states) |
 | [`apps/vaak-settings/README.md`](../apps/vaak-settings/README.md) | Frontend dev workflow (`pnpm dev`, mock scenarios, review sheets) |
 

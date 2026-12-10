@@ -426,7 +426,7 @@ mod win {
             .tooltip("vaak — Hold Right Alt to dictate")
             .menu(vec![
                 TrayItem::action("settings", "Open Settings…"),
-                TrayItem::action("replay", "Replay Last Audio (Structured)"),
+                TrayItem::action("replay", "Replay Last Dictation (Copy)"),
                 TrayItem::Separator,
                 TrayItem::check("pause", "Pause Dictation", false),
                 TrayItem::Separator,

@@ -124,18 +124,12 @@
 .drow-expand { overflow: hidden; transition: height 220ms var(--spring); }
 .drow-expand[data-expanded] { transition-duration: 260ms; }
 .drow-expand:not([data-expanded]) { mask-image: linear-gradient(to bottom, #000 calc(100% - 22px), transparent); -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 22px), transparent); }
-.binding:disabled { opacity: 0.5; pointer-events: none; }
 .review-frame { overflow: hidden; border-radius: 10px; border: 1px solid var(--gesso-line); background: var(--gesso-ground); }
 
 /* ── Keys ────────────────────────────────────────────────────────────────────────────────────── */
 .key-chip { display: inline-flex; height: 22px; align-items: center; padding: 0 7px; border-radius: max(3px, calc(var(--gesso-radius-control) - 3px));
   background: var(--gesso-raised); font-size: 12px; font-weight: 500; color: var(--gesso-text-1); white-space: nowrap; }
 .key-gesture { font-size: 12px; color: var(--gesso-text-3); white-space: nowrap; }
-.binding { display: inline-flex; min-height: 32px; align-items: center; padding: 4px 8px; border-radius: var(--gesso-radius-control);
-  border: 1px solid transparent; transition: background-color 120ms, border-color 120ms; }
-.binding:hover { background: var(--gesso-fill); }
-.binding-listening, .binding-listening:hover { border-color: var(--gesso-accent); background: var(--vaak-select); }
-.binding-hint { font-size: 12.5px; color: var(--gesso-text-2); padding: 0 4px; }
 .icon-btn { display: grid; width: 28px; height: 28px; place-items: center; border-radius: var(--gesso-radius-control); color: var(--gesso-text-3); }
 .icon-btn:hover { background: var(--gesso-fill); color: var(--gesso-text-1); }
 .mini-level { display: inline-block; width: 64px; height: 4px; border-radius: 2px; background: var(--gesso-raised); overflow: hidden; }

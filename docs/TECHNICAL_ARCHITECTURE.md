@@ -32,7 +32,7 @@
 6. **Zero-Config Reliability & Self-Healing:**
    - Kernel-level single-instance mutex (`Local\vaak-daemon-singleton`) prevents duplicate daemons.
    - Self-healing warm WASAPI capture with rate-limited reopen cooldowns (2 s) and a `BusyGuard` prevents hotkey/audio storms after idle GPU unloads or sleep/wake.
-   - Named-pipe IPC (`\\.\pipe\vaak-ipc`) handles Windows `ERROR_PIPE_BUSY` (231) with exponential/bounded retries and operation-scoped read timeouts (3 s for status, 20 s for voice sampling).
+   - Named-pipe IPC (`\\.\pipe\vaak-ipc`) handles Windows `ERROR_PIPE_BUSY` (231) with exponential/bounded retries and operation-scoped read timeouts (3 s for status, 20 s for voice sampling, 90 s for Replay).
 7. **Single Seam for UI State (`Bridge`):**
    - Every Settings page reads and writes through a single TypeScript interface (`src/data/bridge.ts`), implemented by `TauriBridge` in production and `MockBridge` in browser development.
 
@@ -101,12 +101,12 @@ The root Cargo workspace (`vaak/Cargo.toml`) contains 6 crates. `apps/vaak-setti
 ## 4. End-to-End Dictation & On-Demand AI Pipeline
 
 ### 4.1 Hotkey Capture & Context Resolution (< 10 ms)
-1. `WH_KEYBOARD_LL` intercepts the primary hotkey (`Right Alt`, hard-coded). While vaak is active it is swallowed so Windows menu accelerators and keytips never fire; while paused it passes through untouched (AltGr layouts, Alt menus). The swallow/pass decision is fixed per press, so a pause toggled mid-press never leaves Alt stuck. Idle sleep is not pause.
+1. `WH_KEYBOARD_LL` intercepts the primary hotkey (`Right Alt`, hard-coded). While vaak is active it is swallowed so Windows menu accelerators and keytips never fire; while paused it passes through untouched (AltGr layouts, Alt menus). The swallow/pass decision is fixed per press, so a pause toggled mid-press never leaves Alt stuck. Pausing cancels a recording in progress (hold or hands-free), and a Right Alt still held after unpause is ignored until it is released. Idle sleep is not pause.
    - **Hold-to-talk:** Press to start, release to transcribe.
    - **Double-tap:** Hands-free toggle mode (window from `hotkeys.double_tap_ms`, default `300 ms`, applied live on config reload).
    - **`Right Alt + Shift`:** Structured Prompt override (`agent-structured`).
    - **`Esc`:** Cancels recording immediately without injecting.
-   - **Keys are not configurable yet:** `Right Alt`, `Shift` (left or right) and `Esc` are hard-coded in `vaak-win32/src/hotkey.rs`. `hotkeys.primary`, `hotkeys.structured_modifier` and `hotkeys.cancel_key` exist in `config.toml` (and Settings → Input writes `primary` / `cancel_key`), but the daemon never reads them; only `hotkeys.double_tap_ms` is honored.
+   - **Keys are not configurable yet:** `Right Alt`, `Shift` (left or right) and `Esc` are hard-coded in `vaak-win32/src/hotkey.rs`. `hotkeys.primary`, `hotkeys.structured_modifier` and `hotkeys.cancel_key` exist in `config.toml`, but nothing reads them (Settings → Input shows the fixed keys read-only); only `hotkeys.double_tap_ms` is honored.
 2. On key-down, `Win32ContextDetector` captures `process_name`, `window_title`, `hwnd`, and UIA `focus_editable`.
 3. If `process_name` is in `TERMINAL_PROCESSES` (`rex.exe`, `wezterm-gui.exe`, `windowsterminal.exe`, `wt.exe`, `ghostty.exe`, `alacritty.exe`, `kitty.exe`, `rio.exe`, `warp.exe`, `tabby.exe`, etc.) **and** `!is_windows_shell_title(&window_title)`:
    - `vaak` queries `WslBridgeClient::get_context()` over the persistent `wsl.exe --stdio` pipe.
@@ -123,7 +123,7 @@ The root Cargo workspace (`vaak/Cargo.toml`) contains 6 crates. `apps/vaak-setti
 ### 4.3 Declarative Plugin Matching vs. Dictation
 Before pasting text, `PluginRegistry::match_intent()` evaluates enabled TOML packs in `%APPDATA%\vaak\plugins\`:
 - Matches by process name + window title substrings (app-specific packs run before global `zz-*.toml` packs).
-- Uses **longest-prefix trigger matching** (punctuation-tolerant) and enforces `allow_in_editable` against UIA `focus_editable` (true only for a UIA Edit control or a writable `ValuePattern`; Chromium's Document pages don't count).
+- Uses **longest-prefix trigger matching**: whole words, ignoring case and the punctuation Whisper scatters between them (`, . : ; ! ? - – — …`; hyphens count as spaces, apostrophes don't), with the payload taken from the original text so its capitals are kept. Only if nothing matches, a second pass accepts a short, explicit list of first-word mishearings (`FIRST_WORD_ALIASES`: made/maid → make, fixed → fix, summarise → summarize) for triggers of two or more words, and only when the utterance is the whole trigger. It enforces `allow_in_editable` against UIA `focus_editable` (true only for a UIA Edit control or a writable `ValuePattern`; Chromium's Document pages don't count).
 - Terminals report `focus_editable = false`, so `allow_in_editable` doesn't protect them. While a terminal or unidentified window is focused (`kind != WindowsNative`), `match_intent` skips actions with a `read_selection` step and ignores one-word triggers in global packs (`zz-global`, `zz-edit`); such utterances are pasted as dictation.
 - Supported `ActionStep` primitives:
   - `send_keys` (arbitrary chords, arrows, media keys `MediaPlayPause` / `MediaNext` / `MediaPrev` / `VolumeMute`)
@@ -175,8 +175,8 @@ Context discovery runs in 4 tiers:
 
 - **Config Persistence:** Atomic write-via-temp-rename (`*.toml.tmp` → `*.toml`) in `%APPDATA%\vaak\`: `config.toml`, `dictionary.toml`, `modes/*.toml`, `plugins/*.toml`, `history.json`, `audio/*.wav`.
 - **Named Pipe IPC (`\\.\pipe\vaak-ipc`):** Newline-delimited JSON (`GetStatus`, `ReloadConfig`, `Replay`, `PasteAgain`, `RestartSpeech`, `SetPaused`, `RecordSample`, `TestDictionary`, `SubscribeLevels`, `SubscribeKeys`).
-- **Voice-Calibrated Dictionary Flow:** `RecordSample` uses smart VAD endpointing (auto-stopping ~550 ms after speech ends) and unprimed Whisper inference to discover raw mishearings; `TestDictionary` runs primed Whisper + Tier-0 on a spoken sentence to verify rules live (auto-stopping ~700 ms after speech ends).
-  - "Speech" here means a capture block whose linear RMS level (mono `f32` at the device rate, before resampling; 0.0–1.0) reaches `audio.vad_threshold`, which `vaak-cli` clamps to `0.008`–`0.03` (default `0.03`). The ~550 / ~700 ms silence windows are hard-coded; `audio.vad_min_silence_ms` is not read yet. Ordinary hotkey dictation uses neither setting.
+- **Voice-Calibrated Dictionary Flow:** `RecordSample` uses smart VAD endpointing (auto-stopping `audio.vad_min_silence_ms` after speech ends; default 550 ms) and unprimed Whisper inference to discover raw mishearings; `TestDictionary` runs primed Whisper + Tier-0 on a spoken sentence to verify rules live (auto-stopping 150 ms later than a voice sample).
+  - "Speech" here means a capture block whose linear RMS level (mono `f32` at the device rate, before resampling; 0.0–1.0) reaches `audio.vad_threshold`, which `vaak-cli` clamps to `0.008`–`0.03` (default `0.03`). `audio.vad_min_silence_ms` (kept within 250–3000 ms, with a `[VAD]` log note when outside) is read at the start of each recording, so a config reload applies to the next one. Ordinary hotkey dictation uses neither setting.
 - **UI Design System:** Documented in [`apps/vaak-settings/DESIGN.md`](../apps/vaak-settings/DESIGN.md) (Tally direction, vendored Gesso primitives, ink accent + 3 reserved semantic hues: red `--vaak-live`, green `--vaak-level`, amber `--vaak-cloud`, critically damped `--spring` motion).
 
 ---

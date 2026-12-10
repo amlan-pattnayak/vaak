@@ -25,11 +25,22 @@ const ICON: Record<Issue["id"], typeof Gauge> = {
   "mic-missing": Mic, "no-gpu": Info, wsl: SquareTerminal,
 };
 
-const CLEANUP_SUB: Record<Status["cleanup"]["provider"], string> = {
-  none: "Off. Filler words are removed and your dictionary still applies.",
-  local: "On this PC. Each mode tidies the text its own way.",
-  groq: "In the cloud, with Groq and your key. Each mode tidies the text its own way.",
-};
+function cleanupSubText(cleanup: Status["cleanup"]): { text: string; cloud: boolean } {
+  if (cleanup.provider === "none") {
+    return { text: "Off. Filler words are removed and your dictionary still applies.", cloud: false };
+  }
+  if (cleanup.leavesPc) {
+    const who = cleanup.providerLabel ?? cleanup.provider;
+    const detail = cleanup.model ? `${who} (${cleanup.model})` : who;
+    return { text: `In the cloud, with ${detail}. Each mode tidies the text its own way.`, cloud: true };
+  }
+  if (cleanup.provider === "local") {
+    return { text: "On this PC. Each mode tidies the text its own way.", cloud: false };
+  }
+  const who = cleanup.providerLabel ?? cleanup.provider;
+  const detail = cleanup.model ? `${who} (${cleanup.model})` : who;
+  return { text: `On this PC · ${detail}. Each mode tidies the text its own way.`, cloud: false };
+}
 
 export function Home({ go }: { go: (p: PageId, sub?: string) => void }) {
   const b = useBridge();
@@ -42,10 +53,22 @@ export function Home({ go }: { go: (p: PageId, sub?: string) => void }) {
   const [openId, setOpenId] = useState<string | null>(null);
   const [stopping, setStopping] = useState(false);
   const saveModels = (next: ModelSettings) => { setModels(next); b.setModels(next); };
-  // A clean-up choice that isn't set up shows but can't be picked: Cloud needs a key (Privacy & cloud), This PC
-  // needs the model's file
-  const cloudReady = Boolean(privacy?.groq.keySaved);
-  const localReady = models?.cleanup.local.state === "ready";
+  // A clean-up choice that isn't set up shows but can't be picked: Cloud needs a provider in Privacy & cloud,
+  // This PC needs either the bundled model's file or a local server (e.g. Ollama).
+  const localProviders = (privacy?.providers ?? []).filter((p) => p.enabled && !p.leavesPc);
+  const cloudProviders = (privacy?.providers ?? []).filter((p) => p.enabled && p.leavesPc);
+  const cloudReady = cloudProviders.length > 0 || Boolean(privacy?.groq.keySaved);
+  const localReady = models?.cleanup.local.state === "ready" || localProviders.length > 0;
+  const activeExt = (privacy?.providers ?? []).find((p) => p.id === models?.cleanup.provider);
+  const cleanupBucket: "none" | "local" | "cloud" =
+    !models || models.cleanup.provider === "none"
+      ? "none"
+      : activeExt
+        ? (activeExt.leavesPc ? "cloud" : "local")
+        : models.cleanup.provider === "local"
+          ? "local"
+          : "cloud";
+  const cleanupSub = cleanupSubText(status?.cleanup ?? { provider: "none" });
   const hotkey = input?.dictate.keys.map((k) => k.label).join(" + ") ?? "your hotkey";
   const sim = useSim();
   const handleStop = async () => {
@@ -143,14 +166,24 @@ export function Home({ go }: { go: (p: PageId, sub?: string) => void }) {
               onChange={(v) => v === MORE_MODELS ? go("models")
                 : saveModels({ ...models, speech: { ...models.speech, chosen: v, language: englishOnly(v) ? "en" : models.speech.language } })} />} />
           <Row icon={Sparkles} title="Clean-up"
-            sub={status.cleanup.provider === "groq" ? <span className="text-cloud">{CLEANUP_SUB.groq}</span> : CLEANUP_SUB[status.cleanup.provider]}
-            control={models && <Segmented id="home-cleanup" label="Clean-up" value={models.cleanup.provider} className="w-[220px]"
+            sub={cleanupSub.cloud ? <span className="text-cloud">{cleanupSub.text}</span> : cleanupSub.text}
+            control={models && <Segmented id="home-cleanup" label="Clean-up" value={cleanupBucket} className="w-[220px]"
               options={[{ value: "none", label: "Off" },
                 { value: "local", label: "This PC", disabled: !localReady,
-                  name: localReady ? "On this PC" : "Not on this PC: the clean-up model isn't downloaded" },
-                { value: "groq", label: "Cloud", disabled: !cloudReady,
-                  name: cloudReady ? "In the cloud, with your Groq key" : "Cloud isn't set up: add a key in Privacy & cloud" }]}
-              onValueChange={(v) => saveModels({ ...models, cleanup: { ...models.cleanup, provider: v as ModelSettings["cleanup"]["provider"] } })} />} />
+                  name: localReady ? "On this PC" : "Not on this PC: download the clean-up model or connect Ollama" },
+                { value: "cloud", label: "Cloud", disabled: !cloudReady,
+                  name: cloudReady ? `In the cloud, with ${cloudProviders[0]?.label ?? "your provider"}` : "Cloud isn't set up: add a provider in Privacy & cloud" }]}
+              onValueChange={(v) => {
+                if (v === "none") {
+                  saveModels({ ...models, cleanup: { ...models.cleanup, provider: "none" } });
+                } else if (v === "local") {
+                  const target = models.cleanup.local.state === "ready" ? "local" : (localProviders[0]?.id ?? "local");
+                  saveModels({ ...models, cleanup: { ...models.cleanup, provider: target } });
+                } else {
+                  const target = cloudProviders[0]?.id ?? "groq";
+                  saveModels({ ...models, cleanup: { ...models.cleanup, provider: target } });
+                }
+              }} />} />
           <Row icon={Memory} title="Memory in use" sub={<MemoryMeters gpu={status.gpu} memory={status.memory} />}
             control={status.speech.state === "sleeping"
               ? <Button variant="outline" size="sm" onClick={() => b.restartSpeech()}>Wake now</Button>

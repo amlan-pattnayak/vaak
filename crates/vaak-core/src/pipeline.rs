@@ -1,6 +1,6 @@
 use anyhow::Result;
 
-use crate::config::{DictionaryConfig, ModeProfile, ModelTier, VaakConfig};
+use crate::config::{DictionaryConfig, ModeProfile, ModelTier, ResolvedLlm, VaakConfig};
 use crate::ports::{HudState, TargetContext};
 use crate::tier0::run_tier0;
 
@@ -93,7 +93,7 @@ pub fn prepare_cleanup_stage(
     mode: &ModeProfile,
 ) -> Result<(String, bool)> {
     let explicit_transform_mode = is_transform_mode(mode);
-    let llm_disabled = cfg.llm.provider == "none"
+    let llm_disabled = matches!(cfg.resolve_llm(), ResolvedLlm::None)
         || mode.model_tier == ModelTier::None
         || (!cfg.llm.apply_to_dictation && !explicit_transform_mode);
     let bypass_max_words = if explicit_transform_mode {

@@ -1328,6 +1328,7 @@ mod tests {
             enabled: true,
             base_url: String::new(),
             model: "google/gemini-2.5-flash".into(),
+            models: Vec::new(),
             account_id: None,
             gateway_id: None,
         };
@@ -1341,6 +1342,7 @@ mod tests {
             enabled: true,
             base_url: "http://localhost:11434/v1".into(),
             model: "qwen3:4b".into(),
+            models: Vec::new(),
             account_id: None,
             gateway_id: None,
         };
@@ -1354,6 +1356,7 @@ mod tests {
             enabled: true,
             base_url: String::new(),
             model: "openai/gpt-4o-mini".into(),
+            models: Vec::new(),
             account_id: Some("acct".into()),
             gateway_id: Some("gw".into()),
         };

@@ -378,11 +378,13 @@ struct ProviderSummary {
     enabled: bool,
     base_url: String,
     model: String,
+    models: Vec<String>,
     account_id: Option<String>,
     gateway_id: Option<String>,
     leaves_pc: bool,
     key_saved: bool,
     key_end: Option<String>,
+    key_masked: Option<String>,
     gateway_token_saved: bool,
 }
 
@@ -397,12 +399,36 @@ fn mask_tail(secret: &str) -> String {
         .collect()
 }
 
+/// Non-secret visual fingerprint of a saved API key (prefix + masked middle + last 4 chars),
+/// e.g. `sk-or-••••••••b7ea` or `gsk_••••••••91f2`. The full key is never returned to the UI.
+fn mask_secret(secret: &str) -> String {
+    let chars: Vec<char> = secret.trim().chars().collect();
+    let len = chars.len();
+    if len <= 4 {
+        return "••••••••".to_string();
+    }
+    if len < 10 {
+        let head: String = chars.iter().take(2).collect();
+        let tail: String = chars.iter().skip(len - 2).collect();
+        return format!("{head}••••{tail}");
+    }
+    let prefix_len = if secret.trim().starts_with("sk-or-") || secret.trim().starts_with("sk-ant-") {
+        6
+    } else {
+        4
+    };
+    let head: String = chars.iter().take(prefix_len).collect();
+    let tail: String = chars.iter().skip(len - 4).collect();
+    format!("{head}••••••••{tail}")
+}
+
 fn summarize_provider(id: String, p: ProviderConfig) -> ProviderSummary {
     let key = get_provider_api_key(&id).ok().flatten();
     let gw_tok = get_provider_gateway_token(&id).ok().flatten();
     let leaves_pc = p.leaves_pc();
     let base_url = p.effective_base_url();
     let model = p.effective_model();
+    let models = p.effective_models();
     ProviderSummary {
         id,
         preset: p.preset,
@@ -410,11 +436,13 @@ fn summarize_provider(id: String, p: ProviderConfig) -> ProviderSummary {
         enabled: p.enabled,
         base_url,
         model,
+        models,
         account_id: p.account_id,
         gateway_id: p.gateway_id,
         leaves_pc,
         key_saved: key.is_some(),
         key_end: key.as_deref().map(mask_tail),
+        key_masked: key.as_deref().map(mask_secret),
         gateway_token_saved: gw_tok.is_some(),
     }
 }
@@ -491,16 +519,44 @@ async fn save_provider(
         set_provider_gateway_token(&id, &t).map_err(|e| e.to_string())?;
     }
     if provider.model.trim().is_empty() {
-        if let Some(first) = check.models.first() {
-            provider.model = first.clone();
+        if let Some(first) = provider
+            .models
+            .iter()
+            .map(|s| s.trim())
+            .find(|s| !s.is_empty())
+            .map(String::from)
+            .or_else(|| check.models.first().cloned())
+        {
+            provider.model = first;
         }
     }
+    // Keep `models` list normalized & deduplicated and ensure `model` is included if non-empty.
+    let mut norm_models: Vec<String> = Vec::new();
+    for m in &provider.models {
+        let t = m.trim();
+        if !t.is_empty() && !norm_models.iter().any(|x| x == t) {
+            norm_models.push(t.to_string());
+        }
+    }
+    let primary = provider.model.trim();
+    if !primary.is_empty() && !norm_models.iter().any(|x| x == primary) {
+        norm_models.insert(0, primary.to_string());
+    }
+    provider.models = norm_models;
 
     let is_groq = id == "groq";
     if is_groq {
         cfg.byok.groq.enabled = provider.enabled;
         if !provider.model.trim().is_empty() {
             cfg.byok.groq.llm_model = provider.model.clone();
+        }
+    }
+    // If this provider is currently active and its selected `llm.model` was deleted, update to effective_model.
+    if cfg.llm.provider == id {
+        if let Some(active_m) = cfg.llm.model.as_deref() {
+            if !provider.models.is_empty() && !provider.models.iter().any(|x| x == active_m) {
+                cfg.llm.model = provider.models.first().cloned();
+            }
         }
     }
     cfg.providers.insert(id, provider);

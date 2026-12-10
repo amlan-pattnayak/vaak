@@ -26,7 +26,8 @@ export type SpeechModel = {
   sizeMb: number;
   /** Where it runs. "CPU" when no NVIDIA graphics card was found. */
   device: "GPU" | "CPU";
-  state: "ready" | "sleeping" | "missing" | "downloading" | "stopped";
+  /** "loading": vaak is putting the models into memory (starting up, or waking after sleeping). */
+  state: "ready" | "sleeping" | "loading" | "missing" | "downloading" | "stopped";
   download?: { doneMb: number; mbPerS: number };
   typicalMs?: [number, number]; // measured on this PC; absent until there is something to measure
 };
@@ -41,7 +42,13 @@ export type Status = {
   /** null: no NVIDIA graphics card. */
   gpu: { name: string; totalMb: number; parts: { label: string; mb: number }[] } | null;
   mic: { chosen: string; connected: boolean; usingInstead?: string };
+  /** This PC's memory (RAM): in use by every program, the part vaak and its model servers use, and installed.
+   *  null: an older vaak, or a system that doesn't say. */
+  memory: { inUseMb: number; vaakMb: number; totalMb: number } | null;
 };
+
+/** Whisper's English-only models end in ".en" (small.en, ggml-small.en-q5_1.bin). */
+export const englishOnly = (modelId: string) => /\.en([.-]|$)/.test(modelId);
 
 /** A key as the keyboard hook reports it: side matters (Right Alt is not Left Alt). */
 export type Key = { code: string; label: string };
@@ -141,6 +148,7 @@ export type ModelSettings = {
   speech: { chosen: string; options: ModelFile[]; language: string };
   cleanup: {
     provider: "none" | "local" | "groq";
+    /** The clean-up model on this PC; state "missing" when its file isn't there (Home's "This PC" can't be picked). */
     local: ModelFile;
     skipUnderWords: number;
     /** When false (default), normal dictation stays pure Whisper + Tier-0; AI model runs only on demand. */
@@ -240,6 +248,8 @@ export interface Bridge {
   checks(): Promise<Check[]>;
   about(): Promise<About>;
   clearHistory(): Promise<void>;
+  /** Deletes one dictation and its audio. */
+  deleteDictation(id: string): Promise<void>;
   resetSettings(): Promise<void>;
   /** Called after any setting changes, so every view that shows it reloads (Home, the sidebar). */
   onChange(cb: () => void): () => void;

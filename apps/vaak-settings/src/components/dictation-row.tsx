@@ -1,7 +1,8 @@
 // One dictation: when, the outcome mark, where it went, the mode, the first line, and a play chip while the audio
 // is still kept. Opens in place (the row's colour changes across its full width; no card) to show the whole text,
 // why it fell back if it did, and what can be done with it.
-import { AppWindow, ChevronDown, Copy, Globe, MessageSquare, Play, SquarePen, SquareTerminal } from "lucide-react";
+import { AppWindow, ChevronDown, Copy, Globe, MessageSquare, Play, SquarePen, SquareTerminal, Trash2 } from "@/components/icons";
+import { Confirm } from "@/components/confirm";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { MODE_LABEL, useBridge, type Dictation } from "@/data";
 import { cn } from "@/lib/utils";
@@ -70,13 +71,13 @@ export function DictationRow({ d, open, onToggle }: { d: Dictation; open: boolea
       <button type="button" className="drow-head" onClick={onToggle} aria-expanded={open}>
         <span className="drow-time">{time(d.at)}</span>
         <OutcomeMark outcome={d.outcome} />
-        <span className="drow-target"><Icon className="size-[15px] shrink-0" strokeWidth={1.7} />{d.app}{d.detail && <span className="min-w-0 truncate text-subtle-foreground">· {d.detail}</span>}</span>
+        <span className="drow-target"><Icon className="size-[15px] shrink-0" />{d.app}{d.detail && <span className="min-w-0 truncate text-subtle-foreground">· {d.detail}</span>}</span>
         <span className="drow-text">{d.text.split("\n")[0]}</span>
         <span className="mode-chip">{MODE_LABEL[d.mode]}</span>
         {d.audioMs
-          ? <span className="play-chip" aria-label={`Audio, ${Math.round(d.audioMs / 1000)} seconds`}><Play className="size-3" strokeWidth={2.4} fill="currentColor" />{secs(d.audioMs)}</span>
+          ? <span className="play-chip" aria-label={`Audio, ${Math.round(d.audioMs / 1000)} seconds`}><Play className="size-3" weight="fill" />{secs(d.audioMs)}</span>
           : <span className="play-chip play-chip-none" aria-hidden />}
-        <ChevronDown className="row-chevron" strokeWidth={1.8} aria-hidden />
+        <ChevronDown className="row-chevron" aria-hidden />
       </button>
       <Collapse open={open}>
         <div className="drow-body">
@@ -95,8 +96,13 @@ export function DictationRow({ d, open, onToggle }: { d: Dictation; open: boolea
           {d.note && <p className="drow-note" data-outcome={d.outcome}><OutcomeMark outcome={d.outcome} />{d.note}</p>}
           <div className="drow-actions">
             <span className="drow-meta" aria-live="polite">{flash ?? <>{d.words} words · {MODE_LABEL[d.mode]} · {d.totalMs ? `${(d.totalMs / 1000).toFixed(2)} s` : "—"}</>}</span>
-            {d.audioMs && <button type="button" className="text-btn" title="Transcribe the audio again in its mode and copy the result" onClick={replay}><Play className="size-3.5" strokeWidth={2} />Play</button>}
-            <button type="button" className="text-btn" onClick={() => navigator.clipboard?.writeText(d.text)}><Copy className="size-3.5" strokeWidth={1.9} />Copy</button>
+            {d.audioMs && <button type="button" className="text-btn" title="Transcribe the audio again in its mode and copy the result" onClick={replay}><Play className="size-3.5" weight="bold" />Play</button>}
+            <button type="button" className="text-btn" onClick={() => navigator.clipboard?.writeText(d.text)}><Copy className="size-3.5" weight="bold" />Copy</button>
+            <Confirm trigger={<button type="button" className="text-btn" />} action="Delete" title="Delete this dictation?"
+              body={`Its text${d.audioMs ? " and audio are" : " is"} deleted from this PC. This can't be undone.`}
+              onConfirm={() => void bridge.deleteDictation(d.id)}>
+              <Trash2 className="size-3.5" weight="bold" />Delete
+            </Confirm>
           </div>
         </div>
       </Collapse>

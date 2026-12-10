@@ -1,6 +1,8 @@
-// Modes: first explain and manage the modes themselves (with concrete before → after examples and custom mode creation),
-// then configure where each mode runs (default, apps/terminals, and multiplexer/shell commands).
+// Modes: an overview (how vaak picks a mode, a row for each list, and the fallback mode) that fits one window, and a
+// sub-page per list: your modes (examples, instructions, custom modes), app rules, terminal-command rules, voice
+// actions. A sub-page's title carries "Modes /" as the way back; its address is #/modes/<sub>.
 import { useMemo, useState } from "react";
+import { Confirm } from "@/components/confirm";
 import {
   AppWindow,
   ArrowRight,
@@ -21,11 +23,13 @@ import {
   SquareTerminal,
   Terminal,
   Trash2,
+  WandSparkles,
   X,
   Zap,
   type LucideIcon,
-} from "lucide-react";
+} from "@/components/icons";
 import {
+  HOTKEYS,
   modeLabel,
   useBridge,
   type Mode,
@@ -36,6 +40,7 @@ import {
 } from "@/data";
 import { useLoad } from "@/lib/use";
 import { Group, PageHeader, Row } from "@/components/rows";
+import type { PageId } from "@/components/shell";
 import { PageSkeleton } from "@/components/skeleton";
 import { Choice } from "@/components/choice";
 import { KeyChips } from "@/components/hotkey";
@@ -89,7 +94,16 @@ function ruleIcon(r: ModeRule): LucideIcon {
 
 type ModeFilter = "all" | "active" | "custom";
 
-export function Modes() {
+export type ModesSub = "list" | "apps" | "panes" | "voice";
+const SUBS: Record<ModesSub, { title: string; sub: string }> = {
+  list: { title: "Your modes", sub: "What each mode does to your words, and the instructions it sends with them. Create your own." },
+  apps: { title: "Apps and terminals", sub: "Which mode each app uses." },
+  panes: { title: "Inside terminal panes", sub: "Which mode a program running inside a terminal uses, such as claude or nvim. It beats the terminal's own rule." },
+  voice: { title: "Voice actions", sub: "Spoken commands, such as “search …” in YouTube." },
+};
+const count = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
+
+export function Modes({ sub: subRoute, go }: { sub?: string; go: (p: PageId, sub?: string) => void }) {
   const b = useBridge();
   const [s, setS] = useLoad((x) => x.modes());
   const [plugins, setPlugins] = useLoad((x) => x.plugins());
@@ -142,165 +156,112 @@ export function Modes() {
   const apps = s.rules.filter((r) => r.kind === "app");
   const bridgeReady = status.wsl === "connected";
 
-  return (
-    <>
-      <PageHeader
-        title="Modes"
-        sub="A mode controls how vaak shapes your words after speech-to-text. Pick a mode per app or terminal, or create your own."
-      />
+  const sub = (subRoute && subRoute in SUBS && (subRoute !== "voice" || (plugins?.length ?? 0) > 0) ? subRoute : null) as ModesSub | null;
+  const pluginsOn = plugins?.filter((p) => p.enabled).length ?? 0;
 
-      <Group label="How vaak picks a mode">
-        <div className="pipeline-strip" role="list" aria-label="Context to mode resolution order">
-          <span className="pipeline-step">
-            <SquareTerminal className="size-3.5 text-muted-foreground" strokeWidth={1.8} />
-            <span>1. Command</span>
-            <span className="pipeline-val">{panes.length} {panes.length === 1 ? "rule" : "rules"}</span>
-          </span>
-          <ArrowRight className="size-3.5 text-subtle-foreground" strokeWidth={1.8} aria-hidden />
-          <span className="pipeline-step">
-            <AppWindow className="size-3.5 text-muted-foreground" strokeWidth={1.8} />
-            <span>2. App</span>
-            <span className="pipeline-val">{apps.length} {apps.length === 1 ? "rule" : "rules"}</span>
-          </span>
-          <ArrowRight className="size-3.5 text-subtle-foreground" strokeWidth={1.8} aria-hidden />
-          <span className="pipeline-step">
-            <FileText className="size-3.5 text-muted-foreground" strokeWidth={1.8} />
-            <span>3. Fallback</span>
-            <span className="pipeline-val">{modeLabel(s.defaultMode, s.modes)}</span>
-          </span>
-          <ArrowRight className="size-3.5 text-subtle-foreground" strokeWidth={1.8} aria-hidden />
-          <span className="pipeline-step">
-            {status.cleanup.provider === "groq" && <span className="status-dot-cloud" aria-hidden />}
-            {status.cleanup.provider === "local" && <span className="status-dot-ok" aria-hidden />}
-            <Sparkles className="size-3.5 text-muted-foreground" strokeWidth={1.8} />
-            <span className="pipeline-val">
-              {status.cleanup.provider === "none"
-                ? "Clean-up off"
-                : status.cleanup.provider === "groq"
-                  ? <span className="text-cloud">Groq</span>
-                  : "Local LLM"}
-            </span>
-          </span>
-        </div>
-      </Group>
-
-      <Group
-        label="Your modes"
-        note={
-          status.cleanup.provider === "none"
-            ? "Clean-up model is currently off in Models — modes still remove fillers and apply your Dictionary, and their instructions take effect as soon as you turn clean-up on."
-            : "Click any mode to see an example and edit the instructions sent with your words."
-        }
-      >
-        <div className="filter-bar">
-          <div className="relative flex-1 min-w-[180px]">
-            <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-subtle-foreground" strokeWidth={1.9} />
-            <Input
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Filter modes…"
-              aria-label="Filter modes"
-              className="h-8 pl-8 text-[13px]"
-            />
+  if (sub)
+    return (
+      <>
+        <PageHeader title={SUBS[sub].title} parent={{ label: "Modes", onClick: () => go("modes") }} sub={SUBS[sub].sub} />
+        {sub === "list" && (
+          <Group
+            note={
+              status.cleanup.provider === "none"
+                ? "Clean-up model is currently off in Models — modes still remove fillers and apply your Dictionary, and their instructions take effect as soon as you turn clean-up on."
+                : "Click any mode to see an example and edit the instructions sent with your words."
+            }
+          >
+          <div className="filter-bar">
+            <div className="relative flex-1 min-w-[180px]">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-subtle-foreground" weight="bold" />
+              <Input
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Filter modes…"
+                aria-label="Filter modes"
+                className="h-8 pl-8 text-[13px]"
+              />
+            </div>
+            {([
+              ["all", "All"],
+              ["active", "In use"],
+              ["custom", "Custom"],
+            ] as [ModeFilter, string][]).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                className="filter-pill"
+                data-active={filter === id || undefined}
+                onClick={() => setFilter(id)}
+              >
+                {label}
+              </button>
+            ))}
           </div>
-          {([
-            ["all", "All"],
-            ["active", "In use"],
-            ["custom", "Custom"],
-          ] as [ModeFilter, string][]).map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              className="filter-pill"
-              data-active={filter === id || undefined}
-              onClick={() => setFilter(id)}
-            >
-              {label}
-            </button>
+          {filteredModes.length === 0 && (
+            <div className="row">
+              <span className="row-sub">No modes match that filter.</span>
+              <button type="button" className="text-btn" onClick={() => { setQuery(""); setFilter("all"); }}>Reset</button>
+            </div>
+          )}
+          {filteredModes.map((m) => (
+            <ModeRow
+              key={m.id}
+              m={m}
+              label={modeLabel(m.id, s.modes)}
+              open={open === m.id}
+              onToggle={() => setOpen(open === m.id ? null : m.id)}
+              uses={s.rules.filter((r) => r.mode === m.id).length}
+              isDefault={s.defaultMode === m.id}
+              how={
+                m.id === "agent-structured" ? (
+                  <>Hold <KeyChips keys={input.structured.keys} /> to use Structured mode in any app.</>
+                ) : undefined
+              }
+              onChange={(instructions) =>
+                save({
+                  ...s,
+                  modes: s.modes.map((x) => (x.id === m.id ? { ...x, instructions, edited: instructions !== x.original } : x)),
+                })
+              }
+              onDelete={m.custom ? () => deleteCustomMode(m.id) : undefined}
+            />
           ))}
-        </div>
-        {filteredModes.length === 0 && (
-          <div className="row">
-            <span className="row-sub">No modes match that filter.</span>
-            <button type="button" className="text-btn" onClick={() => { setQuery(""); setFilter("all"); }}>Reset</button>
-          </div>
+          <AddCustomMode existingIds={s.modes.map((m) => m.id)} onAdd={addCustomMode} />
+          </Group>
         )}
-        {filteredModes.map((m) => (
-          <ModeRow
-            key={m.id}
-            m={m}
-            label={modeLabel(m.id, s.modes)}
-            open={open === m.id}
-            onToggle={() => setOpen(open === m.id ? null : m.id)}
-            uses={s.rules.filter((r) => r.mode === m.id).length}
-            isDefault={s.defaultMode === m.id}
-            how={
-              m.id === "agent-structured" ? (
-                <>Hold <KeyChips keys={input.structured.keys} /> to use Structured mode in any app.</>
-              ) : undefined
+        {sub === "apps" && (
+          <Group note="Matches any desktop app or terminal (Rex, WezTerm, Windows Terminal, Ghostty, Chrome, VS Code, etc.).">
+          {apps.map((r) => (
+            <RuleRow key={r.match} r={r} modeItems={modeItems} onMode={(m) => setRule(r, m)} onRemove={() => removeRule(r)} />
+          ))}
+          <AddApp modeItems={modeItems} onAdd={addRule} taken={apps.map((a) => a.match.toLowerCase())} />
+          </Group>
+        )}
+        {sub === "panes" && (
+          <Group
+            note={
+              bridgeReady
+                ? "Matches the foreground command running inside your terminal session (e.g. claude, codex, nvim, herdr). Overrides the terminal's rule."
+                : undefined
             }
-            onChange={(instructions) =>
-              save({
-                ...s,
-                modes: s.modes.map((x) => (x.id === m.id ? { ...x, instructions, edited: instructions !== x.original } : x)),
-              })
-            }
-            onDelete={m.custom ? () => deleteCustomMode(m.id) : undefined}
-          />
-        ))}
-        <AddCustomMode existingIds={s.modes.map((m) => m.id)} onAdd={addCustomMode} />
-      </Group>
-
-      <Group label="Fallback mode">
-        <Row
-          title="When no app or command rule matches"
-          sub="Used in every app not listed below."
-          control={
-            <Choice
-              label="Default mode"
-              width={150}
-              value={s.defaultMode}
-              items={modeItems}
-              onChange={(v) => save({ ...s, defaultMode: v as ModeId })}
+          >
+          {!bridgeReady && (
+            <Row
+              icon={SquareTerminal}
+              className="row-issue"
+              title="Connect the WSL / Linux bridge to match inner commands"
+              sub="Without the bridge, vaak matches the terminal window above instead of the specific tool running inside it."
             />
-          }
-        />
-      </Group>
-
-      <Group label="Apps and terminals" note="Matches any desktop app or terminal (Rex, WezTerm, Windows Terminal, Ghostty, Chrome, VS Code, etc.).">
-        {apps.map((r) => (
-          <RuleRow key={r.match} r={r} modeItems={modeItems} onMode={(m) => setRule(r, m)} onRemove={() => removeRule(r)} />
-        ))}
-        <AddApp modeItems={modeItems} onAdd={addRule} taken={apps.map((a) => a.match.toLowerCase())} />
-      </Group>
-
-      <Group
-        label="Inside terminal panes & multiplexers"
-        note={
-          bridgeReady
-            ? "Matches the foreground command running inside your terminal session (e.g. claude, codex, nvim, herdr). Overrides the terminal's rule."
-            : undefined
-        }
-      >
-        {!bridgeReady && (
-          <Row
-            icon={SquareTerminal}
-            className="row-issue"
-            title="Connect the WSL / Linux bridge to match inner commands"
-            sub="Without the bridge, vaak matches the terminal window above instead of the specific tool running inside it."
-          />
+          )}
+          {panes.map((r) => (
+            <RuleRow key={r.match} r={r} modeItems={modeItems} disabled={!bridgeReady} onMode={(m) => setRule(r, m)} onRemove={() => removeRule(r)} />
+          ))}
+          <AddPane modeItems={modeItems} disabled={!bridgeReady} onAdd={addRule} />
+          </Group>
         )}
-        {panes.map((r) => (
-          <RuleRow key={r.match} r={r} modeItems={modeItems} disabled={!bridgeReady} onMode={(m) => setRule(r, m)} onRemove={() => removeRule(r)} />
-        ))}
-        <AddPane modeItems={modeItems} disabled={!bridgeReady} onAdd={addRule} />
-      </Group>
-
-      {plugins && plugins.length > 0 && (
-        <Group
-          label="Voice actions (Plugins)"
-          note="Declarative packs loaded from %APPDATA%\vaak\plugins\. App-specific packs match first; Global works from any app. Editing focus stays safe."
-        >
+        {sub === "voice" && plugins && (
+          <Group note="Declarative packs loaded from %APPDATA%\vaak\plugins\. App-specific packs match first; Global works from any app. Editing focus stays safe.">
           {plugins.map((p) => (
             <PluginRow
               key={p.id}
@@ -313,8 +274,72 @@ export function Modes() {
               }}
             />
           ))}
-        </Group>
-      )}
+          </Group>
+        )}
+      </>
+    );
+
+  return (
+    <>
+      <PageHeader
+        title="Modes"
+        sub="A mode controls how vaak shapes your words after speech-to-text. Pick a mode per app or terminal, or create your own."
+      />
+
+      <Group label="How vaak picks a mode"
+        note={<>
+          vaak checks these left to right, and the first match sets the mode. Holding <KeyChips keys={[HOTKEYS.structured.keys[1]]} /> as
+          you press <KeyChips keys={[HOTKEYS.structured.keys[0]]} /> always picks <ModeBadge label={modeLabel("agent-structured", s.modes)} />.
+        </>}>
+        <div className="pipeline-strip" role="list" aria-label="Context to mode resolution order">
+          <span className="pipeline-step">
+            <SquareTerminal className="size-3.5 text-muted-foreground" weight="bold" />
+            <span>1. Terminal command</span>
+            <span className="pipeline-val">{panes.length} {panes.length === 1 ? "rule" : "rules"}</span>
+          </span>
+          <ArrowRight className="size-3.5 text-subtle-foreground" aria-hidden weight="bold" />
+          <span className="pipeline-step">
+            <AppWindow className="size-3.5 text-muted-foreground" weight="bold" />
+            <span>2. App</span>
+            <span className="pipeline-val">{apps.length} {apps.length === 1 ? "rule" : "rules"}</span>
+          </span>
+          <ArrowRight className="size-3.5 text-subtle-foreground" aria-hidden weight="bold" />
+          <span className="pipeline-step">
+            <FileText className="size-3.5 text-muted-foreground" weight="bold" />
+            <span>3. Otherwise</span>
+            <span className="pipeline-val">{modeLabel(s.defaultMode, s.modes)}</span>
+          </span>
+        </div>
+      </Group>
+
+      <Group label="Set up">
+        <Row icon={WandSparkles} title="Your modes" sub="What each mode writes, and its instructions. Create your own."
+          value={count(s.modes.length, "mode")} onOpen={() => go("modes", "list")} />
+        <Row icon={AppWindow} title="Apps and terminals" sub="Which mode each app uses."
+          value={count(apps.length, "rule")} onOpen={() => go("modes", "apps")} />
+        <Row icon={SquareTerminal} title="Inside terminal panes" sub="Which mode claude, nvim or another program in a terminal uses."
+          value={bridgeReady ? count(panes.length, "rule") : "Needs the WSL bridge"} onOpen={() => go("modes", "panes")} />
+        {plugins && plugins.length > 0 && (
+          <Row icon={Zap} title="Voice actions" sub="Spoken commands, such as “search …” in YouTube."
+            value={`${pluginsOn} of ${plugins.length} on`} onOpen={() => go("modes", "voice")} />
+        )}
+      </Group>
+
+      <Group label="Fallback mode">
+        <Row
+          title="When no app or command rule matches"
+          sub="Used in every app and command without a rule."
+          control={
+            <Choice
+              label="Default mode"
+              width={150}
+              value={s.defaultMode}
+              items={modeItems}
+              onChange={(v) => save({ ...s, defaultMode: v as ModeId })}
+            />
+          }
+        />
+      </Group>
     </>
   );
 }
@@ -353,26 +378,26 @@ function PluginRow({
     <div className={cn("drow", open && "drow-open", !p.enabled && "row-disabled")}>
       <div className="row">
         <button type="button" className="flex min-w-0 flex-1 items-center gap-3.5 text-left" onClick={onToggleOpen} aria-expanded={open}>
-          <Icon className="row-icon" strokeWidth={1.75} aria-hidden />
+          <Icon className="row-icon" aria-hidden />
           <span className="flex min-w-0 flex-1 flex-col gap-0.5">
             <span className="row-title">{p.label}</span>
             <span className="row-sub">
               {scope} · {p.actions.length} {p.actions.length === 1 ? "action" : "actions"}
             </span>
           </span>
-          <ChevronDown className="row-chevron" strokeWidth={1.8} aria-hidden />
+          <ChevronDown className="row-chevron" aria-hidden />
         </button>
         <Switch checked={p.enabled} onCheckedChange={onToggleEnabled} aria-label={`Enable ${p.label}`} />
       </div>
       <Collapse open={open}>
-        <div className="drow-body pl-8">
+        <div className="drow-body plugin-body">
           <div className="flex flex-col gap-1.5">
             {p.actions.map((a) => (
               <div key={a.id} className="flex flex-wrap items-center gap-2 text-[12.5px]">
                 <span className="font-mono text-[12px] text-foreground">
                   “{a.triggers[0]}{a.requirePayload ? " <text>" : ""}”
                 </span>
-                <ArrowRight className="size-3 text-subtle-foreground" strokeWidth={1.8} aria-hidden />
+                <ArrowRight className="size-3 text-subtle-foreground" aria-hidden weight="bold" />
                 <span className="text-muted-foreground">{a.label}</span>
                 {a.safety === "mutating" && <span className="row-tag ml-0">Review first</span>}
               </div>
@@ -407,9 +432,14 @@ function RuleRow({
       control={
         <span className="flex items-center gap-1">
           <Choice label={`Mode for ${r.name}`} width={140} value={r.mode} items={modeItems} onChange={(v) => onMode(v as ModeId)} disabled={disabled} />
-          <button type="button" className="icon-btn" aria-label={`Remove ${r.name}`} onClick={onRemove} disabled={disabled}>
-            <X className="size-4" strokeWidth={1.8} />
-          </button>
+          <Confirm trigger={<button type="button" className="icon-btn" aria-label={`Remove ${r.name}`} disabled={disabled} />}
+            action="Remove" title={`Remove the rule for ${r.name}?`}
+            body={r.kind === "app"
+              ? `${r.name} goes back to your fallback mode.`
+              : `In a terminal running ${r.match}, vaak goes back to the app's rule, then your fallback mode.`}
+            onConfirm={onRemove}>
+            <X className="size-4" />
+          </Confirm>
         </span>
       }
     />
@@ -561,8 +591,9 @@ function AddCustomMode({ existingIds, onAdd }: { existingIds: string[]; onAdd: (
   };
 
   return (
-    <div className="drow drow-open py-3">
-      <div className="flex flex-col gap-3">
+    <div className="drow drow-open">
+      {/* the vertical inset lives here: `.drow`'s own padding (unlayered CSS) overrides a py- utility on it */}
+      <div className="flex flex-col gap-3 pt-3 pb-3.5">
         <div className="flex flex-wrap items-center gap-2">
           <Input
             autoFocus
@@ -607,7 +638,7 @@ function AddButton({ label, onClick, disabled }: { label: string; onClick: () =>
   return (
     <div className="row-wrap">
       <button type="button" className="add-btn" onClick={onClick} disabled={disabled}>
-        <Plus className="size-4" strokeWidth={2} />{label}
+        <Plus className="size-4" />{label}
       </button>
     </div>
   );
@@ -642,20 +673,20 @@ function ModeRow({
   return (
     <div className={cn("drow mode-row", open && "drow-open")}>
       <button type="button" className="row mode-head" onClick={onToggle} aria-expanded={open}>
-        <Icon className="row-icon" strokeWidth={1.75} aria-hidden />
+        <Icon className="row-icon" aria-hidden />
         <span className="mode-chip mode-chip-lg">{label}</span>
         <span className="flex min-w-0 flex-1 flex-col gap-0.5 text-left">
           <span className="row-sub">{m.summary}</span>
           {m.neverEnter && (
             <span className="lock-line">
-              <Lock className="size-3" strokeWidth={2.2} />Never presses Enter — you review the command first.
+              <Lock className="size-3" weight="bold" />Never presses Enter — you review the command first.
             </span>
           )}
         </span>
         {m.custom && <span className="row-tag">Custom</span>}
         {!m.custom && m.edited && <span className="row-tag">Edited</span>}
         <span className="row-value">{used}</span>
-        <ChevronDown className="row-chevron" strokeWidth={1.8} aria-hidden />
+        <ChevronDown className="row-chevron" aria-hidden />
       </button>
       <Collapse open={open}>
         <div className="drow-body">
@@ -666,7 +697,7 @@ function ModeRow({
                 <span className="mode-example-label">You say</span>
                 <span className="mode-example-said">“{ex.said}”</span>
               </div>
-              <ArrowRight className="mt-4 size-4 text-subtle-foreground" strokeWidth={1.8} />
+              <ArrowRight className="mt-4 size-4 text-subtle-foreground" />
               <div>
                 <span className="mode-example-label">vaak writes</span>
                 <span className={cn("mode-example-out whitespace-pre-line", m.id === "shell-translate" && "font-mono text-[12px]")}>{ex.out}</span>
@@ -690,23 +721,33 @@ function ModeRow({
                 rows={4}
                 className="text-[13px] leading-relaxed"
               />
-              <div className="drow-actions">
-                <span className="drow-meta">Saved automatically when you click away.</span>
-                {m.edited && !m.custom && (
-                  <button type="button" className="text-btn" onClick={() => { setDraft(m.original); onChange(m.original); }}>
-                    Back to vaak's wording
-                  </button>
-                )}
-                {onDelete && (
-                  <button type="button" className="text-btn" onClick={onDelete}>
-                    <Trash2 className="size-3.5" strokeWidth={1.9} />Delete mode
-                  </button>
-                )}
-              </div>
             </>
+          )}
+          {(m.tier !== "none" || onDelete) && (
+            <div className="drow-actions">
+              {m.tier !== "none" && <span className="drow-meta">Saved automatically when you click away.</span>}
+              {m.tier !== "none" && m.edited && !m.custom && (
+                <button type="button" className="text-btn" onClick={() => { setDraft(m.original); onChange(m.original); }}>
+                  Back to vaak's wording
+                </button>
+              )}
+              {onDelete && (
+                <Confirm trigger={<button type="button" className="text-btn" />} action="Delete mode"
+                  title={`Delete the ${label} mode?`}
+                  body="Its instructions are deleted, and apps and commands that used it switch to your fallback mode. This can't be undone."
+                  onConfirm={onDelete}>
+                  <Trash2 className="size-3.5" weight="bold" />Delete mode
+                </Confirm>
+              )}
+            </div>
           )}
         </div>
       </Collapse>
     </div>
   );
+}
+
+/** A mode as the pill shows it: the wand glyph and the name in capitals (the pill's mode badge, on the page's ground). */
+function ModeBadge({ label }: { label: string }) {
+  return <span className="mode-badge"><WandSparkles className="size-3" weight="bold" aria-hidden />{label}</span>;
 }

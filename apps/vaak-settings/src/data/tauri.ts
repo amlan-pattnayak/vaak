@@ -115,7 +115,7 @@ export function createTauriBridge(): Bridge {
           model: string;
           size_mb: number;
           device: "GPU" | "CPU";
-          state: "ready" | "sleeping" | "missing" | "downloading" | "stopped";
+          state: "ready" | "sleeping" | "loading" | "missing" | "downloading" | "stopped";
           typical_ms?: [number, number];
         };
         cleanup: { provider: "none" | "local" | "groq"; model?: string };
@@ -123,6 +123,7 @@ export function createTauriBridge(): Bridge {
         wsl: "connected" | "not-set-up";
         gpu: { name: string; total_mb: number; parts: { label: string; mb: number }[] } | null;
         mic: { chosen: string; connected: boolean; using_instead?: string };
+        memory?: { in_use_mb: number; vaak_mb: number; total_mb: number } | null;
       }>("get_status");
       const next: Status = {
         running: s.running,
@@ -142,8 +143,12 @@ export function createTauriBridge(): Bridge {
           connected: s.mic.connected,
           usingInstead: s.mic.using_instead,
         },
+        memory: s.memory ? { inUseMb: s.memory.in_use_mb, vaakMb: s.memory.vaak_mb, totalMb: s.memory.total_mb } : null,
       };
-      const sig = `${next.running}|${next.speech.state}|${next.speech.model}|${next.mic.connected}|${next.mic.chosen}|${next.wsl}`;
+      // graphics memory in use, to the 0.1 GB Home shows, so the bar follows models loading and unloading
+      const gpuUsed = `${Math.round((next.gpu?.parts.reduce((a, p) => a + p.mb, 0) ?? 0) / 100)}/${Math.round((next.gpu?.parts.find((p) => p.label === "vaak")?.mb ?? 0) / 100)}`;
+      const ramUsed = `${Math.round((next.memory?.inUseMb ?? 0) / 100)}/${Math.round((next.memory?.vaakMb ?? 0) / 100)}`;
+      const sig = `${next.running}|${next.speech.state}|${next.speech.model}|${next.mic.connected}|${next.mic.chosen}|${next.wsl}|${gpuUsed}|${ramUsed}|${next.cleanup.provider}`;
       if (lastSig && sig !== lastSig) notify();
       lastSig = sig;
       return next;
@@ -276,7 +281,8 @@ export function createTauriBridge(): Bridge {
     },
 
     async restartSpeech() {
-      await invoke("restart_speech");
+      // waking can outlast the 3 s IPC wait; the status says "loading" meanwhile, so a timeout isn't a failure
+      await invoke("restart_speech").catch(() => {});
       notify();
     },
 
@@ -411,22 +417,25 @@ export function createTauriBridge(): Bridge {
     },
 
     async models(): Promise<ModelSettings> {
-      const cfg = await loadConfig();
+      const [cfg, files, cleanupPresent] = await Promise.all([
+        loadConfig(),
+        invoke<{ file: string; size_mb: number }[]>("list_speech_models"),
+        invoke<boolean>("cleanup_model_present").catch(() => true),
+      ]);
       const speechFile = cfg.stt.local_model.split(/[\\/]/).pop() ?? "ggml-large-v3-turbo-q5_0.bin";
+      // the Whisper files in vaak's models folder; the configured one is listed even if it has gone missing
+      const found = files.some((f) => f.file === speechFile) ? files : [{ file: speechFile, size_mb: 0 }, ...files];
       return {
         speech: {
           chosen: speechFile,
           language: cfg.stt.language,
-          options: [
-            {
-              id: speechFile,
-              name: "Whisper large-v3 turbo",
-              file: speechFile,
-              sizeMb: 580,
-              state: "ready",
-              note: "Best accuracy for developer terms and accents.",
-            },
-          ],
+          options: found.map((f) => ({
+            id: f.file,
+            ...whisperName(f.file),
+            file: f.file,
+            sizeMb: f.size_mb,
+            state: f.size_mb > 0 ? "ready" : "missing",
+          })),
         },
         cleanup: {
           provider: cfg.llm.provider as "none" | "local" | "groq",
@@ -435,7 +444,7 @@ export function createTauriBridge(): Bridge {
             name: "Qwen3 1.7B",
             file: cfg.llm.local_model.split(/[\\/]/).pop() ?? "Qwen3-1.7B-Q4_K_M.gguf",
             sizeMb: 1200,
-            state: "ready",
+            state: cleanupPresent ? "ready" : "missing",
             note: "Optional local clean-up model.",
           },
           skipUnderWords: cfg.llm.bypass_max_words,
@@ -447,6 +456,9 @@ export function createTauriBridge(): Bridge {
 
     async setModels(v: ModelSettings) {
       const cfg = await loadConfig();
+      // keep the folder vaak already uses; only the file changes (vaak reloads Whisper when it does)
+      const dir = cfg.stt.local_model.replace(/[^\\/]*$/, "");
+      cfg.stt.local_model = dir + v.speech.chosen;
       cfg.stt.language = v.speech.language;
       cfg.llm.provider = v.cleanup.provider;
       cfg.llm.bypass_max_words = v.cleanup.skipUnderWords;
@@ -530,6 +542,11 @@ export function createTauriBridge(): Bridge {
       notify();
     },
 
+    async deleteDictation(id) {
+      await invoke("delete_dictation", { id });
+      notify();
+    },
+
     async resetSettings() {
       const cfg = await loadConfig();
       cfg.general.default_mode = "prose";
@@ -552,4 +569,15 @@ export function createTauriBridge(): Bridge {
       return () => listeners.delete(cb);
     },
   };
+}
+
+/** A name and a line for a Whisper model file (ggml-small.en-q5_1.bin → "Whisper small (English)"). */
+function whisperName(file: string): { name: string; note: string } {
+  const size = /large-v3-turbo/.test(file) ? "large-v3 turbo" : (/(tiny|base|small|medium|large(-v\d)?)/.exec(file)?.[1] ?? file.replace(/^ggml-|\.bin$/g, ""));
+  const en = /\.en([.-]|$)/.test(file);
+  const note = size === "large-v3 turbo" ? "The most accurate. Fast on an NVIDIA graphics card, slow on the processor. Any language."
+    : size === "small" ? "Good for everyday dictation and much quicker on the processor."
+    : size === "base" || size === "tiny" ? "The quickest; gets more names and jargon wrong."
+    : "A Whisper model.";
+  return { name: `Whisper ${size}${en ? " (English)" : ""}`, note: en ? `English only. ${note.replace(" Any language.", "")}` : note };
 }

@@ -15,6 +15,9 @@ export const SCENARIOS = {
   "history-off": "History turned off",
   long: "A very long dictation",
   "wsl-off": "WSL not set up",
+  full: "Long history and dictionary",
+  "models-loading": "Models loading",
+  sleeping: "Models asleep (idle)",
 } as const;
 export type Scenario = keyof typeof SCENARIOS;
 
@@ -33,8 +36,10 @@ const STATUS: Status = {
   cleanup: { provider: "none" },
   cloud: false,
   wsl: "connected",
-  gpu: { name: "RTX 4050 Laptop", totalMb: 6141, parts: [{ label: "Speech model", mb: 1180 }, { label: "Other apps", mb: 760 }] },
+  // Windows gives one figure for the whole card, so the daemon reports one part
+  gpu: { name: "NVIDIA GeForce RTX 4050 Laptop GPU", totalMb: 6141, parts: [{ label: "vaak", mb: 720 }, { label: "Other apps", mb: 160 }] },
   mic: { chosen: "default", connected: true },
+  memory: { inUseMb: 7400, vaakMb: 410, totalMb: 16068 },
 };
 
 const DEVICES: Device[] = [
@@ -122,6 +127,21 @@ const DICTIONARY: DictionarySettings = {
   ],
 };
 
+/** Extra words for the "full" scenario: places, people and tools someone in Bengaluru might dictate. */
+const MANY_WORDS = (
+  "Koramangala Indiranagar Jayanagar Malleswaram Whitefield Hebbal Yelahanka Basavanagudi Banashankari Marathahalli " +
+  "Sarjapur Bellandur Domlur Ulsoor Shivajinagar Rajajinagar Bhubaneswar Cuttack Konark Sambalpur Rourkela Berhampur " +
+  "Balasore Kendrapara Dhenkanal Koraput Chilika Gopalpur Visakhapatnam Vijayawada Gachibowli Madhapur Mylapore " +
+  "Velachery Coimbatore Madurai Mysuru Mangaluru Udupi Hubballi Dharwad Belagavi Hinjewadi Powai Guwahati Shillong " +
+  "Darjeeling Thiruvananthapuram Kozhikode Panaji Anirudh Aishwarya Chaitanya Debashish Ishaan Jagannath Jyotirmayee " +
+  "Krishnendu Madhusmita Mrinalini Nivedita Pratyush Rajashree Sabyasachi Sanjukta Saswat Smruti Subhashree Sudeshna " +
+  "Swagatika Tejaswini Yashaswini Mohapatra Tripathy Senapati Routray Satpathy Kubernetes kubectl Terraform Postgres " +
+  "pgvector DuckDB Grafana Prometheus Supabase Cloudflare Caddy GraphQL tRPC Prisma Drizzle Zod SolidJS Astro Deno " +
+  "Turborepo esbuild Vitest Playwright Storybook Penpot Obsidian Zulip Forgejo serde tokio axum reqwest thiserror " +
+  "rayon wgpu winit egui Tauri Gesso Phosphor Fontsource WebAuthn WebGPU WASI Faust JUCE PipeWire WASAPI ffmpeg " +
+  "yt-dlp rubberband Essentia librosa ONNX OpenVINO Ollama vLLM LangGraph Langfuse PostHog Razorpay DigiLocker"
+).split(" ");
+
 // sizes from huggingface.co/ggerganov/whisper.cpp and unsloth/Qwen3-1.7B-GGUF, in MB (10^6 bytes)
 const MODELS: ModelSettings = {
   speech: {
@@ -129,7 +149,7 @@ const MODELS: ModelSettings = {
     options: [
       { id: "large-v3-turbo", name: "Whisper large-v3 turbo", file: "ggml-large-v3-turbo-q5_0.bin", sizeMb: 574, state: "ready",
         note: "The most accurate. Fast on an NVIDIA graphics card, slow on the processor. Any language." },
-      { id: "small.en", name: "Whisper small", file: "ggml-small.en-q5_1.bin", sizeMb: 190, state: "missing",
+      { id: "small.en", name: "Whisper small", file: "ggml-small.en-q5_1.bin", sizeMb: 190, state: "ready",
         note: "English only. Good for everyday dictation and much quicker on the processor." },
       { id: "base.en", name: "Whisper base", file: "ggml-base.en-q5_1.bin", sizeMb: 60, state: "missing",
         note: "English only. The quickest; gets more names and jargon wrong." },
@@ -228,6 +248,14 @@ function scenarioData(s: Scenario) {
     case "long":
       history = [LONG, ...HISTORY.slice(0, 9)];
       break;
+    case "models-loading":
+      status.speech = { ...status.speech, state: "loading" };
+      status.gpu!.parts = [{ label: "Other apps", mb: 760 }];
+      break;
+    case "sleeping":
+      status.speech = { ...status.speech, state: "sleeping" };
+      status.gpu!.parts = [{ label: "Other apps", mb: 760 }];
+      break;
     case "wsl-off":
       // without the WSL bridge vaak only sees the terminal window, never the pane
       status.wsl = "not-set-up";
@@ -235,7 +263,17 @@ function scenarioData(s: Scenario) {
       break;
   }
   const modes = structuredClone(MODES);
-  return { status, input, history, models, privacy, modes, dictionary: structuredClone(DICTIONARY), pill: { ...PILL } };
+  let dictionary = structuredClone(DICTIONARY);
+  if (s === "full") {
+    // History at Privacy's largest cap, and a big dictionary: what "Show more" and the pager are for
+    privacy.keepText = 50; privacy.keepAudio = 10;
+    history = Array.from({ length: 50 }, (_, i) => {
+      const h = HISTORY[i % HISTORY.length];
+      return { ...h, id: `f${i}`, at: ago(4 + i * 47), audioMs: i < 10 ? h.audioMs ?? 4000 : undefined };
+    });
+    dictionary = { terms: [...dictionary.terms, ...MANY_WORDS], corrections: dictionary.corrections };
+  }
+  return { status, input, history, models, privacy, modes, dictionary, pill: { ...PILL } };
 }
 
 /** A mock vaak in the given scenario. */
@@ -274,7 +312,15 @@ export function createMockBridge(s: Scenario): Bridge {
     startVaak: async () => { d.status.running = true; changed(); },
     stopVaak: async () => { d.status.running = false; changed(); },
     downloadModel: async () => {},
-    restartSpeech: async () => {},
+    restartSpeech: async () => {
+      d.status.speech = { ...d.status.speech, state: "loading" };
+      changed();
+      await new Promise((r) => setTimeout(r, 1500));
+      d.status.speech = { ...d.status.speech, state: "ready" };
+      if (d.status.gpu) d.status.gpu.parts = structuredClone(STATUS.gpu!.parts);
+      if (d.status.memory) d.status.memory = structuredClone(STATUS.memory);
+      changed();
+    },
     modes: () => wait(d.modes),
     setModes: async (v) => { d.modes = structuredClone(v); changed(); },
     runningApps: () => wait([
@@ -300,7 +346,23 @@ export function createMockBridge(s: Scenario): Bridge {
     },
     whisperPrompt: (terms) => (terms.length ? `Developer dictating notes and coding instructions mentioning ${terms.join(", ")}.` : ""),
     models: () => wait(d.models),
-    setModels: async (v) => { d.models = structuredClone(v); changed(); },
+    setModels: async (v) => {
+      const was = d.models;
+      d.models = structuredClone(v);
+      d.status.cleanup = { provider: v.cleanup.provider, model: v.cleanup.provider === "local" ? v.cleanup.local.name : undefined };
+      // as vaak does: clean-up on this PC loads Qwen (about 1.3 GB), and a new speech model reloads Whisper
+      const llm = v.cleanup.provider === "local" ? 1300 : 0;
+      if (d.status.gpu) d.status.gpu.parts = [{ label: "vaak", mb: STATUS.gpu!.parts[0].mb + llm }, STATUS.gpu!.parts[1]];
+      if (d.status.memory) d.status.memory = { ...STATUS.memory!, inUseMb: STATUS.memory!.inUseMb + (llm ? 300 : 0), vaakMb: STATUS.memory!.vaakMb + (llm ? 300 : 0) };
+      const opt = v.speech.options.find((o) => o.id === v.speech.chosen);
+      if (opt && v.speech.chosen !== was.speech.chosen && d.status.running) {
+        d.status.speech = { ...d.status.speech, model: opt.name, state: "loading" };
+        changed();
+        setTimeout(() => { d.status.speech = { ...d.status.speech, state: "ready" }; changed(); }, 1500);
+        return;
+      }
+      changed();
+    },
     privacy: () => wait(d.privacy),
     setPrivacy: async (v) => { d.privacy = structuredClone(v); changed(); },
     saveGroqKey: async (key) => {
@@ -343,6 +405,7 @@ export function createMockBridge(s: Scenario): Bridge {
     ]),
     setPluginEnabled: async () => { changed(); },
     clearHistory: async () => { d.history = []; changed(); },
+    deleteDictation: async (id) => { d.history = d.history.filter((x) => x.id !== id); changed(); },
     resetSettings: async () => { const f = scenarioData("ok"); d.input = f.input; d.modes = f.modes; d.dictionary = f.dictionary; d.pill = f.pill; changed(); },
     onChange: (cb) => { subs.add(cb); return () => { subs.delete(cb); }; },
   };

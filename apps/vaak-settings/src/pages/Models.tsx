@@ -2,14 +2,14 @@
 // row (radio); one that isn't downloaded offers Download in its row instead. Groq is the one cloud choice and is
 // always marked in the cloud colour; it needs a key from Privacy & cloud first.
 import { useRef, useState } from "react";
-import { ArrowRight, ChevronDown, Cpu, Download, Gauge, Languages, Scissors, SlidersHorizontal, Sparkles, Timer, WandSparkles } from "lucide-react";
-import { useBridge, type ModelFile, type ModelSettings } from "@/data";
+import { ArrowRight, ChevronDown, Cpu, Download, Gauge, Languages, Scissors, SlidersHorizontal, Sparkles, Timer, WandSparkles, Memory } from "@/components/icons";
+import { useBridge, type ModelFile, type ModelSettings, englishOnly } from "@/data";
 import { useLoad } from "@/lib/use";
 import { Group, PageHeader, Row } from "@/components/rows";
 import { PageSkeleton } from "@/components/skeleton";
 import { Choice } from "@/components/choice";
 import { Collapse } from "@/components/collapse";
-import { GpuBar, gb } from "@/components/meters-status";
+import { MemoryMeters, gb } from "@/components/meters-status";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Switch } from "@/components/ui/switch";
 import { Button } from "@/components/ui/button";
@@ -29,7 +29,7 @@ export function Models({ go }: { go: (p: PageId) => void }) {
 
   const save = (next: ModelSettings) => { setM(next); b.setModels(next); };
   const chosen = m.speech.options.find((o) => o.id === m.speech.chosen) ?? m.speech.options[0];
-  const englishOnly = chosen.id.endsWith(".en");
+  const enOnly = englishOnly(chosen.id);
   const hw = status.gpu ? "GPU" : "CPU";
   const gpuUsedMb = status.gpu ? status.gpu.parts.reduce((a, p) => a + p.mb, 0) : 0;
   const advancedSummary = m.cleanup.skipUnderWords
@@ -47,19 +47,18 @@ export function Models({ go }: { go: (p: PageId) => void }) {
     <>
       <PageHeader title="Models" sub="What turns your speech into text, and what tidies the text afterwards. Both run on this PC unless a choice says Groq." />
 
-      <Group label="Active stack">
+      <Group label="Active stack" note="Speech to text, then clean-up. A green dot means ready; a hollow one means not yet. The last figure is the graphics memory both use together.">
         <div className="pipeline-strip" role="list" aria-label="Active model stack">
           <span className="pipeline-step">
-            {chosen.state === "ready" && <span className="status-dot-ok" aria-hidden />}
-            <Gauge className="size-3.5 text-muted-foreground" strokeWidth={1.8} />
+            <span className={chosen.state === "ready" ? "status-dot-ok" : "status-dot-off"} aria-hidden />
+            <Gauge className="size-3.5 text-muted-foreground" weight="bold" />
             <span className="pipeline-val">{chosen.name}</span>
             <span className="hw-chip">{hw}</span>
           </span>
-          <ArrowRight className="size-3.5 text-subtle-foreground" strokeWidth={1.8} aria-hidden />
+          <ArrowRight className="size-3.5 text-subtle-foreground" aria-hidden weight="bold" />
           <span className="pipeline-step">
-            {m.cleanup.provider === "groq" && <span className="status-dot-cloud" aria-hidden />}
-            {m.cleanup.provider === "local" && m.cleanup.local.state === "ready" && <span className="status-dot-ok" aria-hidden />}
-            <Sparkles className="size-3.5 text-muted-foreground" strokeWidth={1.8} />
+            <span className={m.cleanup.provider === "groq" ? "status-dot-cloud" : m.cleanup.provider === "local" && m.cleanup.local.state === "ready" ? "status-dot-ok" : "status-dot-off"} aria-hidden />
+            <Sparkles className="size-3.5 text-muted-foreground" weight="bold" />
             <span className="pipeline-val">
               {m.cleanup.provider === "none"
                 ? "AI off"
@@ -73,18 +72,17 @@ export function Models({ go }: { go: (p: PageId) => void }) {
           </span>
           {status.gpu && (
             <>
-              <ArrowRight className="size-3.5 text-subtle-foreground" strokeWidth={1.8} aria-hidden />
+              {/* not a step after clean-up: what the two above share, so a divider rather than an arrow */}
+              <span className="pipeline-divider" aria-hidden />
               <span className="pipeline-step">
-                <Cpu className="size-3.5 text-muted-foreground" strokeWidth={1.8} />
+                <span className={gpuUsedMb <= status.gpu.totalMb ? "status-dot-ok" : "status-dot-off"} aria-hidden />
+                <Cpu className="size-3.5 text-muted-foreground" weight="bold" />
                 <span className="pipeline-val tabular-nums">{gb(gpuUsedMb)} / {gb(status.gpu.totalMb)} GB</span>
               </span>
             </>
           )}
         </div>
-        {status.gpu && (
-          <Row icon={Cpu} title={`Graphics memory · ${status.gpu.name}`} sub={<GpuBar gpu={status.gpu} />}
-            value={`${gb(gpuUsedMb)} of ${gb(status.gpu.totalMb)} GB`} />
-        )}
+        {(status.gpu || status.memory) && <Row icon={Memory} title="Memory in use" sub={<MemoryMeters gpu={status.gpu} memory={status.memory} />} />}
         <Row icon={Timer} title="Sleep when idle (free graphics memory)"
           sub={m.idleUnloadMin ? `Unloads local models after ${m.idleUnloadMin} minutes of inactivity. Wakes automatically on your next dictation.` : "Local models stay loaded so every dictation starts immediately."}
           control={<Choice label="Sleep when idle" width={160} value={String(m.idleUnloadMin)}
@@ -95,7 +93,7 @@ export function Models({ go }: { go: (p: PageId) => void }) {
       <Group label="Speech to text" note={status.gpu
         ? `Runs on the graphics card (${status.gpu.name}).`
         : "No NVIDIA graphics card, so speech runs on the processor. The smaller models are much quicker there."}>
-        <RadioGroup value={m.speech.chosen} onValueChange={(v) => save({ ...m, speech: { ...m.speech, chosen: v as string, language: (v as string).endsWith(".en") ? "en" : m.speech.language } })}
+        <RadioGroup value={m.speech.chosen} onValueChange={(v) => save({ ...m, speech: { ...m.speech, chosen: v as string, language: englishOnly(v as string) ? "en" : m.speech.language } })}
           className="gap-0" aria-label="Speech model">
           {m.speech.options.map((o) => (
             <label key={o.id} className="row radio-row" data-disabled={o.state !== "ready" || undefined}>
@@ -104,7 +102,7 @@ export function Models({ go }: { go: (p: PageId) => void }) {
                 <span className="row-title">
                   {o.name}
                   <span className="hw-chip">{hw}</span>
-                  {!status.gpu && o.id === "large-v3-turbo" && <span className="row-tag">Slow without a graphics card</span>}
+                  {!status.gpu && o.id.includes("large") && <span className="row-tag">Slow without a graphics card</span>}
                 </span>
                 <span className="row-sub">{o.note}</span>
               </span>
@@ -113,8 +111,8 @@ export function Models({ go }: { go: (p: PageId) => void }) {
             </label>
           ))}
         </RadioGroup>
-        <Row icon={Languages} title="Language" sub={englishOnly ? `${chosen.name} understands English only.` : "Choosing your language is more accurate than detecting it."}
-          control={<Choice label="Language" width={190} value={m.speech.language} disabled={englishOnly}
+        <Row icon={Languages} title="Language" sub={enOnly ? `${chosen.name} understands English only.` : "Choosing your language is more accurate than detecting it."}
+          control={<Choice label="Language" width={190} value={m.speech.language} disabled={enOnly}
             items={[{ value: "en", label: "English" }, { value: "hi", label: "Hindi" }, { value: "auto", label: "Detect automatically" }]}
             onChange={(v) => save({ ...m, speech: { ...m.speech, language: v } })} />} />
       </Group>
@@ -172,14 +170,14 @@ export function Models({ go }: { go: (p: PageId) => void }) {
       {m.cleanup.provider !== "none" && (
         <Group label="Advanced tuning">
           <div className={cn("drow", advancedOpen && "drow-open")}>
-            <button type="button" className="row" onClick={() => setAdvancedOpen(!advancedOpen)} aria-expanded={advancedOpen}>
-              <SlidersHorizontal className="row-icon" strokeWidth={1.75} aria-hidden />
+            <button type="button" className="row mode-head" onClick={() => setAdvancedOpen(!advancedOpen)} aria-expanded={advancedOpen}>
+              <SlidersHorizontal className="row-icon" aria-hidden />
               <span className="flex min-w-0 flex-1 flex-col gap-0.5 text-left">
                 <span className="row-title">Clean-up tuning</span>
                 <span className="row-sub">Short-dictation bypass for clean-up models.</span>
               </span>
               <span className="row-value">{advancedSummary}</span>
-              <ChevronDown className="row-chevron" strokeWidth={1.8} aria-hidden />
+              <ChevronDown className="row-chevron" aria-hidden />
             </button>
             <Collapse open={advancedOpen}>
               <div className="border-t border-border">
@@ -199,5 +197,5 @@ export function Models({ go }: { go: (p: PageId) => void }) {
 function ModelState({ o, onDownload }: { o: ModelFile; onDownload: () => void }) {
   if (o.state === "ready") return <span className="model-state"><span className="ready-tag"><span className="status-dot-ok" aria-hidden />Ready</span></span>;
   if (o.state === "downloading") return <span className="model-state"><span className="progress progress-sm"><span className="progress-run" /></span>Downloading</span>;
-  return <Button variant="outline" size="sm" onClick={(e) => { e.preventDefault(); onDownload(); }}><Download className="size-3.5" strokeWidth={2} />Download</Button>;
+  return <Button variant="outline" size="sm" onClick={(e) => { e.preventDefault(); onDownload(); }}><Download className="size-3.5" weight="bold" />Download</Button>;
 }

@@ -26,7 +26,14 @@ pub struct IpcServerHandles {
     pub level_rx_factory: Arc<dyn Fn() -> broadcast::Receiver<f32> + Send + Sync>,
     pub key_rx_factory: Arc<dyn Fn() -> broadcast::Receiver<CapturedKey> + Send + Sync>,
     pub set_key_capture: Arc<dyn Fn(bool) + Send + Sync>,
+    /// The answer to a status request when the daemon loop is busy (loading models, transcribing) and doesn't reply
+    /// within [`STATUS_WAIT`]: the last status it sent, marked "loading" while models load. `None` answers with an error.
+    pub status_when_busy: Arc<dyn Fn() -> Option<IpcMessage> + Send + Sync>,
 }
+
+/// How long a status request waits for the daemon loop before `status_when_busy` answers it.
+#[cfg(windows)]
+const STATUS_WAIT: std::time::Duration = std::time::Duration::from_millis(600);
 
 #[cfg(windows)]
 struct CaptureGuard(Arc<dyn Fn(bool) + Send + Sync>);
@@ -128,28 +135,33 @@ async fn handle_client(
             }
         }
         other => {
+            let is_status = matches!(other, IpcRequest::GetStatus);
             let (tx, rx) = oneshot::channel();
-            if handles
-                .cmd_tx
-                .send(IpcCommand {
-                    req: other,
-                    reply: tx,
-                })
-                .await
-                .is_err()
-            {
-                let _ = write_json_line(
-                    &mut write_half,
-                    &IpcMessage::Error {
-                        message: "daemon shutting down".into(),
-                    },
-                )
-                .await;
-                return;
-            }
-            if let Ok(resp) = rx.await {
-                let _ = write_json_line(&mut write_half, &resp).await;
-            }
+            let cmd_tx = handles.cmd_tx.clone();
+            // Err(()): the daemon loop is gone (shutting down)
+            let ask = async move {
+                cmd_tx
+                    .send(IpcCommand {
+                        req: other,
+                        reply: tx,
+                    })
+                    .await
+                    .map_err(|_| ())?;
+                rx.await.map_err(|_| ())
+            };
+            let answer = if is_status {
+                match tokio::time::timeout(STATUS_WAIT, ask).await {
+                    Ok(r) => r,
+                    // The loop is busy: answer for it. Its own reply to this request, if it comes, is dropped.
+                    Err(_) => (handles.status_when_busy)().ok_or(()),
+                }
+            } else {
+                ask.await
+            };
+            let msg = answer.unwrap_or_else(|()| IpcMessage::Error {
+                message: "daemon shutting down".into(),
+            });
+            let _ = write_json_line(&mut write_half, &msg).await;
         }
     }
 }

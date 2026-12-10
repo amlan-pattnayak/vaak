@@ -5,6 +5,7 @@ pub mod context;
 pub mod hotkey;
 pub mod hud;
 pub mod ipc_server;
+pub mod memory;
 pub mod wsl_bridge;
 
 use vaak_core::ports::TargetKind;

@@ -140,6 +140,27 @@ fn close_window(app: AppHandle) {
     }
 }
 
+/// The Explain popup's border, drawn by Windows along its rounded corners, in the page's border colour. True when
+/// Windows drew it (Windows 11), so the page can drop its own square border.
+#[tauri::command]
+fn set_window_border(app: AppHandle, r: u8, g: u8, b: u8) -> bool {
+    #[cfg(windows)]
+    if let Some(win) = app.get_webview_window("main") {
+        if let Ok(hwnd) = win.hwnd() {
+            return vaak_win32::memory::set_window_border(hwnd.0 as *mut std::ffi::c_void, r, g, b);
+        }
+    }
+    let _ = (app, r, g, b);
+    false
+}
+
+/// Whether the clean-up model's file is on disk (Home offers "This PC" only then).
+#[tauri::command]
+fn cleanup_model_present() -> bool {
+    let root = config_root();
+    load_cfg(&root).map(|cfg| root.join(&cfg.llm.local_model).exists()).unwrap_or(false)
+}
+
 #[tauri::command]
 fn show_window(app: AppHandle) {
     if let Some(win) = app.get_webview_window("main") {
@@ -198,6 +219,7 @@ async fn get_status() -> Result<DaemonStatus, String> {
             && (cfg.stt.provider == "groq" || cfg.llm.provider == "groq"),
         wsl: "not-set-up".to_string(),
         gpu: None::<GpuStatus>,
+        memory: None,
         mic: MicStatus {
             chosen: if cfg.audio.device == "default" {
                 mic_name.clone().unwrap_or_else(|| "System default".into())
@@ -253,6 +275,18 @@ async fn clear_history() -> Result<(), String> {
         HistoryStore::open(&root, cfg.general.history_limit, cfg.general.audio_ring_buffer)
             .map_err(|e| e.to_string())?;
     store.clear().map_err(|e| e.to_string())?;
+    notify_reload().await;
+    Ok(())
+}
+
+#[tauri::command]
+async fn delete_dictation(id: String) -> Result<(), String> {
+    let root = config_root();
+    let cfg = load_cfg(&root)?;
+    let mut store =
+        HistoryStore::open(&root, cfg.general.history_limit, cfg.general.audio_ring_buffer)
+            .map_err(|e| e.to_string())?;
+    store.remove(&id).map_err(|e| e.to_string())?;
     notify_reload().await;
     Ok(())
 }
@@ -449,6 +483,40 @@ async fn paste_again(id: String) -> Result<(), String> {
         IpcMessage::Error { message } => Err(message),
         _ => Ok(()),
     }
+}
+
+#[derive(Serialize)]
+struct SpeechModelFile {
+    file: String,
+    size_mb: u64,
+}
+
+/// The Whisper models in vaak's models folder (the folder of the configured one), largest first.
+#[tauri::command]
+fn list_speech_models() -> Vec<SpeechModelFile> {
+    let root = config_root();
+    let Ok(cfg) = load_cfg(&root) else {
+        return Vec::new();
+    };
+    let configured = root.join(&cfg.stt.local_model);
+    let Some(dir) = configured.parent() else {
+        return Vec::new();
+    };
+    let mut out: Vec<SpeechModelFile> = std::fs::read_dir(dir)
+        .map(|entries| {
+            entries
+                .filter_map(|e| e.ok())
+                .filter_map(|e| {
+                    let file = e.file_name().to_string_lossy().into_owned();
+                    let whisper = file.starts_with("ggml-") && file.ends_with(".bin") && !file.contains("silero");
+                    let size_mb = e.metadata().ok()?.len() / 1_000_000;
+                    whisper.then_some(SpeechModelFile { file, size_mb })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    out.sort_by(|a, b| b.size_mb.cmp(&a.size_mb));
+    out
 }
 
 #[tauri::command]
@@ -733,7 +801,20 @@ struct ModeTierUnused(#[allow(dead_code)] ModelTier);
 
 fn main() {
     let answer_mode = env::args().any(|a| a == "--answer");
-    tauri::Builder::default()
+    let mut builder = tauri::Builder::default();
+    // One settings window: the tray's "Open Settings…" starts vaak-settings.exe each time, so a second copy hands over
+    // to the running one, which comes to the front (restored if minimised) and the second copy exits. The plugin must be
+    // registered first. The Explain popup (`--answer`) is its own window that may open beside settings, so it stays out.
+    if !answer_mode {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(win) = app.get_webview_window("main") {
+                let _ = win.unminimize();
+                let _ = win.show();
+                let _ = win.set_focus();
+            }
+        }));
+    }
+    builder
         .manage(Arc::new(StreamState::default()))
         .setup(move |app| {
             if answer_mode {
@@ -761,6 +842,7 @@ fn main() {
             get_devices,
             get_history,
             clear_history,
+            delete_dictation,
             get_dictionary,
             save_dictionary,
             get_modes,
@@ -775,6 +857,9 @@ fn main() {
             replay_dictation,
             paste_again,
             restart_speech,
+            list_speech_models,
+            set_window_border,
+            cleanup_model_present,
             record_pronunciation_sample,
             test_dictionary_sentence,
             get_about,

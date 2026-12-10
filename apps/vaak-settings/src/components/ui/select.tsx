@@ -85,8 +85,11 @@ function SelectContent({ className, children, sideOffset = 4, align = 'start', c
           {...props}
         >
           {/* The list is the scroll area's viewport (Base UI still scrolls it to the chosen item), so a long list
-              scrolls under Gesso's floating bar, not the native one. */}
-          <ScrollAreaPrimitive.Root className="relative overflow-hidden">
+              scrolls under Gesso's floating bar, not the native one.
+              vaak (local change, keep after re-vendoring): the root takes the popup's height. When the popup opens over
+              its field, Base UI fixes the popup's height and caps the list at 100% of its parent; without a height
+              here that cap did nothing, so the list never scrolled and each wheel turn grew the popup instead. */}
+          <ScrollAreaPrimitive.Root className="relative h-full overflow-hidden">
             <SelectPrimitive.List
               data-slot="select-list"
               render={<ScrollAreaPrimitive.Viewport className="max-h-(--available-height) overscroll-contain outline-none" />}

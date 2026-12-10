@@ -50,6 +50,17 @@ pub struct DaemonStatus {
     pub wsl: String, // "connected" | "not-set-up"
     pub gpu: Option<GpuStatus>,
     pub mic: MicStatus,
+    /// This PC's memory (RAM): in use by every program, the part vaak and its model servers use, and installed.
+    /// Absent from older daemons.
+    #[serde(default)]
+    pub memory: Option<MemoryStatus>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MemoryStatus {
+    pub in_use_mb: u64,
+    pub vaak_mb: u64,
+    pub total_mb: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -57,7 +68,7 @@ pub struct SpeechStatus {
     pub model: String,
     pub size_mb: u64,
     pub device: String, // "GPU" | "CPU"
-    pub state: String,  // "ready" | "missing" | "downloading" | "stopped"
+    pub state: String,  // "ready" | "sleeping" | "loading" | "missing" | "downloading" | "stopped"
     #[serde(skip_serializing_if = "Option::is_none")]
     pub typical_ms: Option<[u64; 2]>,
 }

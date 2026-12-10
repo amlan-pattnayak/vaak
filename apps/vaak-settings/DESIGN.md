@@ -35,7 +35,9 @@ that were turned down are in `../../../docs/05-ui-stack-and-design-research.md` 
   - In the rail, every control stays usable. Page names show as tooltips, the status line shrinks to its mark (the
     whole line becomes its tooltip), and the theme becomes one button that cycles through the three themes.
   - The status mark never borrows a theme icon: paused (models unloaded after idling; the line reads "Paused · idle") is the strips' grey ring, not a moon, because a moon above
-    the dark-theme button read as a second theme switcher.
+    the dark-theme button read as a second theme switcher. The stage's pill shows the same ring, "Paused · wakes when you dictate": it said
+    "Ready" beside the sidebar's ring and a graphics card at 0 GB, and the owner read that as a contradiction
+    (2026-12-10).
 - **Home** starts with the stage. The stage is one centred column, read top to bottom:
   - what to do, with the hotkey as a key chip that fills while the key is held;
   - a text line with a blinking cursor, which is where your words land and also the "try it" control (hold it with

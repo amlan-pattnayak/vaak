@@ -6,10 +6,10 @@ Read this file first when starting a new coding session on **`vaak`**. It gives 
 
 ## 1. What `vaak` Is
 
-**`vaak`** is a local-first, developer-focused voice dictation, selection voice-editing, and contextual voice-action app. It is currently shipped and live-verified on **Windows 11 + WSL2** (`Rex`, `Ghostty`, `WezTerm`, `Windows Terminal`, `herdr`, `tmux`, `Zellij`, `Neovim`, CLI coding agents + everyday Windows apps), with an OS-agnostic Rust core (`crates/vaak-core`) designed for future bare Linux and macOS adapters.
+**`vaak`** is a local-first, developer-focused voice dictation, selection voice-editing, and contextual voice-action app. It is currently shipped and live-verified on **Windows 11 + WSL2** (`Rex`, `Ghostty`, `WezTerm`, `Windows Terminal`, `herdr`, `tmux`, `Zellij`, `Neovim`, CLI coding agents + everyday Windows apps), with an OS-agnostic Rust core (`crates/vaak-core`: config, Tier-0, plugin matching, pipeline policies). The orchestration that drives it (`run_daemon` in `crates/vaak-cli/src/main.rs`) is `#[cfg(windows)]` and built on concrete Win32 types, so bare Linux or macOS support needs new adapters **and** a port of that loop.
 
 ### Three-Binary Topology
-1. **`vaak.exe`** (always-on Windows daemon): `WH_KEYBOARD_LL` hotkey hook (`Right Alt`), warm WASAPI capture, local `whisper-server.exe` (CUDA) + on-demand `llama-server.exe` (Vulkan) or Groq BYOK, single-pass Tier-0 Dictionary, 8 declarative TOML plugin packs, CPU-only **Rune** Tally floating pill (0 VRAM) + tray, named-pipe IPC (`\\.\pipe\vaak-ipc`), and `WslBridgeClient`.
+1. **`vaak.exe`** (always-on Windows daemon): `WH_KEYBOARD_LL` hotkey hook (`Right Alt`; keys hard-coded in `vaak-win32/src/hotkey.rs`, only `hotkeys.double_tap_ms` is read from config), warm WASAPI capture, local `whisper-server.exe` (CUDA) + on-demand `llama-server.exe` (Vulkan) or Groq BYOK, single-pass Tier-0 Dictionary, 8 declarative TOML plugin packs, CPU-only **Rune** Tally floating pill (0 VRAM) + tray, named-pipe IPC (`\\.\pipe\vaak-ipc`), and `WslBridgeClient`.
 2. **`vaak-settings.exe`** (on-demand Tauri v2 + React 19 + vendored Gesso UI): Opened from the tray and exits on close; also serves the frameless always-on-top Explain popup (`vaak-settings.exe --answer`).
 3. **`vaak-bridge`** (static Linux `x86_64-unknown-linux-musl` binary in WSL2): Spawned over `wsl.exe --stdio` (resolving `~/.local/bin/vaak-bridge` first) for native `herdr`, `tmux`, `Zellij`, direct PTY, git repo term priming, and Neovim MessagePack-RPC injection.
 
@@ -41,9 +41,11 @@ Read this file first when starting a new coding session on **`vaak`**. It gives 
 ## 3. GitHub Actions CI & Deployment Flow
 
 Every `git push origin main` triggers `.github/workflows/build.yml`, which runs 3 parallel jobs (~6–8 min warm-cached):
-1. **Windows daemon (`vaak.exe`)** — runs `cargo test --workspace` + builds `vaak-windows-x64/vaak.exe` (~30.9 MB).
-2. **Windows settings app (`vaak-settings.exe`)** — runs `pnpm build` + Tauri v2 release build → `vaak-settings-windows-x64/vaak-settings.exe` (~15.5 MB).
-3. **Linux WSL2 bridge (`vaak-bridge`)** — tests `vaak-core` & `vaak-bridge` + builds static musl `vaak-bridge-linux-x64/vaak-bridge` (~1.05 MB).
+1. **Windows daemon (`vaak.exe`)** — runs `cargo test -p vaak-core -p vaak-bridge-proto -p vaak-win32` + builds `vaak-windows-x64/vaak.exe` (~30.9 MB).
+2. **Windows settings app (`vaak-settings.exe`)** — runs `pnpm build` (`tsc -b && vite build`: typecheck + bundle, no tests) + Tauri v2 release build → `vaak-settings-windows-x64/vaak-settings.exe` (~15.5 MB).
+3. **Linux WSL2 bridge (`vaak-bridge`)** — runs `cargo test -p vaak-core -p vaak-bridge-proto -p vaak-bridge` + builds static musl `vaak-bridge-linux-x64/vaak-bridge` (~1.05 MB).
+
+There is no `cargo test --workspace` run. Not tested in CI: `vaak-cli` and `vaak-hud-rune` (no tests; only compiled as part of `vaak.exe`), the settings app's Tauri crate (`apps/vaak-settings/src-tauri`, no tests), and the TypeScript/React app (no test suite; `pnpm build` only typechecks).
 
 ### Standard Build → Download → Verify Commands (WSL bash)
 ```bash

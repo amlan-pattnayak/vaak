@@ -14,7 +14,11 @@ show_app = true
 show_mode = true
 
 [hotkeys]
+# Not configurable yet: the daemon hard-codes Right Alt (dictate), either
+# Shift (structured) and Esc (cancel) in vaak-win32/src/hotkey.rs and
+# ignores primary, structured_modifier and cancel_key.
 primary = "RightAlt"
+# Honored, and applied live on config reload.
 double_tap_ms = 300
 structured_modifier = "Shift"
 cancel_key = "Escape"
@@ -22,7 +26,13 @@ cancel_key = "Escape"
 [audio]
 device = "default"
 lazy_open = true
-vad_threshold = 0.5
+# Speech level (linear RMS of each mono capture block, 0.0-1.0) that counts as
+# "talking" when recording Dictionary voice samples and "Test sentence".
+# Clamped to 0.008-0.03 (main.rs); lower = more sensitive. Not used by
+# ordinary dictation, which records until you release or tap the hotkey.
+vad_threshold = 0.03
+# Not read yet: voice samples stop ~550 ms (Test sentence ~700 ms) after
+# speech ends, hard-coded in main.rs.
 vad_min_silence_ms = 350
 
 [stt]

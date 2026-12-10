@@ -4,14 +4,6 @@ use crate::config::{DictionaryConfig, ModeProfile, ModelTier, VaakConfig};
 use crate::ports::{HudState, TargetContext};
 use crate::tier0::run_tier0;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PipelineState {
-    Idle,
-    Recording,
-    Processing,
-    Injecting,
-}
-
 /// Enforces the `never_auto_execute` safety invariant before injection.
 pub fn effective_auto_send(requested_auto_send: bool, mode: &ModeProfile) -> bool {
     if mode.never_auto_execute {

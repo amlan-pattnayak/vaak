@@ -1,7 +1,7 @@
 # `vaak` — Product Vision, Positioning & Market Strategy
 
 **Tagline:** *The local-first voice layer for developers who live in terminals, coding agents, and desktop apps.*  
-**Status:** Working Alpha on Windows 11 + WSL2 (`vaak.exe`, `vaak-settings.exe`, `vaak-bridge`), architected for Linux and macOS.  
+**Status:** Working Alpha on Windows 11 + WSL2 (`vaak.exe`, `vaak-settings.exe`, `vaak-bridge`). Core logic is OS-agnostic; the daemon is Windows-only today.  
 **Model:** Free & Open-Source · $0/month local-first default · Optional BYOK cloud (Groq).
 
 ---
@@ -118,7 +118,7 @@ Even as a **free, open-source project**, `vaak` has strong organic distribution 
 | :--- | :--- | :--- |
 | **Alpha (Slices A–E)** | Windows 11 + WSL2 daemon (`vaak.exe`), Rune Tally pill, Tauri v2 Settings (`vaak-settings.exe`), 8 declarative plugin packs, selection editing + Explain popup, decoupled dictation vs on-demand AI, multi-sample Voice-Calibrated Dictionary, multi-terminal & `herdr`/`tmux`/`zellij` bridge. | **Shipped & Live-Verified** |
 | **Public Beta** | One-click Windows installer (`winget` / MSI), in-app model downloader (`small.en` / `large-v3-turbo`), one-click WSL bridge installer, multi-monitor pill placement, community plugin gallery. | **Next** |
-| **Cross-OS Expansion** | Native bare-Linux adapter (Wayland/X11 via `vaak-core` traits) and macOS adapter (CoreAudio + CGEvent + Metal Whisper). | **Planned** |
+| **Cross-OS Expansion** | Native bare-Linux adapter (Wayland/X11) and macOS adapter (CoreAudio + CGEvent + Metal Whisper), reusing `vaak-core` logic. Needs the Windows-only daemon loop (`run_daemon`) made portable first. | **Planned** |
 
 ---
 

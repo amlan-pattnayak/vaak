@@ -687,6 +687,10 @@ fn get_plugins() -> Result<Vec<PluginSpec>, String> {
     let root = config_root();
     ensure_default_plugins(&root);
     let reg = PluginRegistry::load_dir(&root.join("plugins")).map_err(|e| e.to_string())?;
+    // Broken pack files are skipped so the rest still show; note them for `tauri dev`.
+    for e in reg.load_errors() {
+        eprintln!("[Plugin] skipped: {e}");
+    }
     Ok(reg.plugins().to_vec())
 }
 
@@ -701,7 +705,14 @@ async fn set_plugin_enabled(id: String, enabled: bool) -> Result<(), String> {
         .iter()
         .find(|p| p.id == id)
         .cloned()
-        .ok_or_else(|| format!("plugin '{id}' not found"))?;
+        .ok_or_else(|| {
+            // The pack may be in a file that failed to load; say why.
+            let mut msg = format!("plugin '{id}' not found");
+            for e in reg.load_errors() {
+                msg.push_str(&format!("\n{e}"));
+            }
+            msg
+        })?;
     spec.enabled = enabled;
     save_plugin(&plugins_dir, &spec).map_err(|e| e.to_string())?;
     notify_reload().await;

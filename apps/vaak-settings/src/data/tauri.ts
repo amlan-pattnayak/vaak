@@ -86,6 +86,7 @@ type RustConfig = {
       enabled: boolean;
       base_url: string;
       model: string;
+      models?: string[];
       account_id?: string;
       gateway_id?: string;
     }
@@ -508,11 +509,13 @@ export function createTauriBridge(): Bridge {
             enabled: boolean;
             base_url: string;
             model: string;
+            models?: string[];
             account_id?: string;
             gateway_id?: string;
             leaves_pc: boolean;
             key_saved: boolean;
             key_end?: string;
+            key_masked?: string;
             gateway_token_saved: boolean;
           }[]
         >("list_providers").catch(() => []),
@@ -524,11 +527,13 @@ export function createTauriBridge(): Bridge {
         enabled: p.enabled,
         baseUrl: p.base_url,
         model: p.model,
+        models: p.models && p.models.length > 0 ? p.models : (p.model ? [p.model] : []),
         accountId: p.account_id,
         gatewayId: p.gateway_id,
         leavesPc: p.leaves_pc,
         keySaved: p.key_saved,
         keyEnd: p.key_end,
+        keyMasked: p.key_masked,
         gatewayTokenSaved: p.gateway_token_saved,
       }));
       return {
@@ -568,6 +573,7 @@ export function createTauriBridge(): Bridge {
           enabled: draft.enabled ?? true,
           base_url: draft.baseUrl,
           model: draft.model,
+          models: draft.models ?? (draft.model ? [draft.model] : []),
           account_id: draft.accountId || null,
           gateway_id: draft.gatewayId || null,
         },

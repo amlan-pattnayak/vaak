@@ -391,18 +391,27 @@ export function createMockBridge(s: Scenario): Bridge {
       const leavesPc = !/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::|\/|$)/i.test(draft.baseUrl || "https://cloud");
       const mockModels = draft.preset === "ollama" ? ["qwen3:4b", "llama3.2:3b"] : [draft.model || "google/gemini-2.5-flash"];
       const prev = d.privacy.providers.find((p) => p.id === draft.id);
+      const rawKey = draft.apiKey?.trim();
+      const masked = rawKey
+        ? `${rawKey.slice(0, rawKey.startsWith("sk-or-") ? 6 : 4)}••••••••${rawKey.slice(-4)}`
+        : prev?.keyMasked;
+      const models = draft.models && draft.models.length > 0
+        ? draft.models
+        : [draft.model || mockModels[0]];
       const next = {
         id: draft.id,
         preset: draft.preset,
         label: draft.label,
         enabled: draft.enabled ?? true,
         baseUrl: draft.baseUrl,
-        model: draft.model || mockModels[0],
+        model: draft.model || models[0],
+        models,
         accountId: draft.accountId,
         gatewayId: draft.gatewayId,
         leavesPc,
-        keySaved: Boolean(draft.apiKey?.trim()) || Boolean(prev?.keySaved),
-        keyEnd: draft.apiKey?.trim() ? draft.apiKey.trim().slice(-4) : prev?.keyEnd,
+        keySaved: Boolean(rawKey) || Boolean(prev?.keySaved),
+        keyEnd: rawKey ? rawKey.slice(-4) : prev?.keyEnd,
+        keyMasked: masked,
         gatewayTokenSaved: Boolean(draft.gatewayToken?.trim()) || Boolean(prev?.gatewayTokenSaved),
       };
       d.privacy.providers = [...d.privacy.providers.filter((p) => p.id !== draft.id), next];

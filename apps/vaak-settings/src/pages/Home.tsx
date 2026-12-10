@@ -175,13 +175,13 @@ export function Home({ go }: { go: (p: PageId, sub?: string) => void }) {
                   name: cloudReady ? `In the cloud, with ${cloudProviders[0]?.label ?? "your provider"}` : "Cloud isn't set up: add a provider in Privacy & cloud" }]}
               onValueChange={(v) => {
                 if (v === "none") {
-                  saveModels({ ...models, cleanup: { ...models.cleanup, provider: "none" } });
+                  saveModels({ ...models, cleanup: { ...models.cleanup, provider: "none", model: undefined } });
                 } else if (v === "local") {
                   const target = models.cleanup.local.state === "ready" ? "local" : (localProviders[0]?.id ?? "local");
-                  saveModels({ ...models, cleanup: { ...models.cleanup, provider: target } });
+                  saveModels({ ...models, cleanup: { ...models.cleanup, provider: target, model: undefined } });
                 } else {
                   const target = cloudProviders[0]?.id ?? "groq";
-                  saveModels({ ...models, cleanup: { ...models.cleanup, provider: target } });
+                  saveModels({ ...models, cleanup: { ...models.cleanup, provider: target, model: undefined } });
                 }
               }} />} />
           <Row icon={Memory} title="Memory in use" sub={<MemoryMeters gpu={status.gpu} memory={status.memory} />}

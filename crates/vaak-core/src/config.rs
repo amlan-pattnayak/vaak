@@ -198,6 +198,9 @@ pub struct ProviderConfig {
     pub base_url: String,
     #[serde(default)]
     pub model: String,
+    /// Saved models pinned under this provider for 1-click switching on Models.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub models: Vec<String>,
     /// Cloudflare Account ID (used by `cloudflare_ai_gateway`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account_id: Option<String>,
@@ -229,10 +232,34 @@ impl ProviderConfig {
     pub fn effective_model(&self) -> String {
         let m = self.model.trim();
         if !m.is_empty() {
-            m.to_string()
-        } else {
-            self.preset.default_model().to_string()
+            return m.to_string();
         }
+        if let Some(first) = self.models.iter().map(|s| s.trim()).find(|s| !s.is_empty()) {
+            return first.to_string();
+        }
+        self.preset.default_model().to_string()
+    }
+
+    /// Returns the deduplicated list of saved models for this provider (backwards-compatible with single `model`).
+    pub fn effective_models(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for m in &self.models {
+            let t = m.trim();
+            if !t.is_empty() && !out.iter().any(|x| x == t) {
+                out.push(t.to_string());
+            }
+        }
+        let primary = self.model.trim();
+        if !primary.is_empty() && !out.iter().any(|x| x == primary) {
+            out.insert(0, primary.to_string());
+        }
+        if out.is_empty() {
+            let def = self.preset.default_model();
+            if !def.is_empty() {
+                out.push(def.to_string());
+            }
+        }
+        out
     }
 
     /// True if requests to this provider leave this PC (drives amber `--vaak-cloud` indicator).
@@ -398,6 +425,7 @@ impl VaakConfig {
                 enabled: true,
                 base_url: self.byok.groq.base_url.clone(),
                 model: self.byok.groq.llm_model.clone(),
+                models: vec![self.byok.groq.llm_model.clone()],
                 account_id: None,
                 gateway_id: None,
             });
@@ -584,6 +612,7 @@ mod tests {
             enabled: true,
             base_url: String::new(),
             model: "openai/gpt-4o-mini".into(),
+            models: Vec::new(),
             account_id: Some("acct123".into()),
             gateway_id: Some("my-gw".into()),
         };
@@ -626,6 +655,7 @@ mod tests {
                 enabled: true,
                 base_url: "http://localhost:11434/v1".into(),
                 model: "qwen3:4b".into(),
+                models: Vec::new(),
                 account_id: None,
                 gateway_id: None,
             },
@@ -655,6 +685,7 @@ mod tests {
                 enabled: true,
                 base_url: String::new(),
                 model: "google/gemini-2.5-flash".into(),
+                models: Vec::new(),
                 account_id: None,
                 gateway_id: None,
             },

@@ -296,11 +296,13 @@ export type ProviderInfo = {
   enabled: boolean;
   baseUrl: string;
   model: string;
+  models: string[];
   accountId?: string;
   gatewayId?: string;
   leavesPc: boolean;
   keySaved: boolean;
   keyEnd?: string;
+  keyMasked?: string;
   gatewayTokenSaved: boolean;
 };
 
@@ -311,6 +313,7 @@ export type ProviderDraft = {
   enabled?: boolean;
   baseUrl: string;
   model: string;
+  models?: string[];
   accountId?: string;
   gatewayId?: string;
   apiKey?: string;

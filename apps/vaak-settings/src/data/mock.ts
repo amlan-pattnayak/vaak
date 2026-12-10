@@ -163,7 +163,7 @@ const MODELS: ModelSettings = {
   idleUnloadMin: 15,
 };
 
-const PRIVACY: PrivacySettings = { speech: "local", groq: { keySaved: false }, keepText: 10, keepAudio: 5 };
+const PRIVACY: PrivacySettings = { speech: "local", groq: { keySaved: false }, providers: [], keepText: 10, keepAudio: 5 };
 const PILL: PillSettings = { position: "bottom", screen: "typing", showApp: true, showMode: true };
 const ABOUT: About = { version: "0.1.0", build: "4dad124", configDir: "%APPDATA%\\vaak", logDir: "%APPDATA%\\vaak\\logs" };
 
@@ -283,11 +283,23 @@ export function createMockBridge(s: Scenario): Bridge {
   const subs = new Set<() => void>();
   const changed = () => setTimeout(() => subs.forEach((f) => f()), 0);
   // Home and the sidebar read clean-up and cloud from status; keep them in step with Models and Privacy
-  const status = (): Status => ({
-    ...d.status,
-    cleanup: { provider: d.models.cleanup.provider, model: d.models.cleanup.provider === "local" ? d.models.cleanup.local.name : undefined },
-    cloud: d.privacy.speech === "groq" || d.models.cleanup.provider === "groq",
-  });
+  const resolveCleanupStatus = (): Status["cleanup"] => {
+    const pid = d.models.cleanup.provider;
+    if (pid === "none") return { provider: "none", leavesPc: false };
+    if (pid === "local") return { provider: "local", model: d.models.cleanup.local.name, providerLabel: d.models.cleanup.local.name, leavesPc: false };
+    const ext = d.privacy.providers.find((p) => p.id === pid);
+    if (ext) return { provider: ext.id, model: d.models.cleanup.model || ext.model, providerLabel: ext.label, leavesPc: ext.leavesPc };
+    if (pid === "groq") return { provider: "groq", model: "llama-3.1-8b-instant", providerLabel: "Groq", leavesPc: true };
+    return { provider: "none", leavesPc: false };
+  };
+  const status = (): Status => {
+    const cleanup = resolveCleanupStatus();
+    return {
+      ...d.status,
+      cleanup,
+      cloud: d.privacy.speech === "groq" || Boolean(cleanup.leavesPc),
+    };
+  };
   return {
     status: () => wait(status()),
     input: () => wait(d.input),
@@ -349,7 +361,7 @@ export function createMockBridge(s: Scenario): Bridge {
     setModels: async (v) => {
       const was = d.models;
       d.models = structuredClone(v);
-      d.status.cleanup = { provider: v.cleanup.provider, model: v.cleanup.provider === "local" ? v.cleanup.local.name : undefined };
+      d.status.cleanup = resolveCleanupStatus();
       // as vaak does: clean-up on this PC loads Qwen (about 1.3 GB), and a new speech model reloads Whisper
       const llm = v.cleanup.provider === "local" ? 1300 : 0;
       if (d.status.gpu) d.status.gpu.parts = [{ label: "vaak", mb: STATUS.gpu!.parts[0].mb + llm }, STATUS.gpu!.parts[1]];
@@ -372,8 +384,46 @@ export function createMockBridge(s: Scenario): Bridge {
       changed();
       return ok ? "ok" : "rejected";
     },
-    forgetGroqKey: async () => { d.privacy.groq = { keySaved: false }; if (d.privacy.speech === "groq") d.privacy.speech = "local";
+    forgetGroqKey: async () => { d.privacy.groq = { keySaved: false }; d.privacy.providers = d.privacy.providers.filter((p) => p.id !== "groq"); if (d.privacy.speech === "groq") d.privacy.speech = "local";
       if (d.models.cleanup.provider === "groq") d.models.cleanup.provider = "none"; changed(); },
+    saveProvider: async (draft) => {
+      await new Promise((r) => setTimeout(r, 400));
+      const leavesPc = !/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::|\/|$)/i.test(draft.baseUrl || "https://cloud");
+      const mockModels = draft.preset === "ollama" ? ["qwen3:4b", "llama3.2:3b"] : [draft.model || "google/gemini-2.5-flash"];
+      const prev = d.privacy.providers.find((p) => p.id === draft.id);
+      const next = {
+        id: draft.id,
+        preset: draft.preset,
+        label: draft.label,
+        enabled: draft.enabled ?? true,
+        baseUrl: draft.baseUrl,
+        model: draft.model || mockModels[0],
+        accountId: draft.accountId,
+        gatewayId: draft.gatewayId,
+        leavesPc,
+        keySaved: Boolean(draft.apiKey?.trim()) || Boolean(prev?.keySaved),
+        keyEnd: draft.apiKey?.trim() ? draft.apiKey.trim().slice(-4) : prev?.keyEnd,
+        gatewayTokenSaved: Boolean(draft.gatewayToken?.trim()) || Boolean(prev?.gatewayTokenSaved),
+      };
+      d.privacy.providers = [...d.privacy.providers.filter((p) => p.id !== draft.id), next];
+      if (draft.id === "groq" && next.keySaved) d.privacy.groq = { keySaved: true, keyEnd: next.keyEnd, checked: "ok" };
+      changed();
+      return { ok: true, models: mockModels };
+    },
+    testProvider: async (id) => {
+      await new Promise((r) => setTimeout(r, 350));
+      const p = d.privacy.providers.find((x) => x.id === id);
+      return p ? { ok: true, models: [p.model || "default"] } : { ok: false, models: [], error: "Provider not found" };
+    },
+    removeProvider: async (id) => {
+      d.privacy.providers = d.privacy.providers.filter((p) => p.id !== id);
+      if (id === "groq") {
+        d.privacy.groq = { keySaved: false };
+        if (d.privacy.speech === "groq") d.privacy.speech = "local";
+      }
+      if (d.models.cleanup.provider === id) d.models.cleanup.provider = "none";
+      changed();
+    },
     pill: () => wait(d.pill),
     setPill: async (v) => { d.pill = { ...v }; changed(); },
     checks: () => wait(checksOf(d.status, d.models, d.dictionary, d.modes, d.input, devices)),

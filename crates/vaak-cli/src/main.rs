@@ -4,7 +4,7 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
-use vaak_core::config::{load_modes, resolve_mode, DictionaryConfig, VaakConfig};
+use vaak_core::config::{load_modes, resolve_mode, DictionaryConfig, ResolvedLlm, VaakConfig};
 use vaak_core::pipeline::{
     effective_auto_send, format_target_badge, is_transform_mode, is_windows_shell_title,
     prepare_cleanup_stage,
@@ -245,14 +245,32 @@ async fn run_test_record(root: &Path) -> Result<()> {
 
     let t_llm = Instant::now();
     let final_text = if run_llm && !tier0_text.is_empty() {
-        if cfg.byok.groq.enabled && cfg.llm.provider == "groq" {
-            sidecars
-                .cleanup_groq(&cfg, &mode.prompt.system, &dict.whisper_prime.terms, &tier0_text)
+        match cfg.resolve_llm() {
+            ResolvedLlm::External {
+                id,
+                provider,
+                model,
+                ..
+            } => match sidecars
+                .cleanup_provider_checked(
+                    &id,
+                    &provider,
+                    &model,
+                    &mode.prompt.system,
+                    &dict.whisper_prime.terms,
+                    &tier0_text,
+                )
                 .await?
-        } else {
-            sidecars
-                .cleanup_text(&mode.prompt.system, &dict.whisper_prime.terms, &tier0_text)
-                .await?
+            {
+                CleanupVerdict::Accepted(text) => text,
+                CleanupVerdict::Rejected { .. } => tier0_text.clone(),
+            },
+            ResolvedLlm::LocalSidecar => {
+                sidecars
+                    .cleanup_text(&mode.prompt.system, &dict.whisper_prime.terms, &tier0_text)
+                    .await?
+            }
+            ResolvedLlm::None => tier0_text.clone(),
         }
     } else {
         tier0_text.clone()
@@ -450,21 +468,37 @@ fn daemon_status(
             state: speech_state.to_string(),
             typical_ms,
         },
-        cleanup: CleanupStatus {
-            provider: cfg.llm.provider.clone(),
-            model: if cfg.llm.provider == "none" {
-                None
-            } else if cfg.llm.provider == "groq" {
-                Some(cfg.byok.groq.llm_model.clone())
-            } else {
-                cfg.llm
+        cleanup: match cfg.resolve_llm() {
+            ResolvedLlm::None => CleanupStatus {
+                provider: "none".to_string(),
+                model: None,
+                provider_label: None,
+                leaves_pc: false,
+            },
+            ResolvedLlm::LocalSidecar => CleanupStatus {
+                provider: "local".to_string(),
+                model: cfg
+                    .llm
                     .local_model
                     .file_name()
                     .and_then(|s| s.to_str())
-                    .map(String::from)
+                    .map(String::from),
+                provider_label: Some("Qwen3 1.7B".to_string()),
+                leaves_pc: false,
+            },
+            ResolvedLlm::External {
+                id,
+                provider,
+                model,
+                leaves_pc,
+            } => CleanupStatus {
+                provider: id,
+                model: Some(model),
+                provider_label: Some(provider.label),
+                leaves_pc,
             },
         },
-        cloud: cfg.byok.groq.enabled && (cfg.stt.provider == "groq" || cfg.llm.provider == "groq"),
+        cloud: cfg.is_any_cloud_active(),
         wsl: if wsl_connected { "connected".to_string() } else { "not-set-up".to_string() },
         gpu,
         memory,
@@ -942,27 +976,17 @@ async fn run_daemon(
                                                 prepare_cleanup_stage(&raw_text, &cfg, &dict, m)
                                                     .unwrap_or((raw_text.clone(), false));
                                             if run_llm && !t0.is_empty() {
-                                                // Same as a live dictation: wake an idle-unloaded
-                                                // llama-server so the mode's clean-up actually runs.
-                                                if cfg.llm.provider == "local" && !sidecars.is_llama_running() {
-                                                    models_loading.store(true, Ordering::Relaxed);
-                                                    if sidecars.ensure_started(&cfg, root).is_ok() {
-                                                        let _ = sidecars.wait_ready(Duration::from_secs(45)).await;
-                                                    }
-                                                }
-                                                if cfg.byok.groq.enabled && cfg.llm.provider == "groq" {
-                                                    sidecars
-                                                        .cleanup_groq(
-                                                            &cfg,
-                                                            &m.prompt.system,
-                                                            &dict.whisper_prime.terms,
-                                                            &t0,
-                                                        )
-                                                        .await
-                                                        .unwrap_or(t0)
-                                                } else {
-                                                    match sidecars
-                                                        .cleanup_text_checked(
+                                                match cfg.resolve_llm() {
+                                                    ResolvedLlm::External {
+                                                        id,
+                                                        provider,
+                                                        model,
+                                                        ..
+                                                    } => match sidecars
+                                                        .cleanup_provider_checked(
+                                                            &id,
+                                                            &provider,
+                                                            &model,
                                                             &m.prompt.system,
                                                             &dict.whisper_prime.terms,
                                                             &t0,
@@ -972,13 +996,42 @@ async fn run_daemon(
                                                         Ok(CleanupVerdict::Accepted(text)) => text,
                                                         Ok(CleanupVerdict::Rejected { reason }) => {
                                                             println!(
-                                                                "[LLM]  replay {} output rejected ({reason}); using the spoken words",
-                                                                m.label
+                                                                "[LLM]  replay {} ({}) output rejected ({reason}); using the spoken words",
+                                                                m.label, provider.label
                                                             );
                                                             t0
                                                         }
                                                         Err(_) => t0,
+                                                    },
+                                                    ResolvedLlm::LocalSidecar => {
+                                                        // Same as a live dictation: wake an idle-unloaded
+                                                        // llama-server so the mode's clean-up actually runs.
+                                                        if !sidecars.is_llama_running() {
+                                                            models_loading.store(true, Ordering::Relaxed);
+                                                            if sidecars.ensure_started(&cfg, root).is_ok() {
+                                                                let _ = sidecars.wait_ready(Duration::from_secs(45)).await;
+                                                            }
+                                                        }
+                                                        match sidecars
+                                                            .cleanup_text_checked(
+                                                                &m.prompt.system,
+                                                                &dict.whisper_prime.terms,
+                                                                &t0,
+                                                            )
+                                                            .await
+                                                        {
+                                                            Ok(CleanupVerdict::Accepted(text)) => text,
+                                                            Ok(CleanupVerdict::Rejected { reason }) => {
+                                                                println!(
+                                                                    "[LLM]  replay {} output rejected ({reason}); using the spoken words",
+                                                                    m.label
+                                                                );
+                                                                t0
+                                                            }
+                                                            Err(_) => t0,
+                                                        }
                                                     }
+                                                    ResolvedLlm::None => t0,
                                                 }
                                             } else {
                                                 t0
@@ -1467,8 +1520,7 @@ async fn run_daemon(
                             .as_ref()
                             .map(|p| (p.llm_transform_step().is_some(), p.needs_selection()))
                             .unwrap_or((false, false));
-                        let llm_on = (cfg.byok.groq.enabled && cfg.llm.provider == "groq")
-                            || cfg.llm.provider == "local";
+                        let llm_on = !matches!(cfg.resolve_llm(), ResolvedLlm::None);
                         let mut selection = String::new();
                         if is_ai_action {
                             if needs_selection {
@@ -1534,9 +1586,8 @@ async fn run_daemon(
 
                         if let Some(plan) = plugin_plan {
                             if let Some((sys_prompt, output_mode)) = plan.llm_transform_step() {
-                                let use_groq = cfg.byok.groq.enabled && cfg.llm.provider == "groq";
-                                let use_local = cfg.llm.provider == "local";
-                                if !use_groq && !use_local {
+                                let resolved_llm = cfg.resolve_llm();
+                                if matches!(resolved_llm, ResolvedLlm::None) {
                                     // Only reached with text selected: never paste the spoken
                                     // command over the user's selection.
                                     println!("[EDIT] skipped — Clean-up LLM is off in Models.");
@@ -1550,11 +1601,16 @@ async fn run_daemon(
                                     });
                                     continue;
                                 }
+                                let cloud_active = matches!(
+                                    resolved_llm,
+                                    ResolvedLlm::External { leaves_pc: true, .. }
+                                );
+                                let use_local = matches!(resolved_llm, ResolvedLlm::LocalSidecar);
 
                                 hud.set_state(HudState::Processing {
                                     target_badge: plan.action_label.clone(),
                                     mode_badge: "EDIT".to_string(),
-                                    cloud_active: use_groq,
+                                    cloud_active,
                                 });
 
                                 let user_input = vaak_core::plugins::build_transform_user_prompt(
@@ -1588,14 +1644,23 @@ async fn run_daemon(
                                     });
                                 }
                                 let t_llm = Instant::now();
-                                let llm_res = if use_groq {
-                                    sidecars
-                                        .transform_groq(&cfg, sys_prompt, &user_input)
-                                        .await
-                                } else {
-                                    sidecars
-                                        .transform_text(sys_prompt, &user_input)
-                                        .await
+                                let llm_res = match resolved_llm {
+                                    ResolvedLlm::External {
+                                        id,
+                                        provider,
+                                        model,
+                                        ..
+                                    } => {
+                                        sidecars
+                                            .transform_provider(&id, &provider, &model, sys_prompt, &user_input)
+                                            .await
+                                    }
+                                    ResolvedLlm::LocalSidecar => {
+                                        sidecars
+                                            .transform_text(sys_prompt, &user_input)
+                                            .await
+                                    }
+                                    ResolvedLlm::None => unreachable!(),
                                 };
                                 let llm_ms = t_llm.elapsed().as_millis();
 
@@ -1803,30 +1868,40 @@ async fn run_daemon(
                         // to the spoken words, so the pill can say so instead of a silent paste.
                         let mut transform_failed: Option<String> = None;
                         let final_text = if run_llm {
-                            if cfg.llm.provider == "local" && !sidecars.is_llama_running() {
-                                models_loading.store(true, Ordering::Relaxed);
-                                if sidecars.ensure_started(&cfg, root).is_ok() {
-                                    let _ = sidecars.wait_ready(Duration::from_secs(45)).await;
+                            let llm_res = match cfg.resolve_llm() {
+                                ResolvedLlm::External {
+                                    id,
+                                    provider,
+                                    model,
+                                    ..
+                                } => {
+                                    sidecars
+                                        .cleanup_provider_checked(
+                                            &id,
+                                            &provider,
+                                            &model,
+                                            &mode.prompt.system,
+                                            &dict.whisper_prime.terms,
+                                            &tier0_text,
+                                        )
+                                        .await
                                 }
-                            }
-                            let llm_res = if cfg.byok.groq.enabled && cfg.llm.provider == "groq" {
-                                sidecars
-                                    .cleanup_groq(
-                                        &cfg,
-                                        &mode.prompt.system,
-                                        &dict.whisper_prime.terms,
-                                        &tier0_text,
-                                    )
-                                    .await
-                                    .map(CleanupVerdict::Accepted)
-                            } else {
-                                sidecars
-                                    .cleanup_text_checked(
-                                        &mode.prompt.system,
-                                        &dict.whisper_prime.terms,
-                                        &tier0_text,
-                                    )
-                                    .await
+                                ResolvedLlm::LocalSidecar => {
+                                    if !sidecars.is_llama_running() {
+                                        models_loading.store(true, Ordering::Relaxed);
+                                        if sidecars.ensure_started(&cfg, root).is_ok() {
+                                            let _ = sidecars.wait_ready(Duration::from_secs(45)).await;
+                                        }
+                                    }
+                                    sidecars
+                                        .cleanup_text_checked(
+                                            &mode.prompt.system,
+                                            &dict.whisper_prime.terms,
+                                            &tier0_text,
+                                        )
+                                        .await
+                                }
+                                ResolvedLlm::None => Ok(CleanupVerdict::Accepted(tier0_text.clone())),
                             };
                             match llm_res {
                                 Ok(CleanupVerdict::Accepted(cleaned)) if !cleaned.is_empty() => cleaned,

@@ -8,10 +8,10 @@ use std::os::windows::process::CommandExt;
 use anyhow::{anyhow, Context, Result};
 use regex::Regex;
 use reqwest::multipart::{Form, Part};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::config::VaakConfig;
+use crate::config::{ProviderConfig, ProviderPreset, VaakConfig};
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -19,8 +19,8 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const KEYRING_SERVICE: &str = "vaak";
 const KEYRING_GROQ_USER: &str = "groq_api_key";
 
-pub fn get_groq_api_key() -> Result<Option<String>> {
-    let entry = keyring::Entry::new(KEYRING_SERVICE, KEYRING_GROQ_USER)?;
+fn keyring_get(user: &str) -> Result<Option<String>> {
+    let entry = keyring::Entry::new(KEYRING_SERVICE, user)?;
     match entry.get_password() {
         Ok(k) if !k.trim().is_empty() => Ok(Some(k)),
         Ok(_) => Ok(None),
@@ -29,19 +29,69 @@ pub fn get_groq_api_key() -> Result<Option<String>> {
     }
 }
 
-pub fn set_groq_api_key(key: &str) -> Result<()> {
-    let entry = keyring::Entry::new(KEYRING_SERVICE, KEYRING_GROQ_USER)?;
+fn keyring_set(user: &str, value: &str) -> Result<()> {
+    let entry = keyring::Entry::new(KEYRING_SERVICE, user)?;
     entry
-        .set_password(key.trim())
+        .set_password(value.trim())
         .map_err(|e| anyhow!("keyring write failed: {e}"))
 }
 
-pub fn delete_groq_api_key() -> Result<()> {
-    let entry = keyring::Entry::new(KEYRING_SERVICE, KEYRING_GROQ_USER)?;
+fn keyring_delete(user: &str) -> Result<()> {
+    let entry = keyring::Entry::new(KEYRING_SERVICE, user)?;
     match entry.delete_credential() {
         Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
         Err(e) => Err(anyhow!("keyring delete failed: {e}")),
     }
+}
+
+pub fn get_provider_api_key(id: &str) -> Result<Option<String>> {
+    if let Some(k) = keyring_get(&format!("provider:{id}:api_key"))? {
+        return Ok(Some(k));
+    }
+    if id == "groq" {
+        return keyring_get(KEYRING_GROQ_USER);
+    }
+    Ok(None)
+}
+
+pub fn set_provider_api_key(id: &str, key: &str) -> Result<()> {
+    keyring_set(&format!("provider:{id}:api_key"), key)?;
+    if id == "groq" {
+        let _ = keyring_set(KEYRING_GROQ_USER, key);
+    }
+    Ok(())
+}
+
+pub fn delete_provider_api_key(id: &str) -> Result<()> {
+    keyring_delete(&format!("provider:{id}:api_key"))?;
+    if id == "groq" {
+        let _ = keyring_delete(KEYRING_GROQ_USER);
+    }
+    Ok(())
+}
+
+pub fn get_provider_gateway_token(id: &str) -> Result<Option<String>> {
+    keyring_get(&format!("provider:{id}:gateway_token"))
+}
+
+pub fn set_provider_gateway_token(id: &str, token: &str) -> Result<()> {
+    keyring_set(&format!("provider:{id}:gateway_token"), token)
+}
+
+pub fn delete_provider_gateway_token(id: &str) -> Result<()> {
+    keyring_delete(&format!("provider:{id}:gateway_token"))
+}
+
+pub fn get_groq_api_key() -> Result<Option<String>> {
+    get_provider_api_key("groq")
+}
+
+pub fn set_groq_api_key(key: &str) -> Result<()> {
+    set_provider_api_key("groq", key)
+}
+
+pub fn delete_groq_api_key() -> Result<()> {
+    delete_provider_api_key("groq")
 }
 
 /// Verifies a Groq API key with a lightweight GET `/models` request.
@@ -57,6 +107,247 @@ pub async fn verify_groq_key(key: &str, base_url: &str) -> bool {
     match client.get(&url).bearer_auth(key.trim()).send().await {
         Ok(resp) => resp.status().is_success(),
         Err(_) => false,
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProviderCheckResult {
+    pub ok: bool,
+    pub models: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+fn apply_provider_headers(
+    mut req: reqwest::RequestBuilder,
+    provider: &ProviderConfig,
+    api_key: Option<&str>,
+    gateway_token: Option<&str>,
+) -> reqwest::RequestBuilder {
+    let key = api_key.map(str::trim).filter(|s| !s.is_empty());
+    let gw_tok = gateway_token.map(str::trim).filter(|s| !s.is_empty());
+    if let Some(k) = key {
+        req = req.bearer_auth(k);
+    }
+    match provider.preset {
+        ProviderPreset::Openrouter => {
+            req = req
+                .header("HTTP-Referer", "https://github.com/amlan-pattnayak/vaak")
+                .header("X-Title", "vaak");
+        }
+        ProviderPreset::CloudflareAiGateway => {
+            if let Some(gw) = provider
+                .gateway_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                req = req.header("cf-aig-gateway-id", gw);
+            }
+            // Authenticated gateways expect `cf-aig-authorization: Bearer <token>`.
+            // In Unified Billing / CF-stored BYOK mode the user provides only one CF token (`api_key`);
+            // in dual-key BYOK mode `gateway_token` carries the CF token while `api_key` is upstream.
+            if let Some(tok) = gw_tok.or(key) {
+                req = req.header("cf-aig-authorization", format!("Bearer {tok}"));
+            }
+        }
+        _ => {}
+    }
+    req
+}
+
+pub fn build_provider_chat_body(
+    provider: &ProviderConfig,
+    model: &str,
+    system_prompt: &str,
+    user_content: &str,
+    max_tokens: usize,
+    temperature: f64,
+) -> serde_json::Value {
+    let mut body = json!({
+        "model": model,
+        "messages": [
+            { "role": "system", "content": system_prompt },
+            { "role": "user", "content": user_content }
+        ],
+        "temperature": temperature,
+        "max_tokens": max_tokens
+    });
+    if let Some(obj) = body.as_object_mut() {
+        match provider.preset {
+            ProviderPreset::Openrouter => {
+                obj.insert(
+                    "reasoning".to_string(),
+                    json!({ "effort": "none", "exclude": true }),
+                );
+            }
+            ProviderPreset::Ollama | ProviderPreset::OllamaCloud => {
+                obj.insert("reasoning_effort".to_string(), json!("none"));
+            }
+            _ => {}
+        }
+    }
+    body
+}
+
+pub fn parse_models_response(body: &str) -> Vec<String> {
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(body) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    if let Some(arr) = val.get("data").and_then(|v| v.as_array()) {
+        for item in arr {
+            if let Some(id) = item.get("id").and_then(|v| v.as_str()) {
+                if !id.trim().is_empty() {
+                    out.push(id.trim().to_string());
+                }
+            }
+        }
+    } else if let Some(arr) = val.get("models").and_then(|v| v.as_array()) {
+        for item in arr {
+            if let Some(name) = item
+                .get("name")
+                .or_else(|| item.get("id"))
+                .and_then(|v| v.as_str())
+            {
+                if !name.trim().is_empty() {
+                    out.push(name.trim().to_string());
+                }
+            }
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+async fn probe_chat_completion(
+    client: &reqwest::Client,
+    provider: &ProviderConfig,
+    api_key: Option<&str>,
+    gateway_token: Option<&str>,
+) -> ProviderCheckResult {
+    let base_url = provider.effective_base_url();
+    let model = provider.effective_model();
+    if model.is_empty() {
+        return ProviderCheckResult {
+            ok: false,
+            models: Vec::new(),
+            error: Some("Enter a model ID to test this provider.".to_string()),
+        };
+    }
+    let url = format!("{base_url}/chat/completions");
+    let body = build_provider_chat_body(provider, &model, "Reply with ok.", "hi", 4, 0.0);
+    let req = apply_provider_headers(client.post(&url).json(&body), provider, api_key, gateway_token);
+    match req.send().await {
+        Ok(resp) if resp.status().is_success() => ProviderCheckResult {
+            ok: true,
+            models: vec![model],
+            error: None,
+        },
+        Ok(resp) => {
+            let status = resp.status();
+            let txt = resp.text().await.unwrap_or_default();
+            let brief: String = txt.chars().take(180).collect();
+            ProviderCheckResult {
+                ok: false,
+                models: Vec::new(),
+                error: Some(format!("HTTP {status}: {brief}")),
+            }
+        }
+        Err(e) => ProviderCheckResult {
+            ok: false,
+            models: Vec::new(),
+            error: Some(format!("Could not reach server: {e}")),
+        },
+    }
+}
+
+/// Verifies a provider configuration and discovers available models when supported.
+pub async fn check_provider(
+    provider: &ProviderConfig,
+    api_key: Option<&str>,
+    gateway_token: Option<&str>,
+) -> ProviderCheckResult {
+    let base_url = provider.effective_base_url();
+    if base_url.is_empty() {
+        let msg = if provider.preset == ProviderPreset::CloudflareAiGateway {
+            "Enter your Cloudflare Account ID (or a custom Gateway URL)."
+        } else {
+            "Enter a server address."
+        };
+        return ProviderCheckResult {
+            ok: false,
+            models: Vec::new(),
+            error: Some(msg.to_string()),
+        };
+    }
+    if provider.preset == ProviderPreset::CloudflareAiGateway
+        && provider.base_url.trim().is_empty()
+        && provider
+            .gateway_id
+            .as_deref()
+            .map(str::trim)
+            .unwrap_or("")
+            .is_empty()
+    {
+        return ProviderCheckResult {
+            ok: false,
+            models: Vec::new(),
+            error: Some("Enter your Cloudflare Gateway ID.".to_string()),
+        };
+    }
+
+    let client = match reqwest::Client::builder()
+        .timeout(Duration::from_secs(12))
+        .build()
+    {
+        Ok(c) => c,
+        Err(e) => {
+            return ProviderCheckResult {
+                ok: false,
+                models: Vec::new(),
+                error: Some(e.to_string()),
+            };
+        }
+    };
+
+    // Cloudflare AI Gateway has no unified /models catalog — probe chat/completions directly.
+    if provider.preset == ProviderPreset::CloudflareAiGateway {
+        return probe_chat_completion(&client, provider, api_key, gateway_token).await;
+    }
+
+    let url = format!("{base_url}/models");
+    let req = apply_provider_headers(client.get(&url), provider, api_key, gateway_token);
+    match req.send().await {
+        Ok(resp) if resp.status().is_success() => {
+            let txt = resp.text().await.unwrap_or_default();
+            let models = parse_models_response(&txt);
+            ProviderCheckResult {
+                ok: true,
+                models,
+                error: None,
+            }
+        }
+        Ok(resp) if resp.status().as_u16() == 404 || resp.status().as_u16() == 405 => {
+            // Some OpenAI-compatible proxies omit /models; fall back to a minimal chat probe.
+            probe_chat_completion(&client, provider, api_key, gateway_token).await
+        }
+        Ok(resp) => {
+            let status = resp.status();
+            let txt = resp.text().await.unwrap_or_default();
+            let brief: String = txt.chars().take(180).collect();
+            ProviderCheckResult {
+                ok: false,
+                models: Vec::new(),
+                error: Some(format!("HTTP {status}: {brief}")),
+            }
+        }
+        Err(e) => ProviderCheckResult {
+            ok: false,
+            models: Vec::new(),
+            error: Some(format!("Could not reach server: {e}")),
+        },
     }
 }
 
@@ -641,6 +932,144 @@ impl SidecarManager {
             .unwrap_or_else(|| raw_text.to_string());
         Ok(text)
     }
+
+    /// Runs dictation clean-up against any configured OpenAI-compatible provider (OpenRouter,
+    /// Cloudflare AI Gateway, Ollama, Ollama Cloud, Groq, OpenAI, Custom, etc.) and validates
+    /// the result with `judge_cleanup`.
+    pub async fn cleanup_provider_checked(
+        &self,
+        id: &str,
+        provider: &ProviderConfig,
+        model: &str,
+        system_prompt: &str,
+        vocab_terms: &[String],
+        raw_text: &str,
+    ) -> Result<CleanupVerdict> {
+        let base_url = provider.effective_base_url();
+        if base_url.is_empty() {
+            return Err(anyhow!("provider '{id}' has no server address configured"));
+        }
+        let api_key = get_provider_api_key(id)?;
+        if provider.preset.requires_api_key() && api_key.is_none() {
+            return Err(anyhow!(
+                "API key for '{}' not found in Windows Credential Manager",
+                provider.label
+            ));
+        }
+        let gateway_token = get_provider_gateway_token(id)?;
+
+        let full_system = if vocab_terms.is_empty() {
+            format!("{system_prompt} Output ONLY the cleaned text with no extra words, quotes, or commentary.")
+        } else {
+            format!(
+                "{system_prompt}\nPreferred spelling for technical terms (only use if spoken): {}.\nOutput ONLY the cleaned text with no extra words, quotes, or commentary.",
+                vocab_terms.join(", ")
+            )
+        };
+
+        let url = format!("{base_url}/chat/completions");
+        let body = build_provider_chat_body(provider, model, &full_system, raw_text, 512, 0.1);
+        let req = apply_provider_headers(
+            self.client.post(&url).json(&body),
+            provider,
+            api_key.as_deref(),
+            gateway_token.as_deref(),
+        );
+        let resp = req
+            .send()
+            .await
+            .with_context(|| format!("{} LLM request failed ({url})", provider.label))?;
+
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let err_body = resp.text().await.unwrap_or_default();
+            return Err(anyhow!("{} LLM returned {status}: {err_body}", provider.label));
+        }
+
+        #[derive(Deserialize)]
+        struct Msg {
+            #[serde(default)]
+            content: Option<String>,
+        }
+        #[derive(Deserialize)]
+        struct Choice {
+            message: Msg,
+        }
+        #[derive(Deserialize)]
+        struct Resp {
+            choices: Vec<Choice>,
+        }
+        let parsed: Resp = resp.json().await?;
+        let raw_content = parsed
+            .choices
+            .first()
+            .and_then(|c| c.message.content.as_deref())
+            .unwrap_or(raw_text);
+        Ok(judge_cleanup(raw_text, raw_content))
+    }
+
+    /// Runs an on-demand selection edit / transform against any configured OpenAI-compatible provider.
+    pub async fn transform_provider(
+        &self,
+        id: &str,
+        provider: &ProviderConfig,
+        model: &str,
+        system_prompt: &str,
+        user_content: &str,
+    ) -> Result<String> {
+        let base_url = provider.effective_base_url();
+        if base_url.is_empty() {
+            return Err(anyhow!("provider '{id}' has no server address configured"));
+        }
+        let api_key = get_provider_api_key(id)?;
+        if provider.preset.requires_api_key() && api_key.is_none() {
+            return Err(anyhow!(
+                "API key for '{}' not found in Windows Credential Manager",
+                provider.label
+            ));
+        }
+        let gateway_token = get_provider_gateway_token(id)?;
+
+        let url = format!("{base_url}/chat/completions");
+        let body = build_provider_chat_body(provider, model, system_prompt, user_content, 1024, 0.1);
+        let req = apply_provider_headers(
+            self.client.post(&url).json(&body),
+            provider,
+            api_key.as_deref(),
+            gateway_token.as_deref(),
+        );
+        let resp = req
+            .send()
+            .await
+            .with_context(|| format!("{} LLM request failed ({url})", provider.label))?;
+
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let err_body = resp.text().await.unwrap_or_default();
+            return Err(anyhow!("{} LLM returned {status}: {err_body}", provider.label));
+        }
+
+        #[derive(Deserialize)]
+        struct Msg {
+            #[serde(default)]
+            content: Option<String>,
+        }
+        #[derive(Deserialize)]
+        struct Choice {
+            message: Msg,
+        }
+        #[derive(Deserialize)]
+        struct Resp {
+            choices: Vec<Choice>,
+        }
+        let parsed: Resp = resp.json().await?;
+        let raw_content = parsed
+            .choices
+            .first()
+            .and_then(|c| c.message.content.as_deref())
+            .unwrap_or("");
+        Ok(strip_think_tags(raw_content).trim().to_string())
+    }
 }
 
 impl Drop for SidecarManager {
@@ -834,5 +1263,56 @@ mod tests {
         let raw = "List all files including hidden ones sorted by size.";
         let out = "ls -S --time-style=long-iso | awk '{print $5}'";
         assert_eq!(judge_cleanup(raw, out), CleanupVerdict::Accepted(out.to_string()));
+    }
+
+    #[test]
+    fn provider_chat_body_sets_thinking_suppression_only_where_supported() {
+        let or = ProviderConfig {
+            preset: ProviderPreset::Openrouter,
+            label: "OpenRouter".into(),
+            enabled: true,
+            base_url: String::new(),
+            model: "google/gemini-2.5-flash".into(),
+            account_id: None,
+            gateway_id: None,
+        };
+        let or_body = build_provider_chat_body(&or, "google/gemini-2.5-flash", "sys", "hi", 256, 0.1);
+        assert_eq!(or_body["reasoning"]["effort"], "none");
+        assert_eq!(or_body["reasoning"]["exclude"], true);
+
+        let ol = ProviderConfig {
+            preset: ProviderPreset::Ollama,
+            label: "Ollama".into(),
+            enabled: true,
+            base_url: "http://localhost:11434/v1".into(),
+            model: "qwen3:4b".into(),
+            account_id: None,
+            gateway_id: None,
+        };
+        let ol_body = build_provider_chat_body(&ol, "qwen3:4b", "sys", "hi", 256, 0.1);
+        assert_eq!(ol_body["reasoning_effort"], "none");
+        assert!(ol_body.get("reasoning").is_none());
+
+        let cf = ProviderConfig {
+            preset: ProviderPreset::CloudflareAiGateway,
+            label: "Cloudflare".into(),
+            enabled: true,
+            base_url: String::new(),
+            model: "openai/gpt-4o-mini".into(),
+            account_id: Some("acct".into()),
+            gateway_id: Some("gw".into()),
+        };
+        let cf_body = build_provider_chat_body(&cf, "openai/gpt-4o-mini", "sys", "hi", 256, 0.1);
+        assert!(cf_body.get("reasoning").is_none());
+        assert!(cf_body.get("reasoning_effort").is_none());
+    }
+
+    #[test]
+    fn parses_openai_and_ollama_model_lists() {
+        let openai_json = r#"{"data":[{"id":"z-model"},{"id":"a-model"},{"id":"a-model"}]}"#;
+        assert_eq!(parse_models_response(openai_json), vec!["a-model", "z-model"]);
+
+        let ollama_json = r#"{"models":[{"name":"qwen3:4b"},{"name":"llama3.2:3b"}]}"#;
+        assert_eq!(parse_models_response(ollama_json), vec!["llama3.2:3b", "qwen3:4b"]);
     }
 }

@@ -1,6 +1,6 @@
 // Models: what turns speech into text, what tidies it, and the graphics memory they use. A model is chosen by its
-// row (radio); one that isn't downloaded offers Download in its row instead. Groq is the one cloud choice and is
-// always marked in the cloud colour; it needs a key from Privacy & cloud first.
+// row (radio); one that isn't downloaded offers Download in its row instead. Cloud providers are always marked in
+// the cloud colour; local servers like Ollama stay in ink because nothing leaves this PC.
 import { useRef, useState } from "react";
 import { ArrowRight, ChevronDown, Cpu, Download, Gauge, Languages, Scissors, SlidersHorizontal, Sparkles, Timer, WandSparkles, Memory } from "@/components/icons";
 import { useBridge, type ModelFile, type ModelSettings, englishOnly } from "@/data";
@@ -35,6 +35,12 @@ export function Models({ go }: { go: (p: PageId) => void }) {
   const advancedSummary = m.cleanup.skipUnderWords
     ? `Skip ≤ ${m.cleanup.skipUnderWords} words`
     : "Clean-up all";
+
+  const localProviders = privacy.providers.filter((p) => p.enabled && !p.leavesPc);
+  const cloudProviders = privacy.providers.filter((p) => p.enabled && p.leavesPc);
+  const activeExt = privacy.providers.find((p) => p.id === m.cleanup.provider);
+  const activeIsCloud = activeExt ? activeExt.leavesPc : m.cleanup.provider === "groq";
+
   // mock-up: a download finishes after a moment (the real one reports progress over the pipe)
   const download = (id: string) => {
     const mark = (state: ModelFile["state"]) => (o: ModelFile) => (o.id === id ? { ...o, state } : o);
@@ -45,9 +51,9 @@ export function Models({ go }: { go: (p: PageId) => void }) {
 
   return (
     <>
-      <PageHeader title="Models" sub="What turns your speech into text, and what tidies the text afterwards. Both run on this PC unless a choice says Groq." />
+      <PageHeader title="Models" sub="What turns your speech into text, and what tidies the text afterwards. Everything stays on this PC unless you choose a cloud provider." />
 
-      <Group label="Active stack" note="Speech to text, then clean-up. A green dot means ready; a hollow one means not yet. The last figure is the graphics memory both use together.">
+      <Group label="Active stack" note="Speech to text, then clean-up. A green dot means ready on this PC; amber means cloud; hollow means off or not yet ready. The last figure is graphics memory.">
         <div className="pipeline-strip" role="list" aria-label="Active model stack">
           <span className="pipeline-step">
             <span className={chosen.state === "ready" ? "status-dot-ok" : "status-dot-off"} aria-hidden />
@@ -57,14 +63,29 @@ export function Models({ go }: { go: (p: PageId) => void }) {
           </span>
           <ArrowRight className="size-3.5 text-subtle-foreground" aria-hidden weight="bold" />
           <span className="pipeline-step">
-            <span className={m.cleanup.provider === "groq" ? "status-dot-cloud" : m.cleanup.provider === "local" && m.cleanup.local.state === "ready" ? "status-dot-ok" : "status-dot-off"} aria-hidden />
+            <span
+              className={
+                activeIsCloud
+                  ? "status-dot-cloud"
+                  : m.cleanup.provider === "none"
+                    ? "status-dot-off"
+                    : m.cleanup.provider === "local"
+                      ? (m.cleanup.local.state === "ready" ? "status-dot-ok" : "status-dot-off")
+                      : "status-dot-ok"
+              }
+              aria-hidden
+            />
             <Sparkles className="size-3.5 text-muted-foreground" weight="bold" />
             <span className="pipeline-val">
               {m.cleanup.provider === "none"
                 ? "AI off"
-                : m.cleanup.provider === "groq"
-                  ? <span className="text-cloud">Groq · Llama 3.1 8B</span>
-                  : m.cleanup.local.name}
+                : m.cleanup.provider === "local"
+                  ? m.cleanup.local.name
+                  : activeExt
+                    ? (activeExt.leavesPc
+                      ? <span className="text-cloud">{activeExt.label}{activeExt.model ? ` · ${activeExt.model}` : ""}</span>
+                      : `${activeExt.label}${activeExt.model ? ` · ${activeExt.model}` : ""}`)
+                    : <span className="text-cloud">{status.cleanup.providerLabel ?? m.cleanup.provider}{status.cleanup.model ? ` · ${status.cleanup.model}` : ""}</span>}
             </span>
             {m.cleanup.provider !== "none" && (
               <span className="hw-chip">{m.cleanup.applyToDictation ? "All dictation" : "On-demand"}</span>
@@ -121,8 +142,12 @@ export function Models({ go }: { go: (p: PageId) => void }) {
         label="AI model (edits & clean-up)"
         note="Powers on-demand actions (selection editing like “make this concise” / “explain this”, Right Alt + Shift Structured prompts, and Shell mode). Everyday dictation stays pure Whisper + Dictionary unless you opt in below."
       >
-        <RadioGroup value={m.cleanup.provider} onValueChange={(v) => save({ ...m, cleanup: { ...m.cleanup, provider: v as ModelSettings["cleanup"]["provider"] } })}
-          className="gap-0" aria-label="AI model">
+        <RadioGroup
+          value={m.cleanup.provider}
+          onValueChange={(v) => save({ ...m, cleanup: { ...m.cleanup, provider: v as string, model: undefined } })}
+          className="gap-0"
+          aria-label="AI model"
+        >
           <label className="row radio-row">
             <RadioGroupItem value="none" aria-label="Off" />
             <span className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -142,14 +167,55 @@ export function Models({ go }: { go: (p: PageId) => void }) {
               timers.current.push(window.setTimeout(() => save({ ...m, cleanup: { ...m.cleanup, local: { ...m.cleanup.local, state: "ready" } } }), 2400));
             }} />
           </label>
-          <label className="row radio-row" data-disabled={!privacy.groq.keySaved || undefined}>
-            <RadioGroupItem value="groq" disabled={!privacy.groq.keySaved} aria-label="Groq" />
-            <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-              <span className="row-title"><span className="text-cloud">Groq</span> · Llama 3.1 8B</span>
-              <span className="row-sub">{privacy.groq.keySaved ? "Sharper & faster for selection edits and structured prompts, using your key. Frees local graphics memory." : "Needs your Groq key first. Your text would go to Groq for edits and structured modes."}</span>
-            </span>
-            {!privacy.groq.keySaved && <Button variant="outline" size="sm" onClick={() => go("privacy")}>Add a key</Button>}
-          </label>
+
+          {localProviders.map((prov) => (
+            <label key={prov.id} className="row radio-row">
+              <RadioGroupItem value={prov.id} aria-label={prov.label} />
+              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <span className="row-title">
+                  On this PC · {prov.label}
+                  {prov.model && <span className="font-mono text-xs text-muted-foreground"> · {prov.model}</span>}
+                </span>
+                <span className="row-sub">
+                  Runs on this PC at <span className="font-mono">{prov.baseUrl}</span>. Managed by {prov.label}, not vaak's idle timer.
+                </span>
+              </span>
+              <Button type="button" variant="ghost" size="sm" onClick={(e) => { e.preventDefault(); go("privacy"); }}>
+                Configure
+              </Button>
+            </label>
+          ))}
+
+          {cloudProviders.map((prov) => (
+            <label key={prov.id} className="row radio-row">
+              <RadioGroupItem value={prov.id} aria-label={prov.label} />
+              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <span className="row-title">
+                  <span className="text-cloud">{prov.label}</span>
+                  {prov.model && <span className="font-mono text-xs text-muted-foreground"> · {prov.model}</span>}
+                </span>
+                <span className="row-sub">
+                  In the cloud, using your key. Frees local graphics memory.
+                </span>
+              </span>
+              <Button type="button" variant="ghost" size="sm" onClick={(e) => { e.preventDefault(); go("privacy"); }}>
+                Configure
+              </Button>
+            </label>
+          ))}
+
+          {cloudProviders.length === 0 && (
+            <label className="row radio-row" data-disabled="true">
+              <RadioGroupItem value="__cloud_unconfigured" disabled aria-label="Cloud" />
+              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <span className="row-title"><span className="text-cloud">Cloud</span></span>
+                <span className="row-sub">Add OpenRouter, Cloudflare AI Gateway, Groq, Ollama Cloud, or another provider in Privacy &amp; cloud first.</span>
+              </span>
+              <Button type="button" variant="outline" size="sm" onClick={(e) => { e.preventDefault(); go("privacy"); }}>
+                Set up
+              </Button>
+            </label>
+          )}
         </RadioGroup>
         {m.cleanup.provider !== "none" && (
           <Row

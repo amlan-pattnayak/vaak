@@ -15,7 +15,8 @@ import { cn } from "@/lib/utils";
 export type PillProps = {
   variant: "tally" | "headline";
   shape?: "capsule" | "r16";
-  phase: Exclude<Phase, "ready"> | "ready";
+  /** "paused": the models are unloaded after idling (the stage only; the tray shows the same hollow ring). */
+  phase: Phase | "paused";
   level?: number;
   target?: string;
   mode?: string;
@@ -28,7 +29,7 @@ export type PillProps = {
 };
 
 const STATE_WORD: Record<PillProps["phase"], string> = {
-  ready: "Ready", warming: "Loading models", listening: "Listening", processing: "Writing", done: "Pasted", warning: "",
+  ready: "Ready", paused: "Paused", warming: "Loading models", listening: "Listening", processing: "Writing", done: "Pasted", warning: "",
 };
 
 /** Tracks the inner content's width so the outer shell can spring to it. */
@@ -85,7 +86,7 @@ function TallyBody(p: PillProps) {
       {gauge}
       {phase === "warning"
         ? <span className="pill-text pill-warn">{p.message}</span>
-        : <span className="pill-text">{STATE_WORD[phase]}{phase === "done" && p.words != null && <span className="pill-muted"> · {p.words} words</span>}</span>}
+        : <span className="pill-text">{STATE_WORD[phase]}{phase === "done" && p.words != null && <span className="pill-muted"> · {p.words} words</span>}{phase === "paused" && <span className="pill-muted"> · wakes when you dictate</span>}</span>}
       {phase !== "warning" && phase !== "ready" && <Badges target={p.target} mode={phase === "done" ? undefined : p.mode} cloud={p.cloud && phase !== "done"} />}
     </>
   );
@@ -119,7 +120,7 @@ function HeadlineBody(p: PillProps) {
         {phase === "warning" && <TriangleAlert className="h-check" weight="bold" aria-hidden />}
         {phase === "warning"
           ? <span className="pill-text pill-warn">{p.message}</span>
-          : <span className="pill-text">{STATE_WORD[phase]}{phase === "done" && p.words != null && <span className="pill-muted"> · {p.words} words</span>}</span>}
+          : <span className="pill-text">{STATE_WORD[phase]}{phase === "done" && p.words != null && <span className="pill-muted"> · {p.words} words</span>}{phase === "paused" && <span className="pill-muted"> · wakes when you dictate</span>}</span>}
         {phase !== "warning" && phase !== "ready" && <Badges target={p.target} mode={phase === "done" ? undefined : p.mode} cloud={p.cloud && phase !== "done"} />}
       </span>
     </>

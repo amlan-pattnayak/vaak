@@ -77,7 +77,9 @@ export function Home({ go }: { go: (p: PageId, sub?: string) => void }) {
         : block
           ? "Not ready to dictate"
           : "Ready to dictate";
-  const stagePhase = sim.phase !== "ready" ? sim.phase : loading ? "warming" : block && status.running ? "warning" : "ready";
+  // paused (models unloaded after idling): the stage's pill shows the hollow ring the tray and the sidebar show
+  const paused = status.running && status.speech.state === "sleeping";
+  const stagePhase = sim.phase !== "ready" ? sim.phase : loading ? "warming" : block && status.running ? "warning" : paused ? "paused" : "ready";
   const problems = issues.filter((i) => i.kind === "problem" && i.id !== "not-running"); // vaak off: the stage says it
   const decisions = issues.filter((i) => i.kind === "decision");
 

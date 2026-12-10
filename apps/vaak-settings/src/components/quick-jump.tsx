@@ -27,7 +27,7 @@ type JumpItem = {
 
 const ITEMS: JumpItem[] = [
   { id: "home", title: "Home", sub: "Active pipeline, live pill test, status", page: "home", icon: House, keywords: "status ready pipeline overview" },
-  { id: "history", title: "History", sub: "Search, copy, replay or paste past dictations", page: "history", icon: History, keywords: "transcripts log audio replay search" },
+  { id: "history", title: "History", sub: "Search, copy or replay past dictations", page: "history", icon: History, keywords: "transcripts log audio replay search" },
   { id: "modes", title: "Modes", sub: "Built-in & custom modes, app/terminal routing rules", page: "modes", icon: WandSparkles, keywords: "prose raw agent structured shell custom rules rex wezterm" },
   { id: "dictionary", title: "Dictionary", sub: "Teach pronunciation by voice, priming words, corrections", page: "dictionary", icon: BookA, keywords: "pronunciation koramangala voice sample phonetic map terms" },
   { id: "input", title: "Input", sub: "Hotkeys, microphone level, sounds, press Enter after pasting", page: "input", icon: Keyboard, keywords: "right alt hotkey mic microphone double tap enter" },

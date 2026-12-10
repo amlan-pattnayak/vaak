@@ -29,7 +29,7 @@ use windows::Win32::System::Memory::{
 #[cfg(windows)]
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VIRTUAL_KEY, VK_C,
-    VK_CONTROL, VK_SHIFT, VK_V,
+    VK_CONTROL, VK_RETURN, VK_SHIFT, VK_V,
 };
 #[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
@@ -198,6 +198,33 @@ fn send_paste_chord(terminal_wsl: bool) -> u32 {
     total
 }
 
+/// Presses Enter after a paste, for "Press Enter after pasting" (`general.dictate_and_send`).
+/// Only called once the paste chord went out (Ctrl/Shift already released). `paste_hwnd` is the
+/// window that was in front when the chord was sent; if another window is in front by now, no
+/// Enter is pressed, so it never submits something in an app the text didn't go to.
+/// Returns true if Enter was sent.
+#[cfg(windows)]
+fn send_enter_after_paste(terminal_wsl: bool, paste_hwnd: isize) -> bool {
+    // SendInput only queues Ctrl+V; the target still has to read the clipboard and insert the
+    // text before Enter arrives. Native edit controls insert while handling the keystroke, and
+    // Chromium/Electron apps do it a few ms later in the renderer, so 60 ms is plenty there.
+    // Terminals read the clipboard asynchronously and then write it to the PTY as a bracketed
+    // paste (ConPTY, then WSL); if Enter overtakes that, the program submits the line without
+    // the text or the Enter lands inside the paste. 120 ms covers that round trip while still
+    // feeling immediate.
+    let settle_ms = if terminal_wsl { 120 } else { 60 };
+    thread::sleep(Duration::from_millis(settle_ms));
+    if !foreground_unchanged(paste_hwnd) {
+        return false;
+    }
+    if send_single(VK_RETURN, false) == 0 {
+        return false;
+    }
+    thread::sleep(Duration::from_millis(15));
+    let _ = send_single(VK_RETURN, true);
+    true
+}
+
 /// Reads the current Unicode text from the Windows clipboard, if any.
 #[cfg(windows)]
 pub fn read_clipboard_text() -> Option<String> {
@@ -316,7 +343,11 @@ impl Win32ClipboardInjector {
 
 #[cfg(windows)]
 impl TextInjector for Win32ClipboardInjector {
-    fn inject(&self, text: &str, ctx: &TargetContext, _auto_send: bool) -> Result<InjectOutcome> {
+    /// Pastes `text` into the window in front. With `auto_send`, also presses Enter once the
+    /// paste went out (callers pass the mode-checked value from `effective_auto_send`, so Shell
+    /// mode never gets Enter; plugin steps always pass false). Enter is not pressed when the
+    /// paste was blocked (UIPI) or the clipboard couldn't be written.
+    fn inject(&self, text: &str, ctx: &TargetContext, auto_send: bool) -> Result<InjectOutcome> {
         let is_terminal = ctx.kind == TargetKind::TerminalWsl;
         let (prev_text, seq) = unsafe {
             open_clipboard_retry()?;
@@ -327,6 +358,8 @@ impl TextInjector for Win32ClipboardInjector {
             (prev, GetClipboardSequenceNumber())
         };
 
+        // The window the paste goes to, so Enter (below) can't land in a different one.
+        let paste_hwnd = unsafe { GetForegroundWindow().0 as isize };
         let sent = send_paste_chord(is_terminal);
         if sent == 0 {
             return Ok(InjectOutcome::BlockedByUipiFallbackClipboard);
@@ -349,11 +382,16 @@ impl TextInjector for Win32ClipboardInjector {
             });
         }
 
-        let method = if is_terminal {
+        let entered = auto_send && send_enter_after_paste(is_terminal, paste_hwnd);
+
+        let mut method = if is_terminal {
             "win32_clipboard_ctrl_shift_v".to_string()
         } else {
             "win32_clipboard_ctrl_v".to_string()
         };
+        if entered {
+            method.push_str("+enter");
+        }
         Ok(InjectOutcome::Injected { method })
     }
 }

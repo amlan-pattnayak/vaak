@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -93,6 +93,10 @@ pub struct PluginSpec {
     pub matcher: PluginMatch,
     #[serde(default)]
     pub actions: Vec<PluginAction>,
+    /// The file this pack was loaded from, so a save goes back to it even when its name is
+    /// not `<id>.toml`. Never read from or written to TOML; `None` for a brand-new pack.
+    #[serde(skip)]
+    pub source_path: Option<PathBuf>,
 }
 
 /// Concrete, OS-agnostic execution plan emitted by `PluginRegistry::match_intent`.
@@ -230,12 +234,149 @@ pub fn ensure_default_plugins(root: &Path) {
     }
 }
 
-/// Persists a single `PluginSpec` back to `<dir>/<id>.toml`.
+/// Persists a single `PluginSpec` back to the file it was loaded from
+/// (`spec.source_path`), or to `<dir>/<id>.toml` for a pack that has no file yet.
+///
+/// When the file on disk differs from `spec` only in `enabled` (the Settings on/off toggle),
+/// just that value is changed in place, keeping the user's comments and layout. Any other
+/// change rewrites the whole file from `spec`.
 pub fn save_plugin(dir: &Path, spec: &PluginSpec) -> Result<()> {
-    fs::create_dir_all(dir)?;
-    let path = dir.join(format!("{}.toml", spec.id));
+    let path = match &spec.source_path {
+        Some(p) => p.clone(),
+        None => dir.join(format!("{}.toml", spec.id)),
+    };
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    if let Ok(existing) = fs::read_to_string(&path) {
+        if let Some(patched) = set_enabled_in_place(&existing, spec) {
+            return write_file_atomic(&path, &patched);
+        }
+    }
     let raw = toml::to_string_pretty(spec)?;
-    fs::write(&path, raw).with_context(|| format!("failed to write plugin {}", path.display()))?;
+    write_file_atomic(&path, &raw)
+}
+
+/// If `existing` describes the same pack as `spec` apart from `enabled`, returns `existing` with
+/// only its top-level `enabled` value set to `spec.enabled`: comments, key order, spacing and
+/// line endings are kept. Returns `None` whenever that can't be done unambiguously, and the
+/// caller rewrites the whole file instead.
+fn set_enabled_in_place(existing: &str, spec: &PluginSpec) -> Option<String> {
+    let target = toml::to_string(spec).ok()?;
+    let mut on_disk: PluginSpec = toml::from_str(existing).ok()?;
+    on_disk.enabled = spec.enabled;
+    if toml::to_string(&on_disk).ok()? != target {
+        return None;
+    }
+    let patched = patch_top_level_enabled(existing, spec.enabled)?;
+    // Trust the text edit only if it parses back to exactly the spec being saved.
+    let check: PluginSpec = toml::from_str(&patched).ok()?;
+    (toml::to_string(&check).ok()? == target).then_some(patched)
+}
+
+/// Line-based edit of the top-level `enabled = true|false` key (the lines before the first
+/// `[table]` header). Replaces just the value when there is exactly one such line; inserts
+/// `enabled = …` after a one-line `label = …` when there is none. The result must still be
+/// checked by parsing it: this doesn't understand multi-line strings.
+fn patch_top_level_enabled(text: &str, enabled: bool) -> Option<String> {
+    let new_value = if enabled { "true" } else { "false" };
+    let mut offset = 0;
+    let mut value_range: Option<(usize, usize)> = None;
+    // Byte offset just past the `label = …` line, and that line's ending.
+    let mut after_label: Option<(usize, &str)> = None;
+
+    for line in text.split_inclusive('\n') {
+        let line_start = offset;
+        offset += line.len();
+        let trimmed = line.trim_start();
+        if trimmed.starts_with('[') {
+            break;
+        }
+        if let Some(rest) = trimmed.strip_prefix("label") {
+            if rest.trim_start_matches([' ', '\t']).starts_with('=') {
+                let ending = if line.ends_with("\r\n") {
+                    "\r\n"
+                } else {
+                    "\n"
+                };
+                after_label = Some((offset, ending));
+            }
+            continue;
+        }
+        let Some(rest) = trimmed.strip_prefix("enabled") else {
+            continue;
+        };
+        let Some(after_eq) = rest.trim_start_matches([' ', '\t']).strip_prefix('=') else {
+            continue; // another key that starts with "enabled"
+        };
+        let value = after_eq.trim_start_matches([' ', '\t']);
+        let old_len = if value.starts_with("true") {
+            4
+        } else if value.starts_with("false") {
+            5
+        } else {
+            return None;
+        };
+        let after_value = value[old_len..].trim();
+        if !(after_value.is_empty() || after_value.starts_with('#')) {
+            return None;
+        }
+        if value_range.is_some() {
+            return None; // more than one candidate: ambiguous
+        }
+        // `value` is a suffix of `line`, so this is its byte offset in `text`.
+        let start = line_start + (line.len() - value.len());
+        value_range = Some((start, start + old_len));
+    }
+
+    let mut out = String::with_capacity(text.len() + 20);
+    match (value_range, after_label) {
+        (Some((start, end)), _) => {
+            out.push_str(&text[..start]);
+            out.push_str(new_value);
+            out.push_str(&text[end..]);
+        }
+        (None, Some((at, ending))) => {
+            out.push_str(&text[..at]);
+            if !text[..at].ends_with('\n') {
+                out.push_str(ending); // `label` was the last line, with no newline
+            }
+            out.push_str("enabled = ");
+            out.push_str(new_value);
+            out.push_str(ending);
+            out.push_str(&text[at..]);
+        }
+        (None, None) => return None,
+    }
+    Some(out)
+}
+
+/// Writes `content` to a sibling `<name>.tmp` file, flushes it to disk, then renames it over
+/// `path`, so a crash or power loss leaves either the old file or the new one, never half of one.
+/// The temp name does not end in `.toml`, so a leftover is never loaded as a pack.
+/// (`std::fs::rename` replaces an existing file on Windows as well as Unix.)
+fn write_file_atomic(path: &Path, content: &str) -> Result<()> {
+    let file_name = path
+        .file_name()
+        .with_context(|| format!("invalid plugin path {}", path.display()))?;
+    let mut tmp_name = file_name.to_os_string();
+    tmp_name.push(".tmp");
+    let tmp = path.with_file_name(tmp_name);
+
+    let written = (|| -> std::io::Result<()> {
+        use std::io::Write;
+        let mut f = fs::File::create(&tmp)?;
+        f.write_all(content.as_bytes())?;
+        f.sync_all()
+    })();
+    if let Err(e) = written {
+        let _ = fs::remove_file(&tmp);
+        return Err(e).with_context(|| format!("failed to write temp file {}", tmp.display()));
+    }
+    if let Err(e) = fs::rename(&tmp, path) {
+        let _ = fs::remove_file(&tmp);
+        return Err(e).with_context(|| format!("failed to replace plugin {}", path.display()));
+    }
     Ok(())
 }
 
@@ -243,33 +384,70 @@ pub fn save_plugin(dir: &Path, spec: &PluginSpec) -> Result<()> {
 #[derive(Debug, Clone, Default)]
 pub struct PluginRegistry {
     plugins: Vec<PluginSpec>,
+    load_errors: Vec<String>,
+}
+
+/// Reads and parses one pack file, remembering where it came from.
+fn load_plugin_file(path: &Path) -> Result<PluginSpec> {
+    let raw = fs::read_to_string(path)
+        .with_context(|| format!("failed to read plugin {}", path.display()))?;
+    let mut spec: PluginSpec = toml::from_str(&raw)
+        .with_context(|| format!("invalid plugin TOML in {}", path.display()))?;
+    spec.source_path = Some(path.to_path_buf());
+    Ok(spec)
 }
 
 impl PluginRegistry {
     pub fn from_specs(mut plugins: Vec<PluginSpec>) -> Self {
         plugins.sort_by(|a, b| a.id.cmp(&b.id));
-        Self { plugins }
+        Self {
+            plugins,
+            load_errors: Vec::new(),
+        }
     }
 
     /// Loads all `*.toml` plugins from `dir`. Missing directory returns an empty registry.
+    ///
+    /// A file that can't be read or parsed is skipped, so one broken pack never disables the
+    /// others; its error is kept in [`load_errors`](Self::load_errors) for the caller to show
+    /// or log. Only failing to list `dir` itself returns `Err`.
     pub fn load_dir(dir: &Path) -> Result<Self> {
         if !dir.exists() {
             return Ok(Self::default());
         }
         let mut plugins = Vec::new();
+        let mut load_errors = Vec::new();
         for entry in fs::read_dir(dir)
             .with_context(|| format!("failed to read plugins dir {}", dir.display()))?
         {
-            let path = entry?.path();
-            if path.extension().and_then(|e| e.to_str()) == Some("toml") {
-                let raw = fs::read_to_string(&path)
-                    .with_context(|| format!("failed to read plugin {}", path.display()))?;
-                let spec: PluginSpec = toml::from_str(&raw)
-                    .with_context(|| format!("invalid plugin TOML in {}", path.display()))?;
-                plugins.push(spec);
+            let path = match entry {
+                Ok(entry) => entry.path(),
+                Err(e) => {
+                    load_errors.push(format!(
+                        "failed to read an entry of plugins dir {}: {e}",
+                        dir.display()
+                    ));
+                    continue;
+                }
+            };
+            if path.extension().and_then(|e| e.to_str()) != Some("toml") {
+                continue;
+            }
+            match load_plugin_file(&path) {
+                Ok(spec) => plugins.push(spec),
+                Err(e) => load_errors.push(format!("{e:#}")),
             }
         }
-        Ok(Self::from_specs(plugins))
+        load_errors.sort();
+        let mut reg = Self::from_specs(plugins);
+        reg.load_errors = load_errors;
+        Ok(reg)
+    }
+
+    /// One message per pack file that `load_dir` skipped because it couldn't be read or parsed
+    /// (each names the file). Empty when every pack loaded.
+    pub fn load_errors(&self) -> &[String] {
+        &self.load_errors
     }
 
     pub fn plugins(&self) -> &[PluginSpec] {
@@ -675,5 +853,230 @@ steps = [{ kind = "send_keys", keys = "Ctrl+L" }]
             .match_intent("clear", &terminal_ctx())
             .expect("an app-specific pack chose its one-word trigger on purpose");
         assert_eq!(plan.action_id, "clear");
+    }
+
+    /// A fresh, empty temp dir unique to this process and test; removed again when dropped.
+    struct TestDir(std::path::PathBuf);
+
+    impl TestDir {
+        fn new(name: &str) -> Self {
+            let dir = std::env::temp_dir()
+                .join(format!("vaak_plugins_test_{}_{name}", std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).expect("create test dir");
+            Self(dir)
+        }
+
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TestDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn file_names(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(dir)
+            .expect("read test dir")
+            .map(|e| e.expect("dir entry").file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn save_plugin_replaces_the_file_and_leaves_no_temp_file() {
+        let dir = TestDir::new("atomic_save");
+        let mut spec: PluginSpec = toml::from_str(YOUTUBE_TOML).expect("valid youtube.toml");
+        save_plugin(dir.path(), &spec).expect("first save");
+        spec.label = "YouTube (edited)".into();
+        save_plugin(dir.path(), &spec).expect("save over an existing file");
+        assert_eq!(file_names(dir.path()), vec!["youtube.toml".to_string()]);
+
+        let reg = PluginRegistry::load_dir(dir.path()).expect("load");
+        assert_eq!(reg.plugins().len(), 1);
+        assert_eq!(reg.plugins()[0].label, "YouTube (edited)");
+
+        // A temp file left by an interrupted save is never loaded as a pack.
+        fs::write(dir.path().join("youtube.toml.tmp"), "id = \"youtube\"\nlabel = \"half")
+            .expect("write leftover temp file");
+        let reg = PluginRegistry::load_dir(dir.path()).expect("load with leftover");
+        assert_eq!(reg.plugins().len(), 1);
+        assert_eq!(reg.plugins()[0].label, "YouTube (edited)");
+    }
+
+    #[test]
+    fn saving_a_pack_writes_back_to_the_file_it_was_loaded_from() {
+        let dir = TestDir::new("source_path");
+        // The file name differs from the pack id.
+        fs::write(dir.path().join("my-tube.toml"), YOUTUBE_TOML).expect("write pack");
+
+        let reg = PluginRegistry::load_dir(dir.path()).expect("load");
+        let mut spec = reg.plugins()[0].clone();
+        assert_eq!(spec.id, "youtube");
+        assert_eq!(spec.source_path.as_deref(), Some(dir.path().join("my-tube.toml").as_path()));
+        spec.enabled = false;
+        save_plugin(dir.path(), &spec).expect("save");
+
+        // No duplicate youtube.toml; the original file holds the change.
+        assert_eq!(file_names(dir.path()), vec!["my-tube.toml".to_string()]);
+        let reg = PluginRegistry::load_dir(dir.path()).expect("reload");
+        assert_eq!(reg.plugins().len(), 1);
+        assert!(!reg.plugins()[0].enabled);
+
+        // The source path never leaks into the TOML (or the JSON sent to Settings).
+        let raw = fs::read_to_string(dir.path().join("my-tube.toml")).expect("read back");
+        assert!(!raw.contains("source_path"));
+        assert!(!serde_json::to_string(&reg.plugins()[0]).unwrap().contains("source_path"));
+
+        // A brand-new pack (no source file) still goes to <id>.toml.
+        let mut fresh: PluginSpec = toml::from_str(YOUTUBE_TOML).expect("valid youtube.toml");
+        fresh.id = "fresh".into();
+        assert!(fresh.source_path.is_none());
+        save_plugin(dir.path(), &fresh).expect("save new pack");
+        assert_eq!(
+            file_names(dir.path()),
+            vec!["fresh.toml".to_string(), "my-tube.toml".to_string()]
+        );
+    }
+
+    #[test]
+    fn a_broken_pack_is_skipped_and_reported_without_disabling_the_others() {
+        let dir = TestDir::new("broken_pack");
+        fs::write(dir.path().join("youtube.toml"), YOUTUBE_TOML).expect("write youtube");
+        // Not valid TOML.
+        fs::write(dir.path().join("broken.toml"), "id = \"broken\"\nlabel = [unclosed\n")
+            .expect("write broken");
+        // Valid TOML, but missing the required `label`.
+        fs::write(dir.path().join("no-label.toml"), "id = \"no-label\"\n").expect("write no-label");
+        // Not UTF-8.
+        fs::write(dir.path().join("binary.toml"), [0xffu8, 0xfe, 0x00]).expect("write binary");
+
+        let reg = PluginRegistry::load_dir(dir.path()).expect("a broken pack is not a load failure");
+        let ids: Vec<&str> = reg.plugins().iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(ids, vec!["youtube"]);
+        assert_eq!(reg.load_errors().len(), 3, "{:?}", reg.load_errors());
+        for name in ["broken.toml", "no-label.toml", "binary.toml"] {
+            assert!(
+                reg.load_errors().iter().any(|e| e.contains(name)),
+                "no error names {name}: {:?}",
+                reg.load_errors()
+            );
+        }
+        // The good pack still works.
+        assert!(reg.match_intent("search rust", &yt_ctx(false)).is_some());
+
+        // Fixing the files clears the errors.
+        for name in ["broken.toml", "no-label.toml", "binary.toml"] {
+            fs::remove_file(dir.path().join(name)).expect("remove bad pack");
+        }
+        let reg = PluginRegistry::load_dir(dir.path()).expect("reload");
+        assert!(reg.load_errors().is_empty());
+        assert_eq!(reg.plugins().len(), 1);
+
+        // A missing directory is still an empty registry with no errors.
+        let missing = PluginRegistry::load_dir(&dir.path().join("missing")).expect("missing dir");
+        assert!(missing.plugins().is_empty() && missing.load_errors().is_empty());
+    }
+
+    /// Loads the only pack in `dir`, flips `enabled` the way Settings does, and saves it.
+    fn toggle_only_pack(dir: &Path, enabled: bool) {
+        let reg = PluginRegistry::load_dir(dir).expect("load");
+        assert!(reg.load_errors().is_empty(), "{:?}", reg.load_errors());
+        let mut spec = reg.plugins()[0].clone();
+        spec.enabled = enabled;
+        save_plugin(dir, &spec).expect("save");
+    }
+
+    #[test]
+    fn toggling_a_pack_keeps_comments_layout_and_line_endings() {
+        let dir = TestDir::new("toggle_in_place");
+        let original = [
+            "# My notes pack — keep this comment",
+            "id = \"notes\"",
+            "label   = \"Notes\"",
+            "enabled=true   # flipped from Settings",
+            "",
+            "[match]",
+            "processes = [\"notepad.exe\"]  # just Notepad",
+            "",
+            "[[actions]]",
+            "id = \"todo\"",
+            "label = \"Todo\"",
+            "enabled = true",
+            "triggers = [\"todo\"]",
+            "# Paste what was said",
+            "steps = [{ kind = \"paste_payload\" }]",
+            "",
+        ]
+        .join("\r\n");
+        let path = dir.path().join("notes.toml");
+        fs::write(&path, &original).expect("write pack");
+
+        toggle_only_pack(dir.path(), false);
+        let expected = original.replacen("enabled=true   #", "enabled=false   #", 1);
+        assert_eq!(fs::read_to_string(&path).expect("read back"), expected);
+        assert!(!PluginRegistry::load_dir(dir.path()).expect("reload").plugins()[0].enabled);
+
+        toggle_only_pack(dir.path(), true);
+        assert_eq!(fs::read_to_string(&path).expect("read back"), original);
+
+        // A bundled pack changes by exactly one value, too.
+        fs::remove_file(&path).expect("remove notes");
+        let yt_path = dir.path().join("youtube.toml");
+        fs::write(&yt_path, YOUTUBE_TOML).expect("write youtube");
+        toggle_only_pack(dir.path(), false);
+        assert_eq!(
+            fs::read_to_string(&yt_path).expect("read back"),
+            YOUTUBE_TOML.replacen("enabled = true", "enabled = false", 1)
+        );
+    }
+
+    #[test]
+    fn toggling_a_pack_without_an_enabled_line_adds_one_after_label() {
+        let dir = TestDir::new("toggle_insert");
+        let original = "# hand-written\nid = \"notes\"\nlabel = \"Notes\" # shown in Settings\n\n[match]\nprocesses = [\"notepad.exe\"]\n";
+        let path = dir.path().join("notes.toml");
+        fs::write(&path, original).expect("write pack");
+
+        toggle_only_pack(dir.path(), false);
+        assert_eq!(
+            fs::read_to_string(&path).expect("read back"),
+            "# hand-written\nid = \"notes\"\nlabel = \"Notes\" # shown in Settings\nenabled = false\n\n[match]\nprocesses = [\"notepad.exe\"]\n"
+        );
+        assert!(!PluginRegistry::load_dir(dir.path()).expect("reload").plugins()[0].enabled);
+    }
+
+    #[test]
+    fn saves_that_cannot_be_patched_safely_rewrite_the_whole_file() {
+        let dir = TestDir::new("toggle_fallback");
+
+        // An `enabled = …` line inside a multi-line label makes the text edit ambiguous.
+        let tricky = "id = \"tricky\"\nlabel = \"\"\"\nenabled = true\n\"\"\"\nenabled = true\n";
+        let path = dir.path().join("tricky.toml");
+        fs::write(&path, tricky).expect("write tricky");
+        toggle_only_pack(dir.path(), false);
+        let reg = PluginRegistry::load_dir(dir.path()).expect("reload tricky");
+        assert!(reg.load_errors().is_empty(), "{:?}", reg.load_errors());
+        assert!(!reg.plugins()[0].enabled);
+        assert_eq!(reg.plugins()[0].label, "enabled = true\n");
+        fs::remove_file(&path).expect("remove tricky");
+
+        // A change to anything but `enabled` re-serialises the pack (comments are lost).
+        let path = dir.path().join("notes.toml");
+        fs::write(&path, "# comment\nid = \"notes\"\nlabel = \"Notes\"\nenabled = true\n")
+            .expect("write notes");
+        let mut spec = PluginRegistry::load_dir(dir.path()).expect("load").plugins()[0].clone();
+        spec.label = "Renamed".into();
+        spec.enabled = false;
+        save_plugin(dir.path(), &spec).expect("save");
+        assert!(!fs::read_to_string(&path).expect("read back").contains("# comment"));
+        let reg = PluginRegistry::load_dir(dir.path()).expect("reload notes");
+        assert_eq!(reg.plugins()[0].label, "Renamed");
+        assert!(!reg.plugins()[0].enabled);
+        assert_eq!(file_names(dir.path()), vec!["notes.toml".to_string()]);
     }
 }

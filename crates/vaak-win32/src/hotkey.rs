@@ -1,5 +1,5 @@
 #[cfg(windows)]
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 #[cfg(windows)]
 use std::sync::{Arc, OnceLock};
 #[cfg(windows)]
@@ -39,6 +39,23 @@ struct RawKey {
 
 #[cfg(windows)]
 static RAW_KEY_TX: OnceLock<Sender<RawKey>> = OnceLock::new();
+
+/// Mirror of `Win32HotkeyProvider::paused` readable from the hook callback: while paused,
+/// Right-Alt passes through untouched so AltGr layouts and Alt menus behave normally.
+#[cfg(windows)]
+static HOOK_PAUSED: AtomicBool = AtomicBool::new(false);
+
+/// Swallow-or-pass decision for the Right-Alt press in progress, fixed on its first key-down
+/// and reused for auto-repeats and the key-up, so apps always see a balanced down/up pair
+/// (never a stuck Alt) even if pause is toggled mid-press. Only touched on the hook thread.
+#[cfg(windows)]
+static RALT_PRESS: AtomicU8 = AtomicU8::new(RALT_UP);
+#[cfg(windows)]
+const RALT_UP: u8 = 0;
+#[cfg(windows)]
+const RALT_SWALLOWED: u8 = 1;
+#[cfg(windows)]
+const RALT_PASSED: u8 = 2;
 
 /// Converts a Win32 virtual key code + extended flag into `(code, label)` for the settings hotkey recorder.
 #[cfg(windows)]
@@ -96,9 +113,28 @@ unsafe extern "system" fn low_level_kb_proc(
                         is_extended,
                     });
                 }
-                // Swallow Right-Alt so Notepad/Chrome/Office never open Alt menu keytips ([F] [E] [V]).
+                // Swallow Right-Alt so Notepad/Chrome/Office never open Alt menu keytips ([F] [E] [V]),
+                // unless vaak is paused: then it passes through (AltGr for @ { € on intl layouts).
                 if vk == VK_RMENU.0 && is_extended {
-                    return LRESULT(1);
+                    let paused = HOOK_PAUSED.load(Ordering::Relaxed);
+                    let swallow = if is_down {
+                        let mut state = RALT_PRESS.load(Ordering::Relaxed);
+                        if state == RALT_UP {
+                            state = if paused { RALT_PASSED } else { RALT_SWALLOWED };
+                            RALT_PRESS.store(state, Ordering::Relaxed);
+                        }
+                        state == RALT_SWALLOWED
+                    } else {
+                        match RALT_PRESS.swap(RALT_UP, Ordering::Relaxed) {
+                            RALT_SWALLOWED => true,
+                            RALT_PASSED => false,
+                            // Key-up without an observed key-down: fall back to the current mode.
+                            _ => !paused,
+                        }
+                    };
+                    if swallow {
+                        return LRESULT(1);
+                    }
                 }
             }
         }
@@ -134,6 +170,7 @@ impl Win32HotkeyProvider {
 
     pub fn set_paused(&self, paused: bool) {
         self.paused.store(paused, Ordering::Relaxed);
+        HOOK_PAUSED.store(paused, Ordering::Relaxed);
     }
 
     pub fn set_busy(&self, busy: bool) {

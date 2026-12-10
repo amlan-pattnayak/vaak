@@ -14,10 +14,11 @@
    - The always-on dictation daemon (`vaak.exe`) never loads a WebView or browser engine. Its floating pill HUD is rendered natively on CPU via **Rune** (`vaak-hud-rune`), consuming **0 MiB VRAM** and avoiding WebView memory overhead.
    - The configuration UI (`vaak-settings.exe`) is a standalone **Tauri v2** window launched on demand from the system tray (or for the frameless `--answer` popup) and exits cleanly on close.
    - Cross-OS Linux/WSL2 awareness is isolated in a tiny (~1 MB) statically linked `x86_64-unknown-linux-musl` binary (`vaak-bridge`) communicating over newline-delimited JSON-RPC via `stdin`/`stdout`.
-2. **Hexagonal Architecture (Ports & Adapters):**
-   - `vaak-core` is **100% OS-agnostic** — zero `windows`, `winapi`, or platform-specific dependencies.
-   - All OS integrations sit behind five traits in `crates/vaak-core/src/ports.rs`: `AudioCapture`, `HotkeyProvider`, `ContextDetector`, `TextInjector`, and `HudOverlay`.
-   - Windows 11 + WSL2 (`vaak-win32` + `vaak-hud-rune` + `vaak-bridge`) is the first shipped adapter set; bare Linux (Wayland/X11) and macOS can drop in behind the same traits without touching pipeline logic.
+2. **Portable Logic, Windows-Only Orchestration (Ports & Adapters in Progress):**
+   - `vaak-core` holds the OS-agnostic logic (config & mode routing, Tier-0, plugin matching, pipeline policies, WAV, history, IPC types, sidecar/Groq clients). It has no `windows` / `winapi` dependency and is compiled and unit-tested on Linux in CI; its only `#[cfg(windows)]` code is the `CREATE_NO_WINDOW` flag in `sidecar.rs`, though some values are Windows-shaped (the `\\.\pipe\vaak-ipc` name in `ipc.rs`, `.exe` sidecar paths in the default config).
+   - `crates/vaak-core/src/ports.rs` defines five traits: `AudioCapture`, `HotkeyProvider`, `ContextDetector`, `TextInjector`, and `HudOverlay`.
+   - **The orchestration is Windows-only.** The daemon loop is `run_daemon` in `crates/vaak-cli/src/main.rs`, which is `#[cfg(windows)]` and works on concrete Win32 types (`WasapiAudioCapture`, `Win32HotkeyProvider`, `Win32ContextDetector`, `Win32ClipboardInjector`, `Win32ActionExecutor`, `WslBridgeClient`, the named-pipe IPC server, and the Rune tray). Only the HUD is passed in as a trait object. Plugin action execution and selection capture have no port trait at all.
+   - Windows 11 + WSL2 (`vaak-win32` + `vaak-hud-rune` + `vaak-bridge`) is the only shipped platform. A bare Linux (Wayland/X11) or macOS build would reuse `vaak-core` as is, but would also need new adapters **and** a portable version of the `run_daemon` orchestration (or a per-OS equivalent); it is not a drop-in today.
 3. **Decoupled Everyday Dictation vs. On-Demand AI:**
    - Everyday dictation (`prose`, `agent-light`) runs **pure Whisper + deterministic Tier-0 Dictionary** by default (`llm.apply_to_dictation = false`), delivering ~450 ms latency with zero LLM paraphrasing or word drift.
    - Local/BYOK LLMs are reserved for **explicit on-demand transformations**: selection voice editing (`zz-edit.toml`), `Right Alt + Shift` Structured Prompt (`agent-structured`), and terminal `shell-translate`.
@@ -100,11 +101,12 @@ The root Cargo workspace (`vaak/Cargo.toml`) contains 6 crates. `apps/vaak-setti
 ## 4. End-to-End Dictation & On-Demand AI Pipeline
 
 ### 4.1 Hotkey Capture & Context Resolution (< 10 ms)
-1. `WH_KEYBOARD_LL` intercepts the primary hotkey (`Right Alt` by default, swallowed so Windows menu accelerators never fire).
+1. `WH_KEYBOARD_LL` intercepts the primary hotkey (`Right Alt`, hard-coded). While vaak is active it is swallowed so Windows menu accelerators and keytips never fire; while paused it passes through untouched (AltGr layouts, Alt menus). The swallow/pass decision is fixed per press, so a pause toggled mid-press never leaves Alt stuck. Idle sleep is not pause.
    - **Hold-to-talk:** Press to start, release to transcribe.
-   - **Double-tap:** Hands-free toggle mode (configurable window, default `300 ms`).
+   - **Double-tap:** Hands-free toggle mode (window from `hotkeys.double_tap_ms`, default `300 ms`, applied live on config reload).
    - **`Right Alt + Shift`:** Structured Prompt override (`agent-structured`).
    - **`Esc`:** Cancels recording immediately without injecting.
+   - **Keys are not configurable yet:** `Right Alt`, `Shift` (left or right) and `Esc` are hard-coded in `vaak-win32/src/hotkey.rs`. `hotkeys.primary`, `hotkeys.structured_modifier` and `hotkeys.cancel_key` exist in `config.toml` (and Settings → Input writes `primary` / `cancel_key`), but the daemon never reads them; only `hotkeys.double_tap_ms` is honored.
 2. On key-down, `Win32ContextDetector` captures `process_name`, `window_title`, `hwnd`, and UIA `focus_editable`.
 3. If `process_name` is in `TERMINAL_PROCESSES` (`rex.exe`, `wezterm-gui.exe`, `windowsterminal.exe`, `wt.exe`, `ghostty.exe`, `alacritty.exe`, `kitty.exe`, `rio.exe`, `warp.exe`, `tabby.exe`, etc.) **and** `!is_windows_shell_title(&window_title)`:
    - `vaak` queries `WslBridgeClient::get_context()` over the persistent `wsl.exe --stdio` pipe.
@@ -119,9 +121,10 @@ The root Cargo workspace (`vaak/Cargo.toml`) contains 6 crates. `apps/vaak-setti
 - Audio is sent to local `whisper-server.exe` (CUDA `ggml-large-v3-turbo-q5_0.bin`, ~350–650 ms) or opt-in Groq Whisper (`whisper-large-v3-turbo`).
 
 ### 4.3 Declarative Plugin Matching vs. Dictation
-Before pasting text, `PluginRegistry::match_utterance()` evaluates enabled TOML packs in `%APPDATA%\vaak\plugins\`:
+Before pasting text, `PluginRegistry::match_intent()` evaluates enabled TOML packs in `%APPDATA%\vaak\plugins\`:
 - Matches by process name + window title substrings (app-specific packs run before global `zz-*.toml` packs).
-- Uses **longest-prefix trigger matching** (punctuation-tolerant) and enforces `allow_in_editable` against UIA `focus_editable`.
+- Uses **longest-prefix trigger matching** (punctuation-tolerant) and enforces `allow_in_editable` against UIA `focus_editable` (true only for a UIA Edit control or a writable `ValuePattern`; Chromium's Document pages don't count).
+- Terminals report `focus_editable = false`, so `allow_in_editable` doesn't protect them. While a terminal or unidentified window is focused (`kind != WindowsNative`), `match_intent` skips actions with a `read_selection` step and ignores one-word triggers in global packs (`zz-global`, `zz-edit`); such utterances are pasted as dictation.
 - Supported `ActionStep` primitives:
   - `send_keys` (arbitrary chords, arrows, media keys `MediaPlayPause` / `MediaNext` / `MediaPrev` / `VolumeMute`)
   - `wait_ms`
@@ -152,7 +155,7 @@ When an on-demand AI transform (or opt-in dictation cleanup) invokes local `llam
 ### 4.6 Surgical Text Injection
 1. **Neovim RPC (via `vaak-bridge`):** Connects to `$XDG_RUNTIME_DIR/nvim.<pid>.0` over MessagePack-RPC; calls `nvim_paste` in Insert/Replace/Terminal mode, or atomic `nvim_put` (single `u` undo block) in Normal mode.
 2. **tmux / Zellij (via `vaak-bridge`):** Injects via `tmux load-buffer -b vaak` + `paste-buffer -p -d` (bracketed paste) or `zellij action write-chars`.
-3. **Windows / Terminal Fallback (`vaak-win32/src/clipboard.rs`):** Stages text to the Win32 clipboard with `Win+V` & Cloud Clipboard exclusion flags, verifies `HWND` hasn't changed, sends `Ctrl+Shift+V` for terminals or `Ctrl+V` for native apps, and restores the user's prior clipboard text if the clipboard sequence number hasn't changed.
+3. **Windows / Terminal Fallback (`vaak-win32/src/clipboard.rs`):** Stages text to the Win32 clipboard with `Win+V` & Cloud Clipboard exclusion flags, verifies `HWND` hasn't changed, sends `Ctrl+Shift+V` for terminals or `Ctrl+V` for native apps — then, if Dictate and send is on and the mode allows it (`effective_auto_send`), `Enter` after a 60 ms (native) / 120 ms (terminal) settle, only if the same window is still in front — and restores the user's prior clipboard text if the clipboard sequence number hasn't changed.
 
 ---
 
@@ -172,7 +175,8 @@ Context discovery runs in 4 tiers:
 
 - **Config Persistence:** Atomic write-via-temp-rename (`*.toml.tmp` → `*.toml`) in `%APPDATA%\vaak\`: `config.toml`, `dictionary.toml`, `modes/*.toml`, `plugins/*.toml`, `history.json`, `audio/*.wav`.
 - **Named Pipe IPC (`\\.\pipe\vaak-ipc`):** Newline-delimited JSON (`GetStatus`, `ReloadConfig`, `Replay`, `PasteAgain`, `RestartSpeech`, `SetPaused`, `RecordSample`, `TestDictionary`, `SubscribeLevels`, `SubscribeKeys`).
-- **Voice-Calibrated Dictionary Flow:** `RecordSample` uses smart VAD endpointing (auto-stopping ~550 ms after speech ends) and unprimed Whisper inference to discover raw mishearings; `TestDictionary` runs primed Whisper + Tier-0 on a spoken sentence to verify rules live.
+- **Voice-Calibrated Dictionary Flow:** `RecordSample` uses smart VAD endpointing (auto-stopping ~550 ms after speech ends) and unprimed Whisper inference to discover raw mishearings; `TestDictionary` runs primed Whisper + Tier-0 on a spoken sentence to verify rules live (auto-stopping ~700 ms after speech ends).
+  - "Speech" here means a capture block whose linear RMS level (mono `f32` at the device rate, before resampling; 0.0–1.0) reaches `audio.vad_threshold`, which `vaak-cli` clamps to `0.008`–`0.03` (default `0.03`). The ~550 / ~700 ms silence windows are hard-coded; `audio.vad_min_silence_ms` is not read yet. Ordinary hotkey dictation uses neither setting.
 - **UI Design System:** Documented in [`apps/vaak-settings/DESIGN.md`](../apps/vaak-settings/DESIGN.md) (Tally direction, vendored Gesso primitives, ink accent + 3 reserved semantic hues: red `--vaak-live`, green `--vaak-level`, amber `--vaak-cloud`, critically damped `--spring` motion).
 
 ---
@@ -180,6 +184,7 @@ Context discovery runs in 4 tiers:
 ## 7. Build, Verification & CI
 
 GitHub Actions (`.github/workflows/build.yml`) runs on every push to `main`:
-- **Windows Daemon Job:** Runs `cargo test --workspace` (unit tests for Tier-0, pipeline, plugins, modes, config, history, WAV) and builds `vaak.exe` (`release-small`).
-- **Linux Bridge Job:** Runs `vaak-core` and `vaak-bridge` tests and builds the static `x86_64-unknown-linux-musl` `vaak-bridge` binary.
-- **Windows Settings Job:** Runs `tsc -b && vite build` and compiles the Tauri v2 `vaak-settings.exe` with embedded frontend assets.
+- **Windows Daemon Job:** Runs `cargo test -p vaak-core -p vaak-bridge-proto -p vaak-win32` (unit tests for Tier-0, pipeline, plugins, modes, config, history, WAV, plus `vaak-win32`'s process-classification, resampler and chord-parser tests) and builds `vaak.exe` (`release-small`).
+- **Linux Bridge Job:** Runs `cargo test -p vaak-core -p vaak-bridge-proto -p vaak-bridge` and builds the static `x86_64-unknown-linux-musl` `vaak-bridge` binary.
+- **Windows Settings Job:** Runs `tsc -b && vite build` (typecheck + bundle) and compiles the Tauri v2 `vaak-settings.exe` with embedded frontend assets.
+- **Not covered by tests:** CI never runs `cargo test --workspace`. `vaak-cli` and `vaak-hud-rune` have no tests and are only compiled (as part of `vaak.exe`); `apps/vaak-settings/src-tauri` has no tests; the TypeScript/React app has no test suite.

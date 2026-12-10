@@ -17,7 +17,7 @@
 **Steps:**
 1. Add `#[serde(default)] pub focus_editable: bool` and `#[serde(default)] pub hwnd: isize` to `TargetContext` in `ports.rs` (defaulting to `false` / `0` so all existing callers and tests stay green).
 2. Create `crates/vaak-core/src/plugins.rs` with:
-   - `PluginSpec`, `PluginMatch`, `PluginAction`, `ActionSafety` (`ReadOnly` | `Mutating`), `ActionStep` (`SendKeys`, `WaitMs`, `PastePayload`, `PressEnter`), `ExecutionPlan`, and `PluginRegistry`.
+   - `PluginSpec`, `PluginMatch`, `PluginAction`, `ActionSafety` (`ReadOnly` | `Mutating`), `ActionStep` (`SendKeys`, `WaitMs`, `PastePayload`, `PressEnter`), `ExecutionPlan`, and `PluginRegistry`. *(As built: `ActionStep` later gained `PasteTemplate`, `OpenUrl`, `ReadSelection` and `LlmTransform`; see the spec's "Step kinds".)*
    - `PluginRegistry::load_dir(dir: &Path) -> Result<Self>` (treats missing directory as empty registry; sorts plugins deterministically by `id`).
    - `PluginRegistry::match_intent(&self, tier0_text: &str, ctx: &TargetContext) -> Option<ExecutionPlan>` implementing:
      - `enabled` check + case-insensitive process & window-title substring matching.
@@ -46,7 +46,7 @@
      - Calls `CoInitializeEx(None, COINIT_APARTMENTTHREADED)` (ignoring `RPC_E_CHANGED_MODE`).
      - Creates `IUIAutomation` via `CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER)`.
      - Calls `GetFocusedElement()`.
-     - Checks `CurrentControlType()` against `UIA_EditControlTypeId` and `UIA_DocumentControlTypeId`, or checks `UIA_IsValuePatternAvailablePropertyId` (true) + `UIA_ValueIsReadOnlyPropertyId` (false).
+     - Checks `CurrentControlType()` against `UIA_EditControlTypeId` and `UIA_DocumentControlTypeId`, or checks `UIA_IsValuePatternAvailablePropertyId` (true) + `UIA_ValueIsReadOnlyPropertyId` (false). *(As built: Document does not count, because Chromium reports ordinary web pages as Document; the check is Edit control type, or a `ValuePattern` whose `CurrentIsReadOnly` is false. Terminals report not-editable; see the spec's terminal rules.)*
      - Fails open to `false` on any error.
 
 ---

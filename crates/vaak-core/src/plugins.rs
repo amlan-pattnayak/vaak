@@ -472,11 +472,25 @@ impl PluginRegistry {
     ///   interrupts the running program;
     /// - global packs ignore one-word triggers ("google …", "youtube …"), which begin ordinary
     ///   sentences far more often than commands. Multi-word forms ("search google …") still work.
+    ///
+    /// Triggers ignore case and punctuation (see `strip_trigger_prefix`). Only if nothing
+    /// matches as said, a second pass lets the first word be a known Whisper mishearing
+    /// (`FIRST_WORD_ALIASES`), so an alias never changes a match the triggers already make.
     pub fn match_intent(&self, tier0_text: &str, ctx: &TargetContext) -> Option<ExecutionPlan> {
         let trimmed = tier0_text.trim();
         if trimmed.is_empty() {
             return None;
         }
+        self.match_pass(trimmed, ctx, false)
+            .or_else(|| self.match_pass(trimmed, ctx, true))
+    }
+
+    fn match_pass(
+        &self,
+        trimmed: &str,
+        ctx: &TargetContext,
+        allow_alias: bool,
+    ) -> Option<ExecutionPlan> {
         let terminal = may_be_terminal(ctx);
 
         for plugin in &self.plugins {
@@ -498,7 +512,8 @@ impl PluginRegistry {
                     continue;
                 }
 
-                // Longest-prefix trigger match so "search for" beats "search".
+                // Longest-prefix trigger match so "search for" beats "search": most words
+                // first, then the longest words (punctuation in a trigger doesn't count).
                 let mut triggers: Vec<&str> = action
                     .triggers
                     .iter()
@@ -506,14 +521,20 @@ impl PluginRegistry {
                     .filter(|t| !t.trim().is_empty())
                     .filter(|t| one_word_ok || t.split_whitespace().count() > 1)
                     .collect();
-                triggers.sort_by(|a, b| b.len().cmp(&a.len()));
+                triggers.sort_by_cached_key(|t| {
+                    let words = trigger_words(t);
+                    let letters: usize = words.iter().map(String::len).sum();
+                    std::cmp::Reverse((words.len(), letters))
+                });
 
                 for trigger in triggers {
-                    if let Some(rest) = strip_trigger_prefix(trimmed, trigger) {
+                    if let Some(rest) = strip_trigger_prefix(trimmed, trigger, allow_alias) {
                         let mut payload = rest.trim().to_string();
                         if action.strip_trailing_punctuation {
                             payload = payload
-                                .trim_end_matches(|c: char| matches!(c, '.' | ',' | '?' | '!'))
+                                .trim_end_matches(|c: char| {
+                                    matches!(c, '.' | ',' | '?' | '!' | ';' | ':' | '…')
+                                })
                                 .trim()
                                 .to_string();
                         }
@@ -568,31 +589,97 @@ fn context_matches(matcher: &PluginMatch, ctx: &TargetContext) -> bool {
     true
 }
 
-/// Case-insensitive word-boundary prefix match, trimming leading separators (` `, `,`, `:`, `-`).
-fn strip_trigger_prefix<'a>(input: &'a str, trigger: &str) -> Option<&'a str> {
-    let trig = trigger.trim();
-    if trig.is_empty() || input.len() < trig.len() {
-        return None;
-    }
-    if !input.is_char_boundary(trig.len()) {
-        return None;
-    }
-    let (head, tail) = input.split_at(trig.len());
-    if !head.eq_ignore_ascii_case(trig) {
-        return None;
-    }
+/// Characters that separate the words of a spoken command. Whisper scatters punctuation between
+/// them ("Insert, To Do, Test the Card.") and writes "to-do" for "to do", so all of these count
+/// as spaces when matching a trigger. Apostrophes stay inside words: "google's" is not "google".
+fn is_word_separator(c: char) -> bool {
+    c.is_whitespace() || matches!(c, ',' | '.' | ':' | ';' | '!' | '?' | '-' | '–' | '—' | '…')
+}
 
-    // Must end on a word boundary (end of string, whitespace, or punctuation).
-    if let Some(first) = tail.chars().next() {
-        if first.is_alphanumeric() {
-            return None;
+/// The words of `text`, each with the byte offset just past its end in `text`.
+fn words_with_ends(text: &str) -> Vec<(&str, usize)> {
+    let mut out = Vec::new();
+    let mut start: Option<usize> = None;
+    for (i, c) in text.char_indices() {
+        if is_word_separator(c) {
+            if let Some(s) = start.take() {
+                out.push((&text[s..i], i));
+            }
+        } else if start.is_none() {
+            start = Some(i);
         }
     }
+    if let Some(s) = start {
+        out.push((&text[s..], text.len()));
+    }
+    out
+}
 
-    let cleaned = tail.trim_start_matches(|c: char| {
-        c.is_whitespace() || matches!(c, ',' | ':' | '-' | '—' | '.')
-    });
-    Some(cleaned)
+/// A trigger's words, lowercased: `"Insert To-Do"` → `["insert", "to", "do"]`.
+fn trigger_words(trigger: &str) -> Vec<String> {
+    words_with_ends(trigger)
+        .into_iter()
+        .map(|(w, _)| w.to_lowercase())
+        .collect()
+}
+
+/// Matches `trigger` against the first words of `input`, ignoring case and the punctuation in
+/// [`is_word_separator`], whole words only ("googled" never matches "google"). Returns the rest
+/// of the original `input` after the trigger, with leading separators trimmed and its own
+/// capitalization kept: `("Insert, To Do, Test the Card.", "insert to-do")` → `"Test the Card."`.
+///
+/// With `allow_alias`, the first word of a trigger of two or more words may also be heard as one
+/// of its [`FIRST_WORD_ALIASES`], but then the utterance must be the whole trigger: "Made this
+/// concise." matches "make this concise"; "Made this concise for the client." does not.
+fn strip_trigger_prefix<'a>(input: &'a str, trigger: &str, allow_alias: bool) -> Option<&'a str> {
+    let trig = trigger_words(trigger);
+    if trig.is_empty() {
+        return None; // a trigger of only punctuation would match everything
+    }
+    let said = words_with_ends(input);
+    if said.len() < trig.len() {
+        return None;
+    }
+    let mut via_alias = false;
+    for (i, (t, (w, _))) in trig.iter().zip(&said).enumerate() {
+        let w = w.to_lowercase();
+        if w == *t {
+            continue;
+        }
+        if allow_alias && i == 0 && trig.len() >= 2 && first_word_alias(&w) == Some(t.as_str()) {
+            via_alias = true;
+            continue;
+        }
+        return None;
+    }
+    let end = said[trig.len() - 1].1;
+    let rest = input[end..].trim_start_matches(is_word_separator);
+    if via_alias && !rest.is_empty() {
+        return None;
+    }
+    Some(rest)
+}
+
+/// Words Whisper writes for the first word of a spoken command, as `(heard, meant)`. Kept short
+/// and explicit on purpose (no fuzzy matching); see `strip_trigger_prefix` for where they apply.
+const FIRST_WORD_ALIASES: &[(&str, &str)] = &[
+    // daemon.log: "Made this concise." for "make this concise".
+    ("made", "make"),
+    // Same sound as "made", the other spelling Whisper picks for it.
+    ("maid", "make"),
+    // daemon.log: "Fixed grammar." for "fix grammar". Packs installed before the
+    // "fixed grammar" trigger was added lack it, and this also covers "fixed spelling".
+    ("fixed", "fix"),
+    // Whisper writes British spelling for some speakers: "Summarise this."
+    ("summarise", "summarize"),
+];
+
+/// The word a trigger uses for `heard`, if `heard` is a known mishearing of it.
+fn first_word_alias(heard: &str) -> Option<&'static str> {
+    FIRST_WORD_ALIASES
+        .iter()
+        .find(|(h, _)| *h == heard)
+        .map(|(_, meant)| *meant)
 }
 
 #[cfg(test)]
@@ -853,6 +940,235 @@ steps = [{ kind = "send_keys", keys = "Ctrl+L" }]
             .match_intent("clear", &terminal_ctx())
             .expect("an app-specific pack chose its one-word trigger on purpose");
         assert_eq!(plan.action_id, "clear");
+    }
+
+    #[test]
+    fn triggers_ignore_whisper_punctuation_and_case() {
+        let reg = default_registry();
+        // daemon.log: "Insert, To Do, Test the Card." was pasted as text.
+        for ctx in [notepad_ctx(true), notepad_ctx(false), terminal_ctx()] {
+            let plan = reg
+                .match_intent("Insert, To Do, Test the Card.", &ctx)
+                .expect("insert to do with commas");
+            assert_eq!(plan.action_id, "snippet_todo");
+            // The payload keeps its own capitalization.
+            assert_eq!(plan.payload, "Test the Card");
+        }
+        // daemon.log: this one already matched; it still does.
+        let plan = reg
+            .match_intent("Insert to-do, tests.", &notepad_ctx(true))
+            .expect("insert to-do");
+        assert_eq!((plan.action_id.as_str(), plan.payload.as_str()), ("snippet_todo", "tests"));
+
+        for said in [
+            "insert to do: call Ravi",
+            "INSERT TO-DO — call Ravi!",
+            "Add; to do... call Ravi?",
+            "Insert to-do; call Ravi.",
+            "Insert to do… call Ravi…",
+        ] {
+            let plan = reg
+                .match_intent(said, &notepad_ctx(true))
+                .unwrap_or_else(|| panic!("{said:?} should insert a todo"));
+            assert_eq!(plan.payload, "call Ravi", "{said:?}");
+        }
+
+        // Hyphens and punctuation inside the payload are the user's and stay.
+        let plan = reg
+            .match_intent("Insert todo, re-check the e-mail: v2.1 is out.", &notepad_ctx(true))
+            .expect("insert todo");
+        assert_eq!(plan.payload, "re-check the e-mail: v2.1 is out");
+
+        // Multi-byte text right after the trigger is sliced on a char boundary.
+        let plan = reg
+            .match_intent("Insert to do—café menu für Jürgen.", &notepad_ctx(true))
+            .expect("insert to do before non-ASCII text");
+        assert_eq!(plan.payload, "café menu für Jürgen");
+
+        // Global launchers and selection editing get the same tolerance.
+        let g = reg
+            .match_intent("Google, Rust Async.", &notepad_ctx(false))
+            .expect("google with a comma");
+        assert_eq!((g.action_id.as_str(), g.payload.as_str()), ("open_google", "Rust Async"));
+        let e = reg
+            .match_intent("Make this, concise!", &notepad_ctx(true))
+            .expect("make this concise with a comma");
+        assert_eq!(e.action_id, "make_concise");
+        let e = reg
+            .match_intent("Make this concise…", &notepad_ctx(true))
+            .expect("make this concise with an ellipsis");
+        assert_eq!(e.action_id, "make_concise");
+        let d = reg
+            .match_intent("Docs.rs serde", &notepad_ctx(false))
+            .expect("docs.rs");
+        assert_eq!((d.action_id.as_str(), d.payload.as_str()), ("open_docs_rs", "serde"));
+    }
+
+    #[test]
+    fn punctuation_tolerant_triggers_still_match_whole_words_only() {
+        let reg = default_registry();
+        let notepad = notepad_ctx(false);
+        for said in [
+            "insert told you so",
+            "Insert to dolphins in the tank.",
+            "Insert todos later.",
+            "Made this decision yesterday.",
+            "Googled it yesterday.",
+            "Google's stock fell.",
+            "Fixing grammar is hard.",
+            "...",
+            "",
+            "-",
+        ] {
+            assert!(
+                reg.match_intent(said, &notepad).is_none(),
+                "{said:?} should be ordinary dictation"
+            );
+        }
+        // One-word global triggers keep the terminal rule with punctuation around them.
+        assert!(reg.match_intent("Google, rust async.", &terminal_ctx()).is_none());
+        assert!(reg.match_intent("YouTube: lofi beats", &terminal_ctx()).is_none());
+
+        // Longest trigger still wins: "search for" over "search".
+        let yt = yt_registry();
+        let plan = yt
+            .match_intent("Search, for: rust async", &yt_ctx(false))
+            .expect("search for");
+        assert_eq!(plan.payload, "rust async");
+    }
+
+    #[test]
+    fn known_whisper_mishearings_of_the_first_word_still_trigger() {
+        let reg = default_registry();
+        let notepad = notepad_ctx(true);
+        // daemon.log: "Made this concise." was pasted as text. No pack lists "made".
+        let plan = reg
+            .match_intent("Made this concise.", &notepad)
+            .expect("made this concise");
+        assert_eq!((plan.action_id.as_str(), plan.payload.as_str()), ("make_concise", ""));
+        for (said, action) in [
+            ("Maid this formal.", "make_formal"),
+            ("made this more formal", "make_formal"),
+            ("Made this shorter!", "make_concise"),
+            ("Fixed spelling.", "fix_grammar"),
+            ("Summarise this.", "explain"),
+        ] {
+            let plan = reg
+                .match_intent(said, &notepad)
+                .unwrap_or_else(|| panic!("{said:?} should match {action}"));
+            assert_eq!(plan.action_id, action, "{said:?}");
+        }
+
+        // Still never in a terminal: these read the selection.
+        assert!(reg.match_intent("Made this concise.", &terminal_ctx()).is_none());
+
+        // A pack without the "fixed grammar" variant (installed before it was added) still works.
+        let mut old_edit = toml::from_str::<PluginSpec>(include_str!(
+            "../../../defaults/plugins/zz-edit.toml"
+        ))
+        .expect("valid zz-edit.toml");
+        for action in &mut old_edit.actions {
+            action.triggers.retain(|t| t != "fixed grammar");
+        }
+        let old_reg = PluginRegistry::from_specs(vec![old_edit]);
+        let plan = old_reg
+            .match_intent("Fixed grammar.", &notepad)
+            .expect("fixed grammar through the alias");
+        assert_eq!(plan.action_id, "fix_grammar");
+    }
+
+    #[test]
+    fn mishearing_aliases_never_turn_ordinary_sentences_into_commands() {
+        let reg = default_registry();
+        let notepad = notepad_ctx(false);
+        for said in [
+            // The rest of the trigger must match too.
+            "Made this decision yesterday.",
+            "Made the call.",
+            "Fixed the bug in the parser.",
+            // An alias only matches the whole utterance, never a trigger plus more words.
+            "Made this concise for the client.",
+            "Fixed spelling in the README.",
+            "Summarise this paragraph for me.",
+        ] {
+            assert!(
+                reg.match_intent(said, &notepad).is_none(),
+                "{said:?} should be ordinary dictation"
+            );
+        }
+
+        // One-word triggers never take an alias, and an alias is never a trigger on its own.
+        let spec: PluginSpec = toml::from_str(
+            r#"
+id = "words"
+label = "Words"
+[[actions]]
+id = "make"
+label = "Make"
+triggers = ["make", "fix"]
+require_payload = false
+allow_in_editable = true
+steps = [{ kind = "paste_payload" }]
+"#,
+        )
+        .expect("valid spec");
+        let one_word = PluginRegistry::from_specs(vec![spec]);
+        for said in ["Made.", "made a sandwich", "Fixed.", "Maid"] {
+            assert!(one_word.match_intent(said, &notepad).is_none(), "{said:?}");
+        }
+        assert!(one_word.match_intent("Make.", &notepad).is_some());
+    }
+
+    #[test]
+    fn a_literal_trigger_always_beats_an_alias() {
+        let spec: PluginSpec = toml::from_str(
+            r#"
+id = "notes"
+label = "Notes"
+[[actions]]
+id = "make_notes"
+label = "Make notes"
+triggers = ["make notes"]
+require_payload = false
+allow_in_editable = true
+steps = [{ kind = "paste_payload" }]
+
+[[actions]]
+id = "made_notes"
+label = "Made notes"
+triggers = ["made notes"]
+require_payload = false
+allow_in_editable = true
+steps = [{ kind = "paste_payload" }]
+"#,
+        )
+        .expect("valid spec");
+        let reg = PluginRegistry::from_specs(vec![spec]);
+        let plan = reg.match_intent("Made notes.", &notepad_ctx(true)).expect("made notes");
+        assert_eq!(plan.action_id, "made_notes");
+        let plan = reg.match_intent("Make notes.", &notepad_ctx(true)).expect("make notes");
+        assert_eq!(plan.action_id, "make_notes");
+    }
+
+    #[test]
+    fn a_trigger_made_only_of_punctuation_never_matches() {
+        let spec: PluginSpec = toml::from_str(
+            r#"
+id = "odd"
+label = "Odd"
+[[actions]]
+id = "dash"
+label = "Dash"
+triggers = ["-", " , "]
+require_payload = false
+allow_in_editable = true
+steps = [{ kind = "paste_payload" }]
+"#,
+        )
+        .expect("valid spec");
+        let reg = PluginRegistry::from_specs(vec![spec]);
+        assert!(reg.match_intent("hello there", &notepad_ctx(true)).is_none());
+        assert!(reg.match_intent("- hello", &notepad_ctx(true)).is_none());
     }
 
     /// A fresh, empty temp dir unique to this process and test; removed again when dropped.

@@ -45,6 +45,17 @@ static RAW_KEY_TX: OnceLock<Sender<RawKey>> = OnceLock::new();
 #[cfg(windows)]
 static HOOK_PAUSED: AtomicBool = AtomicBool::new(false);
 
+/// Set by `set_paused(true)` and consumed by the state machine thread, which then cancels any
+/// recording in progress and resets its press state. A latch rather than a comparison with the
+/// last seen pause flag, so a pause-then-unpause the thread has not looked at yet still cancels.
+#[cfg(windows)]
+static PAUSE_PENDING: AtomicBool = AtomicBool::new(false);
+
+/// Inert raw event (vk 0 is never a real key) that `set_paused` sends to wake the state machine
+/// out of its `recv_timeout`, so a pause cancels the recording now rather than on the next key.
+#[cfg(windows)]
+const WAKE_VK: u16 = 0;
+
 /// Swallow-or-pass decision for the Right-Alt press in progress, fixed on its first key-down
 /// and reused for auto-repeats and the key-up, so apps always see a balanced down/up pair
 /// (never a stuck Alt) even if pause is toggled mid-press. Only touched on the hook thread.
@@ -171,6 +182,19 @@ impl Win32HotkeyProvider {
     pub fn set_paused(&self, paused: bool) {
         self.paused.store(paused, Ordering::Relaxed);
         HOOK_PAUSED.store(paused, Ordering::Relaxed);
+        if paused {
+            // The state machine owns the press state, so it does the cancel and reset; this
+            // thread only flags it and wakes it. If the wake cannot be queued (hook not started,
+            // channel full), the flag is still picked up on the next key or the 5 s timeout.
+            PAUSE_PENDING.store(true, Ordering::SeqCst);
+            if let Some(tx) = RAW_KEY_TX.get() {
+                let _ = tx.try_send(RawKey {
+                    vk: WAKE_VK,
+                    is_down: false,
+                    is_extended: false,
+                });
+            }
+        }
     }
 
     pub fn set_busy(&self, busy: bool) {
@@ -216,6 +240,19 @@ impl HotkeyProvider for Win32HotkeyProvider {
             let mut last_quick_tap: Option<Instant> = None;
 
             loop {
+                // Pausing cancels a recording in progress (hold or hands-free) and drops any
+                // half-finished tap. `right_alt_down` is left alone: it tracks the physical key,
+                // so a Right Alt still held after unpause is ignored until released.
+                if PAUSE_PENDING.swap(false, Ordering::SeqCst) {
+                    if hands_free || press_started.is_some() {
+                        let _ = out_tx.send(HotkeyEvent::Cancel);
+                    }
+                    hands_free = false;
+                    press_started = None;
+                    last_quick_tap = None;
+                    recording_active.store(false, Ordering::Relaxed);
+                }
+
                 let ev = match raw_rx.recv_timeout(Duration::from_secs(5)) {
                     Ok(ev) => ev,
                     Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
@@ -244,7 +281,18 @@ impl HotkeyProvider for Win32HotkeyProvider {
                     continue;
                 }
 
+                if ev.vk == WAKE_VK {
+                    continue;
+                }
+
                 if paused.load(Ordering::Relaxed) {
+                    // Act on nothing, but keep tracking the physical keys so the state is
+                    // right on unpause: no stuck Shift, no auto-repeat mistaken for a new press.
+                    if ev.vk == VK_RMENU.0 && ev.is_extended {
+                        right_alt_down = ev.is_down;
+                    } else if ev.vk == VK_LSHIFT.0 || ev.vk == VK_RSHIFT.0 {
+                        shift_down = ev.is_down;
+                    }
                     continue;
                 }
 

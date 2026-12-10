@@ -60,6 +60,22 @@ export type InputSettings = {
   dictateAndSend: boolean;
 };
 
+/** The four bindings: shown, never saved. */
+export type HotkeyName = "dictate" | "handsFree" | "structured" | "cancel";
+
+const RIGHT_ALT: Key = { code: "AltRight", label: "Right Alt" };
+/**
+ * The keys vaak listens for. They are fixed in vaak's keyboard hook (`crates/vaak-win32/src/hotkey.rs`): Right Alt
+ * dictates, either Shift held as Right Alt goes down makes it structured, Esc cancels while listening. vaak reads only
+ * `double_tap_ms` from config.toml, so the bridge reports these and never the config's hotkey keys.
+ */
+export const HOTKEYS: Pick<InputSettings, HotkeyName> = {
+  dictate: { keys: [RIGHT_ALT], gesture: "hold" },
+  handsFree: { keys: [RIGHT_ALT], gesture: "double-tap" },
+  structured: { keys: [RIGHT_ALT, { code: "Shift", label: "Shift" }], gesture: "hold" },
+  cancel: { keys: [{ code: "Escape", label: "Esc" }], gesture: "press" },
+};
+
 export type Device = { id: string; name: string; detail?: string; connected?: boolean };
 
 export type Outcome = "pasted" | "clipboard" | "failed";
@@ -180,22 +196,17 @@ export type PluginInfo = {
 
 export type About = { version: string; build: string; configDir: string; logDir: string };
 
-/** What the keyboard hook reports while a hotkey row is listening. */
-export type KeyEvent = { key: Key; down: boolean };
-
 export interface Bridge {
   status(): Promise<Status>;
   input(): Promise<InputSettings>;
-  /** Saves immediately; vaak picks the change up without a restart (or when it next starts). */
-  setInput<K extends keyof InputSettings>(key: K, value: InputSettings[K]): Promise<void>;
+  /** Saves immediately; vaak picks the change up without a restart (or when it next starts). Hotkeys are read-only. */
+  setInput<K extends Exclude<keyof InputSettings, HotkeyName>>(key: K, value: InputSettings[K]): Promise<void>;
   devices(): Promise<Device[]>;
   history(): Promise<Dictation[]>;
   /** How many dictations and audio clips vaak keeps. text = 0 means history is off. */
   keepLimits(): Promise<{ text: number; audio: number }>;
   /** Live microphone level, 0–1, about 30 times a second, while subscribed. Nothing while vaak isn't running. */
   onLevel(cb: (level: number) => void): () => void;
-  /** Raw key events from vaak's keyboard hook while a hotkey row is listening (it sees Right Alt on its own). */
-  listenKeys(cb: (e: KeyEvent) => void): () => void;
   replay(id: string): Promise<void>;
   pasteAgain(id: string): Promise<void>;
   startVaak(): Promise<void>;

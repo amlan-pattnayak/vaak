@@ -238,22 +238,35 @@ pub fn read_clipboard_text() -> Option<String> {
     }
 }
 
+/// Result of [`capture_selection_text`].
+#[cfg(windows)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SelectionCapture {
+    /// The selected text (never empty or whitespace-only).
+    Text(String),
+    /// Nothing is selected, or the selection couldn't be read (clipboard busy, the app didn't
+    /// answer Ctrl+C in time).
+    NothingSelected,
+    /// The window in front is not the one focused when dictation started, so Ctrl+C was not sent.
+    WindowChanged,
+}
+
 /// Safely captures the currently highlighted text in the foreground window by snapshotting
 /// the clipboard, sending `Ctrl+C` (waiting up to 250ms for the clipboard sequence number to advance),
 /// reading the copied text, and immediately restoring the user's original clipboard with `Win+V` exclusions.
 ///
 /// `expected_hwnd` is the window focused when dictation started (0 = don't check). If another
-/// window is in front now, nothing is sent and `None` is returned: Ctrl+C must only reach the
-/// app whose selection was meant (it interrupts the program in a terminal).
+/// window is in front now, nothing is sent and `WindowChanged` is returned: Ctrl+C must only
+/// reach the app whose selection was meant (it interrupts the program in a terminal).
 #[cfg(windows)]
-pub fn capture_selection_text(expected_hwnd: isize) -> Option<String> {
+pub fn capture_selection_text(expected_hwnd: isize) -> SelectionCapture {
     if !foreground_unchanged(expected_hwnd) {
-        return None;
+        return SelectionCapture::WindowChanged;
     }
 
     let (prev_text, seq_before) = unsafe {
         if open_clipboard_retry().is_err() {
-            return None;
+            return SelectionCapture::NothingSelected;
         }
         let prev = snapshot_clipboard_text();
         let _ = CloseClipboard();
@@ -282,7 +295,7 @@ pub fn capture_selection_text(expected_hwnd: isize) -> Option<String> {
     }
 
     if !changed {
-        return None;
+        return SelectionCapture::NothingSelected;
     }
 
     let selected = read_clipboard_text();
@@ -292,7 +305,10 @@ pub fn capture_selection_text(expected_hwnd: isize) -> Option<String> {
         let _ = write_clipboard_only(&prev);
     }
 
-    selected.filter(|s| !s.trim().is_empty())
+    match selected.filter(|s| !s.trim().is_empty()) {
+        Some(text) => SelectionCapture::Text(text),
+        None => SelectionCapture::NothingSelected,
+    }
 }
 
 /// Writes UTF-16 text to the clipboard with `Win+V` & Cloud Clipboard exclusions (no paste keystroke).

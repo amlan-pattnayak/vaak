@@ -13,8 +13,8 @@ Read this file first when starting a new coding session on **`vaak`**. It gives 
 2. **`vaak-settings.exe`** (on-demand Tauri v2 + React 19 + vendored Gesso UI): Opened from the tray and exits on close; also serves the frameless always-on-top Explain popup (`vaak-settings.exe --answer`).
 3. **`vaak-bridge`** (static Linux `x86_64-unknown-linux-musl` binary in WSL2): Spawned over `wsl.exe --stdio` (resolving `~/.local/bin/vaak-bridge` first) for native `herdr`, `tmux`, `Zellij`, direct PTY, git repo term priming, and Neovim MessagePack-RPC injection.
 
-### Current Status (2026-12-08)
-A code-versus-docs review fixed its findings in eight stacked PRs. **#1–#5 are merged into `main`. #6–#8 are open and stacked (#6 → `main`, #7 → #6, #8 → #7), waiting on hands-on testing on Windows.** One build of `fix/open-items` (#8's branch) contains all three.
+### Current Status (2026-12-10)
+A code-versus-docs review fixed its findings in eight stacked PRs. **#1–#5 are merged into `main`. #6–#8 are open and stacked (#6 → `main`, #7 → #6, #8 → #7), waiting on hands-on testing on Windows.** The settings and brand work sits on top of them as #9 (#9 → #8). One build of `polish/settings-ui` (#9's branch) contains all four; it is the build installed on Windows.
 
 | PR | Branch | What it changes |
 | :--- | :--- | :--- |
@@ -25,6 +25,7 @@ A code-versus-docs review fixed its findings in eight stacked PRs. **#1–#5 are
 | #6 | `fix/paste-window-guard` | Dictation is not pasted into a window the user switched to; it is copied, with the pill "Window changed — copied to clipboard" (`foreground_unchanged`, `inject_into_start_window`). |
 | #7 | `fix/review-batch` | Press Enter after pasting works in every app (never in Shell mode); Right Alt passes through while paused; History's Play and tray Replay copy instead of paste, in the original mode; transient warning pills hide after 2.4 s; a broken plugin file is skipped and logged; toggling a pack keeps its comments; atomic plugin writes; dead `PipelineState` / ring buffer / Silero download removed. |
 | #8 | `fix/open-items` | A selection command after a window switch edits nothing ("Window changed — nothing edited"); triggers ignore case and Whisper punctuation and accept a few first-word mishearings (`FIRST_WORD_ALIASES`); pausing cancels a recording in progress; Settings' Play waits 90 s; `audio.vad_min_silence_ms` is read; Settings → Input shows the hotkeys read-only; `docs/OPEN_ITEMS.md` added. |
+| #9 | `polish/settings-ui` | Brand: व. app and tray icon (the tray dot follows vaak's state), the "vaak." wordmark, Phosphor icons, the `apps/vaak-web` landing page. Settings: Home rebuilt as Setup rows (microphone, speech model, clean-up Off / This PC / Cloud, memory in use, Stop vaak) and recent dictations; memory meters for the graphics card and RAM, each with vaak's share shaded apart, gliding on a spring, also on Models; Modes and Dictionary split into pages; delete one dictation; custom modes (Raw too) can be deleted; the stage says "Paused" while models are unloaded. Daemon: `DaemonStatus.memory`; graphics memory split by vaak's pids (Windows "GPU Process Memory" counters); read every second for 10 s after a load or unload; `nvidia-smi` stopped after 3 s. Decisions and reasons in `apps/vaak-settings/DESIGN.md`. |
 
 Known gaps and unfinished work are tracked in [`docs/OPEN_ITEMS.md`](OPEN_ITEMS.md) (IDs `OI-01` …), not in GitHub issues.
 

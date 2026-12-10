@@ -45,14 +45,33 @@ fn query_gpu_status(vaak_pids: &[u32]) -> Option<vaak_core::ipc::GpuStatus> {
     use std::os::windows::process::CommandExt;
     use vaak_core::ipc::{GpuPart, GpuStatus};
 
-    let out = Command::new("nvidia-smi")
+    // At most 3 s: a reading that hangs is stopped and skipped, so the sampler (and the meters) never freeze on it,
+    // and a stuck nvidia-smi can't outlive vaak holding the daemon's log open (2026-12-10: it blocked the next start).
+    let mut child = Command::new("nvidia-smi")
         .creation_flags(0x0800_0000)
         .args([
             "--query-gpu=name,memory.total,memory.used",
             "--format=csv,noheader,nounits",
         ])
-        .output()
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
         .ok()?;
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(50)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+    // one short line, well inside the pipe's buffer, so reading after the exit can't stall
+    let out = child.wait_with_output().ok()?;
     if !out.status.success() {
         return None;
     }

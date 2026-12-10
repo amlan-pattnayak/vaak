@@ -959,6 +959,82 @@ impl SidecarManager {
         Ok(text)
     }
 
+    async fn send_provider_chat(
+        &self,
+        provider: &ProviderConfig,
+        model: &str,
+        system_prompt: &str,
+        user_content: &str,
+        max_tokens: usize,
+        temperature: f64,
+        api_key: Option<&str>,
+        gateway_token: Option<&str>,
+    ) -> Result<String> {
+        let base_url = provider.effective_base_url();
+        let url = format!("{base_url}/chat/completions");
+        let mut body =
+            build_provider_chat_body(provider, model, system_prompt, user_content, max_tokens, temperature);
+        let had_reasoning_param = body
+            .as_object()
+            .is_some_and(|o| o.contains_key("reasoning") || o.contains_key("reasoning_effort"));
+
+        let mut resp = apply_provider_headers(
+            self.client.post(&url).json(&body),
+            provider,
+            api_key,
+            gateway_token,
+        )
+        .send()
+        .await
+        .with_context(|| format!("{} LLM request failed ({url})", provider.label))?;
+
+        // Some reasoning models (e.g. OpenRouter mandatory-reasoning endpoints or strict proxies)
+        // reject `reasoning` / `reasoning_effort` with HTTP 400. Strip it and retry once.
+        if resp.status().as_u16() == 400 && had_reasoning_param {
+            if let Some(obj) = body.as_object_mut() {
+                obj.remove("reasoning");
+                obj.remove("reasoning_effort");
+                // Reasoning tokens count against max_tokens on many endpoints; leave headroom.
+                obj.insert("max_tokens".to_string(), json!(max_tokens.max(2048)));
+            }
+            resp = apply_provider_headers(
+                self.client.post(&url).json(&body),
+                provider,
+                api_key,
+                gateway_token,
+            )
+            .send()
+            .await
+            .with_context(|| format!("{} LLM retry failed ({url})", provider.label))?;
+        }
+
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let err_body = resp.text().await.unwrap_or_default();
+            return Err(anyhow!("{} LLM returned {status}: {err_body}", provider.label));
+        }
+
+        #[derive(Deserialize)]
+        struct Msg {
+            #[serde(default)]
+            content: Option<String>,
+        }
+        #[derive(Deserialize)]
+        struct Choice {
+            message: Msg,
+        }
+        #[derive(Deserialize)]
+        struct Resp {
+            choices: Vec<Choice>,
+        }
+        let parsed: Resp = resp.json().await?;
+        Ok(parsed
+            .choices
+            .first()
+            .and_then(|c| c.message.content.clone())
+            .unwrap_or_default())
+    }
+
     /// Runs dictation clean-up against any configured OpenAI-compatible provider (OpenRouter,
     /// Cloudflare AI Gateway, Ollama, Ollama Cloud, Groq, OpenAI, Custom, etc.) and validates
     /// the result with `judge_cleanup`.
@@ -993,45 +1069,24 @@ impl SidecarManager {
             )
         };
 
-        let url = format!("{base_url}/chat/completions");
-        let body = build_provider_chat_body(provider, model, &full_system, raw_text, 512, 0.1);
-        let req = apply_provider_headers(
-            self.client.post(&url).json(&body),
-            provider,
-            api_key.as_deref(),
-            gateway_token.as_deref(),
-        );
-        let resp = req
-            .send()
-            .await
-            .with_context(|| format!("{} LLM request failed ({url})", provider.label))?;
-
-        if !resp.status().is_success() {
-            let status = resp.status();
-            let err_body = resp.text().await.unwrap_or_default();
-            return Err(anyhow!("{} LLM returned {status}: {err_body}", provider.label));
-        }
-
-        #[derive(Deserialize)]
-        struct Msg {
-            #[serde(default)]
-            content: Option<String>,
-        }
-        #[derive(Deserialize)]
-        struct Choice {
-            message: Msg,
-        }
-        #[derive(Deserialize)]
-        struct Resp {
-            choices: Vec<Choice>,
-        }
-        let parsed: Resp = resp.json().await?;
-        let raw_content = parsed
-            .choices
-            .first()
-            .and_then(|c| c.message.content.as_deref())
-            .unwrap_or(raw_text);
-        Ok(judge_cleanup(raw_text, raw_content))
+        let raw_content = self
+            .send_provider_chat(
+                provider,
+                model,
+                &full_system,
+                raw_text,
+                512,
+                0.1,
+                api_key.as_deref(),
+                gateway_token.as_deref(),
+            )
+            .await?;
+        let candidate = if raw_content.trim().is_empty() {
+            raw_text
+        } else {
+            raw_content.as_str()
+        };
+        Ok(judge_cleanup(raw_text, candidate))
     }
 
     /// Runs an on-demand selection edit / transform against any configured OpenAI-compatible provider.
@@ -1056,45 +1111,19 @@ impl SidecarManager {
         }
         let gateway_token = get_provider_gateway_token(id)?;
 
-        let url = format!("{base_url}/chat/completions");
-        let body = build_provider_chat_body(provider, model, system_prompt, user_content, 1024, 0.1);
-        let req = apply_provider_headers(
-            self.client.post(&url).json(&body),
-            provider,
-            api_key.as_deref(),
-            gateway_token.as_deref(),
-        );
-        let resp = req
-            .send()
-            .await
-            .with_context(|| format!("{} LLM request failed ({url})", provider.label))?;
-
-        if !resp.status().is_success() {
-            let status = resp.status();
-            let err_body = resp.text().await.unwrap_or_default();
-            return Err(anyhow!("{} LLM returned {status}: {err_body}", provider.label));
-        }
-
-        #[derive(Deserialize)]
-        struct Msg {
-            #[serde(default)]
-            content: Option<String>,
-        }
-        #[derive(Deserialize)]
-        struct Choice {
-            message: Msg,
-        }
-        #[derive(Deserialize)]
-        struct Resp {
-            choices: Vec<Choice>,
-        }
-        let parsed: Resp = resp.json().await?;
-        let raw_content = parsed
-            .choices
-            .first()
-            .and_then(|c| c.message.content.as_deref())
-            .unwrap_or("");
-        Ok(strip_think_tags(raw_content).trim().to_string())
+        let raw_content = self
+            .send_provider_chat(
+                provider,
+                model,
+                system_prompt,
+                user_content,
+                1024,
+                0.1,
+                api_key.as_deref(),
+                gateway_token.as_deref(),
+            )
+            .await?;
+        Ok(strip_think_tags(&raw_content).trim().to_string())
     }
 }
 

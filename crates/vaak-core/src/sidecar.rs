@@ -317,6 +317,82 @@ pub async fn check_provider(
         return probe_chat_completion(&client, provider, api_key, gateway_token).await;
     }
 
+    // Sarvam AI uses `api-subscription-key` and has no /models catalog; probe /speech-to-text auth.
+    if provider.preset == ProviderPreset::Sarvam {
+        let Some(k) = api_key.map(str::trim).filter(|s| !s.is_empty()) else {
+            return ProviderCheckResult {
+                ok: false,
+                models: Vec::new(),
+                error: Some("Enter your Sarvam AI subscription key.".to_string()),
+            };
+        };
+        let probe_url = format!("{base_url}/speech-to-text");
+        match client
+            .post(&probe_url)
+            .header("api-subscription-key", k)
+            .multipart(Form::new())
+            .send()
+            .await
+        {
+            Ok(resp) if resp.status().as_u16() == 401 || resp.status().as_u16() == 403 => {
+                return ProviderCheckResult {
+                    ok: false,
+                    models: Vec::new(),
+                    error: Some(format!("Sarvam AI rejected that key (HTTP {}).", resp.status())),
+                };
+            }
+            Ok(_) => {
+                return ProviderCheckResult {
+                    ok: true,
+                    models: vec!["saaras:v4".to_string()],
+                    error: None,
+                };
+            }
+            Err(e) => {
+                return ProviderCheckResult {
+                    ok: false,
+                    models: Vec::new(),
+                    error: Some(format!("Could not reach Sarvam AI: {e}")),
+                };
+            }
+        }
+    }
+
+    // ElevenLabs uses `xi-api-key` and verifies via GET /user.
+    if provider.preset == ProviderPreset::Elevenlabs {
+        let Some(k) = api_key.map(str::trim).filter(|s| !s.is_empty()) else {
+            return ProviderCheckResult {
+                ok: false,
+                models: Vec::new(),
+                error: Some("Enter your ElevenLabs API key.".to_string()),
+            };
+        };
+        let probe_url = format!("{base_url}/user");
+        match client.get(&probe_url).header("xi-api-key", k).send().await {
+            Ok(resp) if resp.status().is_success() => {
+                return ProviderCheckResult {
+                    ok: true,
+                    models: vec!["scribe_v2".to_string()],
+                    error: None,
+                };
+            }
+            Ok(resp) => {
+                return ProviderCheckResult {
+                    ok: false,
+                    models: Vec::new(),
+                    error: Some(format!("ElevenLabs rejected that key (HTTP {}).", resp.status())),
+                };
+            }
+            Err(e) => {
+                return ProviderCheckResult {
+                    ok: false,
+                    models: Vec::new(),
+                    error: Some(format!("Could not reach ElevenLabs: {e}")),
+                };
+            }
+        }
+    }
+
     // OpenRouter's /models endpoint is public, so verify the API key explicitly via /key first.
     if provider.preset == ProviderPreset::Openrouter {
         let key_url = format!("{base_url}/key");
@@ -553,6 +629,13 @@ impl SidecarManager {
 
     pub fn stop_llama(&mut self) {
         if let Some(mut c) = self.llama.take() {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+    }
+
+    pub fn stop_whisper(&mut self) {
+        if let Some(mut c) = self.whisper.take() {
             let _ = c.kill();
             let _ = c.wait();
         }
@@ -888,6 +971,139 @@ impl SidecarManager {
         Ok(parsed.text.trim().to_string())
     }
 
+    /// Cloud or external Speech-to-Text across OpenAI-compatible `/audio/transcriptions` providers
+    /// (Groq, OpenAI, Hugging Face Router, Mistral Voxtral, Fireworks, Together, Custom) as well as
+    /// specialized Indian/multilingual APIs (Sarvam AI `saaras:v4`, ElevenLabs `scribe_v2`).
+    pub async fn transcribe_provider(
+        &self,
+        id: &str,
+        provider: &ProviderConfig,
+        model: &str,
+        language: &str,
+        wav_bytes: Vec<u8>,
+        prompt: &str,
+    ) -> Result<String> {
+        let api_key = get_provider_api_key(id)?;
+        if provider.preset.requires_api_key() && api_key.is_none() {
+            return Err(anyhow!(
+                "API key for '{}' not found in Windows Credential Manager",
+                provider.label
+            ));
+        }
+
+        match provider.preset {
+            ProviderPreset::Sarvam => {
+                let key = api_key.ok_or_else(|| anyhow!("Sarvam AI key missing"))?;
+                let base = provider.effective_stt_base_url();
+                let url = format!("{base}/speech-to-text");
+                let file_part = Part::bytes(wav_bytes)
+                    .file_name("audio.wav")
+                    .mime_str("audio/wav")?;
+                let form = Form::new()
+                    .part("file", file_part)
+                    .text("model", model.to_string())
+                    .text("language_code", sarvam_language_code(language).to_string())
+                    .text("mode", "transcribe");
+                let resp = self
+                    .client
+                    .post(&url)
+                    .header("api-subscription-key", key.trim())
+                    .multipart(form)
+                    .send()
+                    .await
+                    .with_context(|| format!("Sarvam AI STT request failed ({url})"))?;
+                if !resp.status().is_success() {
+                    let status = resp.status();
+                    let body = resp.text().await.unwrap_or_default();
+                    return Err(anyhow!("Sarvam AI STT returned {status}: {body}"));
+                }
+                #[derive(Deserialize)]
+                struct SarvamResp {
+                    #[serde(default)]
+                    transcript: String,
+                }
+                let parsed: SarvamResp = resp.json().await?;
+                Ok(parsed.transcript.trim().to_string())
+            }
+            ProviderPreset::Elevenlabs => {
+                let key = api_key.ok_or_else(|| anyhow!("ElevenLabs API key missing"))?;
+                let base = provider.effective_stt_base_url();
+                let url = format!("{base}/speech-to-text");
+                let file_part = Part::bytes(wav_bytes)
+                    .file_name("audio.wav")
+                    .mime_str("audio/wav")?;
+                let mut form = Form::new()
+                    .part("file", file_part)
+                    .text("model_id", model.to_string());
+                if !language.is_empty() && language != "auto" {
+                    form = form.text("language_code", language.to_string());
+                }
+                let resp = self
+                    .client
+                    .post(&url)
+                    .header("xi-api-key", key.trim())
+                    .multipart(form)
+                    .send()
+                    .await
+                    .with_context(|| format!("ElevenLabs STT request failed ({url})"))?;
+                if !resp.status().is_success() {
+                    let status = resp.status();
+                    let body = resp.text().await.unwrap_or_default();
+                    return Err(anyhow!("ElevenLabs STT returned {status}: {body}"));
+                }
+                #[derive(Deserialize)]
+                struct ElResp {
+                    #[serde(default)]
+                    text: String,
+                }
+                let parsed: ElResp = resp.json().await?;
+                Ok(parsed.text.trim().to_string())
+            }
+            _ => {
+                let base = provider.effective_stt_base_url();
+                if base.is_empty() {
+                    return Err(anyhow!("provider '{id}' has no server address configured"));
+                }
+                let url = format!("{base}/audio/transcriptions");
+                let file_part = Part::bytes(wav_bytes)
+                    .file_name("audio.wav")
+                    .mime_str("audio/wav")?;
+                let mut form = Form::new()
+                    .part("file", file_part)
+                    .text("model", model.to_string())
+                    .text("response_format", "json")
+                    .text("temperature", "0");
+                if !language.is_empty() && language != "auto" {
+                    form = form.text("language", language.to_string());
+                }
+                // Mistral Voxtral uses `context_bias` rather than `prompt`, so omit `prompt` for Mistral.
+                if !prompt.is_empty() && provider.preset != ProviderPreset::Mistral {
+                    form = form.text("prompt", prompt.to_string());
+                }
+                let mut req = self.client.post(&url).multipart(form);
+                if let Some(k) = api_key.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                    req = req.bearer_auth(k);
+                }
+                let resp = req
+                    .send()
+                    .await
+                    .with_context(|| format!("{} STT request failed ({url})", provider.label))?;
+                if !resp.status().is_success() {
+                    let status = resp.status();
+                    let body = resp.text().await.unwrap_or_default();
+                    return Err(anyhow!("{} STT returned {status}: {body}", provider.label));
+                }
+                #[derive(Deserialize)]
+                struct OaiSttResp {
+                    #[serde(default)]
+                    text: String,
+                }
+                let parsed: OaiSttResp = resp.json().await?;
+                Ok(parsed.text.trim().to_string())
+            }
+        }
+    }
+
     /// Cloud BYOK text cleanup via Groq's OpenAI-compatible `/chat/completions` endpoint.
     pub async fn cleanup_groq(
         &self,
@@ -1140,6 +1356,24 @@ impl Drop for SidecarManager {
     }
 }
 
+/// Maps ISO 639-1 language codes used by `vaak` to Sarvam AI's BCP-47 Indian language codes.
+pub fn sarvam_language_code(lang: &str) -> &'static str {
+    match lang.trim().to_ascii_lowercase().as_str() {
+        "hi" | "hi-in" => "hi-IN",
+        "gu" | "gu-in" => "gu-IN",
+        "or" | "od" | "or-in" | "od-in" => "od-IN",
+        "ta" | "ta-in" => "ta-IN",
+        "te" | "te-in" => "te-IN",
+        "bn" | "bn-in" => "bn-IN",
+        "mr" | "mr-in" => "mr-IN",
+        "kn" | "kn-in" => "kn-IN",
+        "ml" | "ml-in" => "ml-IN",
+        "pa" | "pa-in" => "pa-IN",
+        "en" | "en-in" => "en-IN",
+        _ => "unknown",
+    }
+}
+
 /// What the sanity guard made of a local LLM output.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CleanupVerdict {
@@ -1329,6 +1563,7 @@ mod tests {
             base_url: String::new(),
             model: "google/gemini-2.5-flash".into(),
             models: Vec::new(),
+            stt_models: Vec::new(),
             account_id: None,
             gateway_id: None,
         };
@@ -1343,6 +1578,7 @@ mod tests {
             base_url: "http://localhost:11434/v1".into(),
             model: "qwen3:4b".into(),
             models: Vec::new(),
+            stt_models: Vec::new(),
             account_id: None,
             gateway_id: None,
         };
@@ -1357,6 +1593,7 @@ mod tests {
             base_url: String::new(),
             model: "openai/gpt-4o-mini".into(),
             models: Vec::new(),
+            stt_models: Vec::new(),
             account_id: Some("acct".into()),
             gateway_id: Some("gw".into()),
         };
@@ -1372,5 +1609,14 @@ mod tests {
 
         let ollama_json = r#"{"models":[{"name":"qwen3:4b"},{"name":"llama3.2:3b"}]}"#;
         assert_eq!(parse_models_response(ollama_json), vec!["llama3.2:3b", "qwen3:4b"]);
+    }
+
+    #[test]
+    fn maps_iso_languages_to_sarvam_bcp47() {
+        assert_eq!(sarvam_language_code("hi"), "hi-IN");
+        assert_eq!(sarvam_language_code("gu"), "gu-IN");
+        assert_eq!(sarvam_language_code("or"), "od-IN");
+        assert_eq!(sarvam_language_code("en"), "en-IN");
+        assert_eq!(sarvam_language_code("auto"), "unknown");
     }
 }

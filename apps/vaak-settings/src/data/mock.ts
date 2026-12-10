@@ -145,6 +145,7 @@ const MANY_WORDS = (
 // sizes from huggingface.co/ggerganov/whisper.cpp and unsloth/Qwen3-1.7B-GGUF, in MB (10^6 bytes)
 const MODELS: ModelSettings = {
   speech: {
+    provider: "local",
     chosen: "large-v3-turbo", language: "en",
     options: [
       { id: "large-v3-turbo", name: "Whisper large-v3 turbo", file: "ggml-large-v3-turbo-q5_0.bin", sizeMb: 574, state: "ready",
@@ -406,6 +407,9 @@ export function createMockBridge(s: Scenario): Bridge {
         baseUrl: draft.baseUrl,
         model: draft.model || models[0],
         models,
+        sttModels: draft.sttModels ?? prev?.sttModels ?? [],
+        supportsStt: ["groq", "openai", "sarvam", "elevenlabs", "huggingface", "mistral", "fireworks", "together", "custom"].includes(draft.preset),
+        supportsLlm: !["sarvam", "elevenlabs"].includes(draft.preset),
         accountId: draft.accountId,
         gatewayId: draft.gatewayId,
         leavesPc,

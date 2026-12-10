@@ -4,7 +4,7 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
-use vaak_core::config::{load_modes, resolve_mode, DictionaryConfig, ResolvedLlm, VaakConfig};
+use vaak_core::config::{load_modes, resolve_mode, DictionaryConfig, ResolvedLlm, ResolvedStt, VaakConfig};
 use vaak_core::pipeline::{
     effective_auto_send, format_target_badge, is_transform_mode, is_windows_shell_title,
     prepare_cleanup_stage,
@@ -234,10 +234,18 @@ async fn run_test_record(root: &Path) -> Result<()> {
 
     let t_stt = Instant::now();
     let prime = dict.build_whisper_prompt(&[]);
-    let raw_text = if cfg.byok.groq.enabled && cfg.stt.provider == "groq" {
-        sidecars.transcribe_groq(&cfg, wav, &prime).await?
-    } else {
-        sidecars.transcribe_wav(wav, &prime).await?
+    let raw_text = match cfg.resolve_stt() {
+        ResolvedStt::External {
+            id,
+            provider,
+            model,
+            ..
+        } => {
+            sidecars
+                .transcribe_provider(&id, &provider, &model, &cfg.stt.language, wav, &prime)
+                .await?
+        }
+        ResolvedStt::LocalSidecar => sidecars.transcribe_wav(wav, &prime).await?,
     };
     let stt_ms = t_stt.elapsed().as_millis();
 
@@ -455,18 +463,38 @@ fn daemon_status(
     DaemonStatus {
         running: true,
         paused,
-        speech: SpeechStatus {
-            model: cfg
-                .stt
-                .local_model
-                .file_name()
-                .and_then(|s| s.to_str())
-                .unwrap_or("ggml-large-v3-turbo-q5_0.bin")
-                .to_string(),
-            size_mb,
-            device: if gpu.is_some() { "GPU".into() } else { "CPU".into() },
-            state: speech_state.to_string(),
-            typical_ms,
+        speech: match cfg.resolve_stt() {
+            ResolvedStt::External {
+                id,
+                provider,
+                model,
+                leaves_pc,
+            } => SpeechStatus {
+                model,
+                size_mb: 0,
+                device: if leaves_pc { "Cloud".into() } else { "Local".into() },
+                state: "ready".to_string(),
+                typical_ms,
+                provider: Some(id),
+                provider_label: Some(provider.label),
+                leaves_pc,
+            },
+            ResolvedStt::LocalSidecar => SpeechStatus {
+                model: cfg
+                    .stt
+                    .local_model
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("ggml-large-v3-turbo-q5_0.bin")
+                    .to_string(),
+                size_mb,
+                device: if gpu.is_some() { "GPU".into() } else { "CPU".into() },
+                state: speech_state.to_string(),
+                typical_ms,
+                provider: Some("local".to_string()),
+                provider_label: None,
+                leaves_pc: false,
+            },
         },
         cleanup: match cfg.resolve_llm() {
             ResolvedLlm::None => CleanupStatus {
@@ -614,7 +642,7 @@ async fn run_daemon(
     // What the settings window hears while the loop below is busy (loading models, transcribing): the last status
     // it was sent, with the speech engine marked "loading" while models load. Without it, the window kept its last
     // answer ("Ready") while the pill said "Loading models", or decided vaak wasn't running.
-    let boot_speech = if cfg.byok.groq.enabled && cfg.stt.provider == "groq" {
+    let boot_speech = if matches!(cfg.resolve_stt(), ResolvedStt::External { .. }) {
         "ready"
     } else if !root.join(&cfg.stt.local_model).exists() {
         "missing"
@@ -761,7 +789,7 @@ async fn run_daemon(
                     IpcRequest::GetStatus => {
                         let gpu = gpu_cache.lock().ok().and_then(|g| g.clone());
                         let model_path = root.join(&cfg.stt.local_model);
-                        let speech_state = if cfg.byok.groq.enabled && cfg.stt.provider == "groq" {
+                        let speech_state = if matches!(cfg.resolve_stt(), ResolvedStt::External { .. }) {
                             "ready"
                         } else if !model_path.exists() {
                             "missing"
@@ -840,8 +868,13 @@ async fn run_daemon(
                                     }
                                     plugins = new_plugins;
                                 }
-                                // Keep llama-server lifecycle aligned with live Settings changes.
-                                if speech_changed && sidecars.is_whisper_running() {
+                                // Keep whisper-server lifecycle aligned with live Settings changes.
+                                if matches!(cfg.resolve_stt(), ResolvedStt::External { .. }) {
+                                    if sidecars.is_whisper_running() {
+                                        println!("[CFG]  External STT active — stopping local whisper-server to free VRAM.");
+                                        sidecars.stop_whisper();
+                                    }
+                                } else if speech_changed && sidecars.is_whisper_running() {
                                     println!("[CFG]  Speech model or language changed — reloading whisper-server...");
                                     models_loading.store(true, Ordering::Relaxed);
                                     match sidecars.restart_speech(&cfg, root) {
@@ -943,17 +976,34 @@ async fn run_daemon(
                         match history.read_audio(&id) {
                             Ok(wav) => {
                                 let prime = dict.build_whisper_prompt(&[]);
-                                let stt_res = if cfg.byok.groq.enabled && cfg.stt.provider == "groq" {
-                                    sidecars.transcribe_groq(&cfg, wav, &prime).await
-                                } else {
-                                    if !sidecars.is_whisper_running() {
-                                        models_loading.store(true, Ordering::Relaxed);
+                                let stt_res = match cfg.resolve_stt() {
+                                    ResolvedStt::External {
+                                        id,
+                                        provider,
+                                        model,
+                                        ..
+                                    } => {
+                                        sidecars
+                                            .transcribe_provider(
+                                                &id,
+                                                &provider,
+                                                &model,
+                                                &cfg.stt.language,
+                                                wav,
+                                                &prime,
+                                            )
+                                            .await
                                     }
-                                    if sidecars.ensure_started(&cfg, root).is_ok() {
-                                        sidecars_sleeping = false;
+                                    ResolvedStt::LocalSidecar => {
+                                        if !sidecars.is_whisper_running() {
+                                            models_loading.store(true, Ordering::Relaxed);
+                                        }
+                                        if sidecars.ensure_started(&cfg, root).is_ok() {
+                                            sidecars_sleeping = false;
+                                        }
+                                        let _ = sidecars.wait_ready(Duration::from_secs(30)).await;
+                                        sidecars.transcribe_wav(wav, &prime).await
                                     }
-                                    let _ = sidecars.wait_ready(Duration::from_secs(30)).await;
-                                    sidecars.transcribe_wav(wav, &prime).await
                                 };
                                 match stt_res {
                                     Ok(raw_text) => {
@@ -1137,17 +1187,34 @@ async fn run_daemon(
                                     } else {
                                         let wav = encode_wav_16khz(&trimmed);
                                         // Transcribe with empty prompt so we capture Whisper's raw mishearing.
-                                        let stt_res = if cfg.byok.groq.enabled && cfg.stt.provider == "groq" {
-                                            sidecars.transcribe_groq(&cfg, wav, "").await
-                                        } else {
-                                            if !sidecars.is_whisper_running() {
-                                                models_loading.store(true, Ordering::Relaxed);
+                                        let stt_res = match cfg.resolve_stt() {
+                                            ResolvedStt::External {
+                                                id,
+                                                provider,
+                                                model,
+                                                ..
+                                            } => {
+                                                sidecars
+                                                    .transcribe_provider(
+                                                        &id,
+                                                        &provider,
+                                                        &model,
+                                                        &cfg.stt.language,
+                                                        wav,
+                                                        "",
+                                                    )
+                                                    .await
                                             }
-                                            if sidecars.ensure_started(&cfg, root).is_ok() {
-                                                sidecars_sleeping = false;
+                                            ResolvedStt::LocalSidecar => {
+                                                if !sidecars.is_whisper_running() {
+                                                    models_loading.store(true, Ordering::Relaxed);
+                                                }
+                                                if sidecars.ensure_started(&cfg, root).is_ok() {
+                                                    sidecars_sleeping = false;
+                                                }
+                                                let _ = sidecars.wait_ready(Duration::from_secs(30)).await;
+                                                sidecars.transcribe_wav(wav, "").await
                                             }
-                                            let _ = sidecars.wait_ready(Duration::from_secs(30)).await;
-                                            sidecars.transcribe_wav(wav, "").await
                                         };
                                         match stt_res {
                                             Ok(text) => {
@@ -1222,17 +1289,34 @@ async fn run_daemon(
                                     } else {
                                         let wav = encode_wav_16khz(&trimmed);
                                         let prime = dict.build_whisper_prompt(&[]);
-                                        let stt_res = if cfg.byok.groq.enabled && cfg.stt.provider == "groq" {
-                                            sidecars.transcribe_groq(&cfg, wav, &prime).await
-                                        } else {
-                                            if !sidecars.is_whisper_running() {
-                                                models_loading.store(true, Ordering::Relaxed);
+                                        let stt_res = match cfg.resolve_stt() {
+                                            ResolvedStt::External {
+                                                id,
+                                                provider,
+                                                model,
+                                                ..
+                                            } => {
+                                                sidecars
+                                                    .transcribe_provider(
+                                                        &id,
+                                                        &provider,
+                                                        &model,
+                                                        &cfg.stt.language,
+                                                        wav,
+                                                        &prime,
+                                                    )
+                                                    .await
                                             }
-                                            if sidecars.ensure_started(&cfg, root).is_ok() {
-                                                sidecars_sleeping = false;
+                                            ResolvedStt::LocalSidecar => {
+                                                if !sidecars.is_whisper_running() {
+                                                    models_loading.store(true, Ordering::Relaxed);
+                                                }
+                                                if sidecars.ensure_started(&cfg, root).is_ok() {
+                                                    sidecars_sleeping = false;
+                                                }
+                                                let _ = sidecars.wait_ready(Duration::from_secs(30)).await;
+                                                sidecars.transcribe_wav(wav, &prime).await
                                             }
-                                            let _ = sidecars.wait_ready(Duration::from_secs(30)).await;
-                                            sidecars.transcribe_wav(wav, &prime).await
                                         };
                                         match stt_res {
                                             Ok(raw) => {
@@ -1447,36 +1531,53 @@ async fn run_daemon(
                         let prime = dict.build_whisper_prompt(dynamic_terms);
 
                         let t_stt = Instant::now();
-                        let stt_result = if cfg.byok.groq.enabled && cfg.stt.provider == "groq" {
-                            sidecars.transcribe_groq(&cfg, wav.clone(), &prime).await
-                        } else {
-                            if !sidecars.is_whisper_running() {
-                                hud.set_state(HudState::WarmingGpu);
-                                models_loading.store(true, Ordering::Relaxed);
-                                if let Err(e) = sidecars.ensure_started(&cfg, root) {
-                                    eprintln!("[ERR]  sidecar start failed: {e}");
-                                    hud.set_state(HudState::Warning {
-                                        message: "Speech engine failed to start".to_string(),
-                                    });
-                                    hide_hud_after(&hud, 2400);
-                                    continue;
-                                }
-                                sidecars_sleeping = false;
-                                if let Err(e) = sidecars.wait_ready(Duration::from_secs(45)).await {
-                                    eprintln!("[ERR]  sidecar ready timeout: {e}");
-                                    hud.set_state(HudState::Warning {
-                                        message: "Speech engine timed out".to_string(),
-                                    });
-                                    hide_hud_after(&hud, 2400);
-                                    continue;
-                                }
-                                hud.set_state(HudState::Processing {
-                                    target_badge: badge.clone(),
-                                    mode_badge: mode.label.clone(),
-                                    cloud_active,
-                                });
+                        let stt_result = match cfg.resolve_stt() {
+                            ResolvedStt::External {
+                                id,
+                                provider,
+                                model,
+                                ..
+                            } => {
+                                sidecars
+                                    .transcribe_provider(
+                                        &id,
+                                        &provider,
+                                        &model,
+                                        &cfg.stt.language,
+                                        wav.clone(),
+                                        &prime,
+                                    )
+                                    .await
                             }
-                            sidecars.transcribe_wav(wav.clone(), &prime).await
+                            ResolvedStt::LocalSidecar => {
+                                if !sidecars.is_whisper_running() {
+                                    hud.set_state(HudState::WarmingGpu);
+                                    models_loading.store(true, Ordering::Relaxed);
+                                    if let Err(e) = sidecars.ensure_started(&cfg, root) {
+                                        eprintln!("[ERR]  sidecar start failed: {e}");
+                                        hud.set_state(HudState::Warning {
+                                            message: "Speech engine failed to start".to_string(),
+                                        });
+                                        hide_hud_after(&hud, 2400);
+                                        continue;
+                                    }
+                                    sidecars_sleeping = false;
+                                    if let Err(e) = sidecars.wait_ready(Duration::from_secs(45)).await {
+                                        eprintln!("[ERR]  sidecar ready timeout: {e}");
+                                        hud.set_state(HudState::Warning {
+                                            message: "Speech engine timed out".to_string(),
+                                        });
+                                        hide_hud_after(&hud, 2400);
+                                        continue;
+                                    }
+                                    hud.set_state(HudState::Processing {
+                                        target_badge: badge.clone(),
+                                        mode_badge: mode.label.clone(),
+                                        cloud_active,
+                                    });
+                                }
+                                sidecars.transcribe_wav(wav.clone(), &prime).await
+                            }
                         };
 
                         let raw_text = match stt_result {

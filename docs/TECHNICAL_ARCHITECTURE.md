@@ -26,7 +26,7 @@
 5. **Defense-in-Depth Safety Invariants:**
    - **Never auto-execute shell commands:** `never_auto_execute = true` on `shell-translate` hard-blocks `Enter` at the pipeline layer (`effective_auto_send`).
    - **Focus-safety for voice actions:** Windows UI Automation (`IUIAutomation::GetFocusedElement`) checks whether keyboard focus is inside an editable control (`focus_editable`) before firing non-editable app shortcuts (like `/` or `k` on YouTube).
-   - **Cross-window injection guard:** Captures foreground `HWND` on hotkey-down and verifies it before injecting; refuses cross-window paste if focus shifted.
+   - **Cross-window injection guard:** Captures foreground `HWND` on hotkey-down and verifies it before injecting; refuses cross-window paste if focus shifted and copies the text to the clipboard instead (dictation, selection replace and plugin actions; WSL bridge injections go to the original pane).
    - **Clipboard hygiene:** Marks temporary clipboard writes with Windows' `ExcludeClipboardContentFromMonitorProcessing`, `CanIncludeInClipboardHistory`, and `CanUploadToCloudClipboard` formats (the same standard used by 1Password/Bitwarden) and restores prior text using a clipboard sequence-number guard.
 6. **Zero-Config Reliability & Self-Healing:**
    - Kernel-level single-instance mutex (`Local\vaak-daemon-singleton`) prevents duplicate daemons.

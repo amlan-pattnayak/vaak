@@ -10,7 +10,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::sync::Mutex;
 use vaak_core::config::{
     load_modes, save_mode, DictionaryConfig, ModeProfile, ModelTier, ProviderConfig,
-    ProviderPreset, ResolvedLlm, VaakConfig,
+    ProviderPreset, ResolvedLlm, ResolvedStt, VaakConfig,
 };
 use vaak_core::history::{DictationRecord, HistoryStore};
 use vaak_core::ipc::{
@@ -197,18 +197,38 @@ async fn get_status() -> Result<DaemonStatus, String> {
     Ok(DaemonStatus {
         running: false,
         paused: false,
-        speech: SpeechStatus {
-            model: cfg
-                .stt
-                .local_model
-                .file_name()
-                .and_then(|s| s.to_str())
-                .unwrap_or("ggml-large-v3-turbo-q5_0.bin")
-                .to_string(),
-            size_mb,
-            device: "GPU".to_string(),
-            state: state.to_string(),
-            typical_ms: None,
+        speech: match cfg.resolve_stt() {
+            ResolvedStt::External {
+                id,
+                provider,
+                model,
+                leaves_pc,
+            } => SpeechStatus {
+                model,
+                size_mb: 0,
+                device: if leaves_pc { "Cloud".into() } else { "Local".into() },
+                state: "ready".to_string(),
+                typical_ms: None,
+                provider: Some(id),
+                provider_label: Some(provider.label),
+                leaves_pc,
+            },
+            ResolvedStt::LocalSidecar => SpeechStatus {
+                model: cfg
+                    .stt
+                    .local_model
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("ggml-large-v3-turbo-q5_0.bin")
+                    .to_string(),
+                size_mb,
+                device: "GPU".to_string(),
+                state: state.to_string(),
+                typical_ms: None,
+                provider: Some("local".to_string()),
+                provider_label: None,
+                leaves_pc: false,
+            },
         },
         cleanup: match cfg.resolve_llm() {
             ResolvedLlm::None => CleanupStatus {
@@ -379,6 +399,9 @@ struct ProviderSummary {
     base_url: String,
     model: String,
     models: Vec<String>,
+    stt_models: Vec<String>,
+    supports_stt: bool,
+    supports_llm: bool,
     account_id: Option<String>,
     gateway_id: Option<String>,
     leaves_pc: bool,
@@ -429,6 +452,9 @@ fn summarize_provider(id: String, p: ProviderConfig) -> ProviderSummary {
     let base_url = p.effective_base_url();
     let model = p.effective_model();
     let models = p.effective_models();
+    let stt_models = p.effective_stt_models();
+    let supports_stt = p.preset.supports_stt();
+    let supports_llm = p.preset.supports_llm();
     ProviderSummary {
         id,
         preset: p.preset,
@@ -437,6 +463,9 @@ fn summarize_provider(id: String, p: ProviderConfig) -> ProviderSummary {
         base_url,
         model,
         models,
+        stt_models,
+        supports_stt,
+        supports_llm,
         account_id: p.account_id,
         gateway_id: p.gateway_id,
         leaves_pc,
@@ -544,11 +573,37 @@ async fn save_provider(
     }
     provider.models = norm_models;
 
+    // Normalize STT models list (and seed default STT model when adding an STT-capable provider).
+    let mut norm_stt: Vec<String> = Vec::new();
+    for m in &provider.stt_models {
+        let t = m.trim();
+        if !t.is_empty() && !norm_stt.iter().any(|x| x == t) {
+            norm_stt.push(t.to_string());
+        }
+    }
+    if norm_stt.is_empty() && provider.preset.supports_stt() {
+        let def = provider.preset.default_stt_model();
+        if !def.is_empty() {
+            norm_stt.push(def.to_string());
+        }
+    }
+    provider.stt_models = norm_stt;
+
     let is_groq = id == "groq";
     if is_groq {
         cfg.byok.groq.enabled = provider.enabled;
         if !provider.model.trim().is_empty() {
             cfg.byok.groq.llm_model = provider.model.clone();
+        }
+        if let Some(first_stt) = provider.stt_models.first() {
+            cfg.byok.groq.stt_model = first_stt.clone();
+        }
+    }
+    if cfg.stt.provider == id {
+        if let Some(active_stt) = cfg.stt.model.as_deref() {
+            if !provider.stt_models.is_empty() && !provider.stt_models.iter().any(|x| x == active_stt) {
+                cfg.stt.model = provider.stt_models.first().cloned();
+            }
         }
     }
     // If this provider is currently active and its selected `llm.model` was deleted, update to effective_model.
@@ -589,6 +644,10 @@ async fn remove_provider(id: String) -> Result<(), String> {
             if cfg.stt.provider == "groq" {
                 cfg.stt.provider = "local".to_string();
             }
+        }
+        if cfg.stt.provider == id {
+            cfg.stt.provider = "local".to_string();
+            cfg.stt.model = None;
         }
         if cfg.llm.provider == id {
             cfg.llm.provider = "none".to_string();
@@ -762,7 +821,9 @@ fn list_speech_models() -> Vec<SpeechModelFile> {
                 .filter_map(|e| e.ok())
                 .filter_map(|e| {
                     let file = e.file_name().to_string_lossy().into_owned();
-                    let whisper = file.starts_with("ggml-") && file.ends_with(".bin") && !file.contains("silero");
+                    let lower = file.to_ascii_lowercase();
+                    let whisper = (lower.starts_with("ggml-") && lower.ends_with(".bin") && !lower.contains("silero"))
+                        || (lower.contains("whisper") && (lower.ends_with(".bin") || lower.ends_with(".gguf")));
                     let size_mb = e.metadata().ok()?.len() / 1_000_000;
                     whisper.then_some(SpeechModelFile { file, size_mb })
                 })

@@ -96,7 +96,11 @@ pub struct AudioConfig {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SttConfig {
-    pub provider: String, // "local" | "groq"
+    /// `"local"` (bundled whisper-server) or a key in `[providers]` (or legacy `"groq"`).
+    pub provider: String,
+    /// Optional model override for the selected external STT provider.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
     pub local_bin: PathBuf,
     pub local_model: PathBuf,
     pub language: String,
@@ -134,6 +138,12 @@ pub enum ProviderPreset {
     Gemini,
     Anthropic,
     LmStudio,
+    Sarvam,
+    Elevenlabs,
+    Huggingface,
+    Mistral,
+    Fireworks,
+    Together,
     Custom,
 }
 
@@ -149,7 +159,20 @@ impl ProviderPreset {
             Self::Gemini => "https://generativelanguage.googleapis.com/v1beta/openai",
             Self::Anthropic => "https://api.anthropic.com/v1",
             Self::LmStudio => "http://localhost:1234/v1",
+            Self::Sarvam => "https://api.sarvam.ai",
+            Self::Elevenlabs => "https://api.elevenlabs.io/v1",
+            Self::Huggingface => "https://router.huggingface.co/v1",
+            Self::Mistral => "https://api.mistral.ai/v1",
+            Self::Fireworks => "https://api.fireworks.ai/inference/v1",
+            Self::Together => "https://api.together.ai/v1",
             Self::Custom => "",
+        }
+    }
+
+    pub fn default_stt_base_url(self) -> &'static str {
+        match self {
+            Self::Fireworks => "https://audio-turbo.us-virginia-1.direct.fireworks.ai/v1",
+            _ => self.default_base_url(),
         }
     }
 
@@ -163,9 +186,45 @@ impl ProviderPreset {
             Self::Openai => "gpt-4o-mini",
             Self::Gemini => "gemini-2.5-flash",
             Self::Anthropic => "claude-haiku-4-5-20251001",
-            Self::LmStudio => "",
-            Self::Custom => "",
+            Self::Mistral => "mistral-small-latest",
+            Self::Fireworks => "accounts/fireworks/models/llama-v3p3-70b-instruct",
+            Self::Together => "meta-llama/Meta-Llama-3.1-8B-Instruct-Turbo",
+            Self::Huggingface => "",
+            Self::Sarvam | Self::Elevenlabs | Self::LmStudio | Self::Custom => "",
         }
+    }
+
+    pub fn default_stt_model(self) -> &'static str {
+        match self {
+            Self::Groq => "whisper-large-v3-turbo",
+            Self::Openai => "gpt-4o-mini-transcribe",
+            Self::Sarvam => "saaras:v4",
+            Self::Elevenlabs => "scribe_v2",
+            Self::Huggingface => "openai/whisper-large-v3-turbo",
+            Self::Mistral => "voxtral-mini-latest",
+            Self::Fireworks => "whisper-v3-turbo",
+            Self::Together => "openai/whisper-large-v3",
+            _ => "",
+        }
+    }
+
+    pub fn supports_stt(self) -> bool {
+        matches!(
+            self,
+            Self::Groq
+                | Self::Openai
+                | Self::Sarvam
+                | Self::Elevenlabs
+                | Self::Huggingface
+                | Self::Mistral
+                | Self::Fireworks
+                | Self::Together
+                | Self::Custom
+        )
+    }
+
+    pub fn supports_llm(self) -> bool {
+        !matches!(self, Self::Sarvam | Self::Elevenlabs)
     }
 
     pub fn default_label(self) -> &'static str {
@@ -179,6 +238,12 @@ impl ProviderPreset {
             Self::Gemini => "Google Gemini",
             Self::Anthropic => "Anthropic",
             Self::LmStudio => "LM Studio",
+            Self::Sarvam => "Sarvam AI",
+            Self::Elevenlabs => "ElevenLabs",
+            Self::Huggingface => "Hugging Face",
+            Self::Mistral => "Mistral",
+            Self::Fireworks => "Fireworks AI",
+            Self::Together => "Together AI",
             Self::Custom => "Custom",
         }
     }
@@ -198,9 +263,12 @@ pub struct ProviderConfig {
     pub base_url: String,
     #[serde(default)]
     pub model: String,
-    /// Saved models pinned under this provider for 1-click switching on Models.
+    /// Saved LLM models pinned under this provider for 1-click switching on Models.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub models: Vec<String>,
+    /// Saved Speech-to-Text models pinned under this provider for 1-click switching on Models.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stt_models: Vec<String>,
     /// Cloudflare Account ID (used by `cloudflare_ai_gateway`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account_id: Option<String>,
@@ -262,6 +330,31 @@ impl ProviderConfig {
         out
     }
 
+    pub fn effective_stt_base_url(&self) -> String {
+        let custom = self.base_url.trim().trim_end_matches('/');
+        if !custom.is_empty() && self.preset != ProviderPreset::Fireworks {
+            return custom.to_string();
+        }
+        self.preset.default_stt_base_url().to_string()
+    }
+
+    pub fn effective_stt_models(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for m in &self.stt_models {
+            let t = m.trim();
+            if !t.is_empty() && !out.iter().any(|x| x == t) {
+                out.push(t.to_string());
+            }
+        }
+        if out.is_empty() {
+            let def = self.preset.default_stt_model();
+            if !def.is_empty() {
+                out.push(def.to_string());
+            }
+        }
+        out
+    }
+
     /// True if requests to this provider leave this PC (drives amber `--vaak-cloud` indicator).
     pub fn leaves_pc(&self) -> bool {
         let url = self.effective_base_url();
@@ -305,6 +398,17 @@ pub fn url_leaves_pc(base_url: &str) -> bool {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ResolvedLlm {
     None,
+    LocalSidecar,
+    External {
+        id: String,
+        provider: ProviderConfig,
+        model: String,
+        leaves_pc: bool,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ResolvedStt {
     LocalSidecar,
     External {
         id: String,
@@ -426,6 +530,7 @@ impl VaakConfig {
                 base_url: self.byok.groq.base_url.clone(),
                 model: self.byok.groq.llm_model.clone(),
                 models: vec![self.byok.groq.llm_model.clone()],
+                stt_models: vec![self.byok.groq.stt_model.clone()],
                 account_id: None,
                 gateway_id: None,
             });
@@ -461,9 +566,43 @@ impl VaakConfig {
         }
     }
 
+    /// Resolves the active Speech-to-Text backend.
+    pub fn resolve_stt(&self) -> ResolvedStt {
+        match self.stt.provider.as_str() {
+            "local" | "" => ResolvedStt::LocalSidecar,
+            id => match self.effective_provider(id) {
+                Some(provider) if provider.enabled && provider.preset.supports_stt() => {
+                    let model = self
+                        .stt
+                        .model
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(String::from)
+                        .or_else(|| provider.effective_stt_models().into_iter().next())
+                        .unwrap_or_else(|| provider.preset.default_stt_model().to_string());
+                    let leaves_pc = provider.leaves_pc();
+                    ResolvedStt::External {
+                        id: id.to_string(),
+                        provider,
+                        model,
+                        leaves_pc,
+                    }
+                }
+                _ => ResolvedStt::LocalSidecar,
+            },
+        }
+    }
+
     /// True if either STT or the active LLM sends data off this PC.
     pub fn is_any_cloud_active(&self) -> bool {
-        let stt_cloud = self.byok.groq.enabled && self.stt.provider == "groq";
+        let stt_cloud = matches!(
+            self.resolve_stt(),
+            ResolvedStt::External {
+                leaves_pc: true,
+                ..
+            }
+        );
         let llm_cloud = matches!(
             self.resolve_llm(),
             ResolvedLlm::External {
@@ -613,6 +752,7 @@ mod tests {
             base_url: String::new(),
             model: "openai/gpt-4o-mini".into(),
             models: Vec::new(),
+            stt_models: Vec::new(),
             account_id: Some("acct123".into()),
             gateway_id: Some("my-gw".into()),
         };
@@ -656,6 +796,7 @@ mod tests {
                 base_url: "http://localhost:11434/v1".into(),
                 model: "qwen3:4b".into(),
                 models: Vec::new(),
+                stt_models: Vec::new(),
                 account_id: None,
                 gateway_id: None,
             },
@@ -686,6 +827,7 @@ mod tests {
                 base_url: String::new(),
                 model: "google/gemini-2.5-flash".into(),
                 models: Vec::new(),
+                stt_models: Vec::new(),
                 account_id: None,
                 gateway_id: None,
             },

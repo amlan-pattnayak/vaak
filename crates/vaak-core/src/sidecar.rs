@@ -317,6 +317,32 @@ pub async fn check_provider(
         return probe_chat_completion(&client, provider, api_key, gateway_token).await;
     }
 
+    // OpenRouter's /models endpoint is public, so verify the API key explicitly via /key first.
+    if provider.preset == ProviderPreset::Openrouter {
+        let key_url = format!("{base_url}/key");
+        let key_req = apply_provider_headers(client.get(&key_url), provider, api_key, gateway_token);
+        match key_req.send().await {
+            Ok(resp) if resp.status().is_success() => {}
+            Ok(resp) => {
+                let status = resp.status();
+                let txt = resp.text().await.unwrap_or_default();
+                let brief: String = txt.chars().take(180).collect();
+                return ProviderCheckResult {
+                    ok: false,
+                    models: Vec::new(),
+                    error: Some(format!("OpenRouter rejected key (HTTP {status}): {brief}")),
+                };
+            }
+            Err(e) => {
+                return ProviderCheckResult {
+                    ok: false,
+                    models: Vec::new(),
+                    error: Some(format!("Could not reach OpenRouter: {e}")),
+                };
+            }
+        }
+    }
+
     let url = format!("{base_url}/models");
     let req = apply_provider_headers(client.get(&url), provider, api_key, gateway_token);
     match req.send().await {

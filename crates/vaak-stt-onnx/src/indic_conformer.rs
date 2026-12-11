@@ -143,7 +143,14 @@ impl IndicConformerModel {
             other => bail!("unexpected ctc_decoder output shape: {other:?}"),
         };
 
-        let lang_code = self.resolve_language(language, logits, time_steps, vocab_size, vocab_major);
+        let lang_code = resolve_language(
+            &self.languages,
+            language,
+            logits,
+            time_steps,
+            vocab_size,
+            vocab_major,
+        );
         let spec = self
             .languages
             .get(&lang_code)
@@ -160,28 +167,29 @@ impl IndicConformerModel {
             &spec.tokens,
         ))
     }
+}
 
-    fn resolve_language(
-        &self,
-        requested: Option<&str>,
-        logits: &[f32],
-        time_steps: usize,
-        vocab_size: usize,
-        vocab_major: bool,
-    ) -> String {
-        if let Some(raw) = requested {
-            let norm = normalize_indic_lang(raw);
-            if !norm.is_empty() && norm != "auto" && self.languages.contains_key(&norm) {
-                return norm;
-            }
+fn resolve_language(
+    languages: &HashMap<String, LanguageSpec>,
+    requested: Option<&str>,
+    logits: &[f32],
+    time_steps: usize,
+    vocab_size: usize,
+    vocab_major: bool,
+) -> String {
+    if let Some(raw) = requested {
+        let norm = normalize_indic_lang(raw);
+        if !norm.is_empty() && norm != "auto" && languages.contains_key(&norm) {
+            return norm;
         }
+    }
 
-        // Auto-detect across the 22 languages by picking the language whose vocabulary has the
-        // highest mean non-blank margin over blank across frames where a token beats blank.
-        let mut best_lang = "hi".to_string();
-        let mut best_score = f32::NEG_INFINITY;
+    // Auto-detect across the 22 languages by picking the language whose vocabulary has the
+    // highest mean non-blank margin over blank across frames where a token beats blank.
+    let mut best_lang = "hi".to_string();
+    let mut best_score = f32::NEG_INFINITY;
 
-        for (code, spec) in &self.languages {
+    for (code, spec) in languages {
             let Some(&blank_id) = spec.ids.last() else {
                 continue;
             };
@@ -215,11 +223,10 @@ impl IndicConformerModel {
                     best_score = score;
                     best_lang = code.clone();
                 }
-            }
         }
-
-        best_lang
     }
+
+    best_lang
 }
 
 fn normalize_indic_lang(raw: &str) -> String {

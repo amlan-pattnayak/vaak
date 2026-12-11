@@ -7,6 +7,7 @@ members = [
     "crates/vaak-hud-rune",
     "crates/vaak-win32",
     "crates/vaak-cli",
+    "crates/vaak-stt-onnx",
 ]
 exclude = ["apps/vaak-settings/src-tauri"]
 

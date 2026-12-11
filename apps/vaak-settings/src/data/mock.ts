@@ -146,13 +146,19 @@ const MANY_WORDS = (
 const MODELS: ModelSettings = {
   speech: {
     provider: "local",
-    chosen: "large-v3-turbo", language: "en",
+    chosen: "large-v3-turbo", language: "en", onnxAvailable: true,
     options: [
-      { id: "large-v3-turbo", name: "Whisper large-v3 turbo", file: "ggml-large-v3-turbo-q5_0.bin", sizeMb: 574, state: "ready",
+      { id: "large-v3-turbo", name: "Whisper large-v3 turbo", file: "ggml-large-v3-turbo-q5_0.bin", sizeMb: 574, state: "ready", engine: "whisper", catalog: true,
         note: "The most accurate. Fast on an NVIDIA graphics card, slow on the processor. Any language." },
-      { id: "small.en", name: "Whisper small", file: "ggml-small.en-q5_1.bin", sizeMb: 190, state: "ready",
+      { id: "parakeet-tdt-0.6b-v3-int8", name: "NVIDIA Parakeet v3", file: "parakeet-tdt-0.6b-v3-int8", sizeMb: 670, state: "missing", engine: "parakeet", catalog: true,
+        note: "Very fast on the processor (keeps graphics memory free). Auto-detects 25 European languages." },
+      { id: "indic-conformer-600m-int8", name: "AI4Bharat IndicConformer 600M", file: "indic-conformer-600m-int8", sizeMb: 676, state: "missing", engine: "indic-conformer", catalog: true,
+        note: "Runs on the processor for all 22 official Indian languages (Hindi, Gujarati, Odia, Tamil, Telugu, and more)." },
+      { id: "sense-voice-small-int8", name: "SenseVoice Small", file: "sense-voice-small-int8", sizeMb: 240, state: "missing", engine: "sensevoice", catalog: true,
+        note: "Ultra-fast on the processor for Chinese, Cantonese, English, Japanese, and Korean." },
+      { id: "small.en", name: "Whisper small", file: "ggml-small.en-q5_1.bin", sizeMb: 190, state: "ready", engine: "whisper", catalog: true,
         note: "English only. Good for everyday dictation and much quicker on the processor." },
-      { id: "base.en", name: "Whisper base", file: "ggml-base.en-q5_1.bin", sizeMb: 60, state: "missing",
+      { id: "base.en", name: "Whisper base", file: "ggml-base.en-q5_1.bin", sizeMb: 60, state: "missing", engine: "whisper", catalog: true,
         note: "English only. The quickest; gets more names and jargon wrong." },
     ],
   },
@@ -325,6 +331,18 @@ export function createMockBridge(s: Scenario): Bridge {
     startVaak: async () => { d.status.running = true; changed(); },
     stopVaak: async () => { d.status.running = false; changed(); },
     downloadModel: async () => {},
+    downloadSpeechModel: async (id: string) => {
+      d.models.speech.options = d.models.speech.options.map((o) => (o.id === id ? { ...o, state: "downloading" } : o));
+      changed();
+      await new Promise((r) => setTimeout(r, 900));
+      d.models.speech.options = d.models.speech.options.map((o) => (o.id === id ? { ...o, state: "ready" } : o));
+      changed();
+    },
+    deleteSpeechModel: async (id: string) => {
+      d.models.speech.options = d.models.speech.options.map((o) => (o.id === id ? { ...o, state: "missing" } : o));
+      changed();
+    },
+    onModelDownload: () => () => {},
     restartSpeech: async () => {
       d.status.speech = { ...d.status.speech, state: "loading" };
       changed();

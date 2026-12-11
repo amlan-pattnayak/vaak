@@ -11,7 +11,10 @@ use reqwest::multipart::{Form, Part};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::config::{ProviderConfig, ProviderPreset, VaakConfig};
+use crate::config::{
+    is_local_stt_model_ready, resolve_onnx_bin, LocalSttEngine, ProviderConfig, ProviderPreset,
+    VaakConfig,
+};
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -534,39 +537,80 @@ impl SidecarManager {
         self.llama_port = cfg.llm.port;
 
         if cfg.stt.provider == "local" && !self.is_whisper_running() {
-            let bin = config_root.join(&cfg.stt.local_bin);
+            let engine = cfg.stt.effective_local_engine();
             let model = config_root.join(&cfg.stt.local_model);
-            if !bin.exists() {
-                return Err(anyhow!(
-                    "whisper-server not found at {} (run scripts/fetch-sidecars.ps1)",
-                    bin.display()
-                ));
+            match engine {
+                LocalSttEngine::Whisper => {
+                    let bin = config_root.join(&cfg.stt.local_bin);
+                    if !bin.exists() {
+                        return Err(anyhow!(
+                            "whisper-server not found at {} (run scripts/fetch-sidecars.ps1)",
+                            bin.display()
+                        ));
+                    }
+                    if !model.is_file() {
+                        return Err(anyhow!(
+                            "whisper model not found at {} (download it in Models)",
+                            model.display()
+                        ));
+                    }
+                    let bin_dir = bin.parent().unwrap_or(config_root);
+                    let mut cmd = Command::new(&bin);
+                    cmd.current_dir(bin_dir)
+                        .args([
+                            "-m",
+                            &model.to_string_lossy(),
+                            "--host",
+                            "127.0.0.1",
+                            "--port",
+                            &cfg.stt.port.to_string(),
+                            "-l",
+                            &cfg.stt.language,
+                        ])
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null());
+                    self.whisper = Some(
+                        spawn_hidden(&mut cmd)
+                            .with_context(|| format!("failed to spawn {}", bin.display()))?,
+                    );
+                }
+                onnx_engine => {
+                    let bin = resolve_onnx_bin(config_root, &cfg.stt.onnx_bin).ok_or_else(|| {
+                        anyhow!(
+                            "vaak-stt-onnx.exe not found beside vaak.exe or at {}",
+                            config_root.join(&cfg.stt.onnx_bin).display()
+                        )
+                    })?;
+                    if !is_local_stt_model_ready(&model, onnx_engine) {
+                        return Err(anyhow!(
+                            "{} model files incomplete at {} (download it in Models)",
+                            onnx_engine.as_str(),
+                            model.display()
+                        ));
+                    }
+                    let bin_dir = bin.parent().unwrap_or(config_root);
+                    let mut cmd = Command::new(&bin);
+                    cmd.current_dir(bin_dir)
+                        .args([
+                            "--engine",
+                            onnx_engine.as_str(),
+                            "--model-dir",
+                            &model.to_string_lossy(),
+                            "--host",
+                            "127.0.0.1",
+                            "--port",
+                            &cfg.stt.port.to_string(),
+                            "--language",
+                            &cfg.stt.language,
+                        ])
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null());
+                    self.whisper = Some(
+                        spawn_hidden(&mut cmd)
+                            .with_context(|| format!("failed to spawn {}", bin.display()))?,
+                    );
+                }
             }
-            if !model.exists() {
-                return Err(anyhow!(
-                    "whisper model not found at {} (run scripts/fetch-models.ps1)",
-                    model.display()
-                ));
-            }
-            let bin_dir = bin.parent().unwrap_or(config_root);
-            let mut cmd = Command::new(&bin);
-            cmd.current_dir(bin_dir)
-                .args([
-                    "-m",
-                    &model.to_string_lossy(),
-                    "--host",
-                    "127.0.0.1",
-                    "--port",
-                    &cfg.stt.port.to_string(),
-                    "-l",
-                    &cfg.stt.language,
-                ])
-                .stdout(Stdio::null())
-                .stderr(Stdio::null());
-            self.whisper = Some(
-                spawn_hidden(&mut cmd)
-                    .with_context(|| format!("failed to spawn {}", bin.display()))?,
-            );
         }
 
         if cfg.llm.provider == "local" && !self.is_llama_running() {
@@ -676,6 +720,15 @@ impl SidecarManager {
     }
 
     pub async fn transcribe_wav(&self, wav_bytes: Vec<u8>, prompt: &str) -> Result<String> {
+        self.transcribe_wav_lang(wav_bytes, prompt, "").await
+    }
+
+    pub async fn transcribe_wav_lang(
+        &self,
+        wav_bytes: Vec<u8>,
+        prompt: &str,
+        language: &str,
+    ) -> Result<String> {
         let url = format!("http://127.0.0.1:{}/inference", self.whisper_port);
         let file_part = Part::bytes(wav_bytes)
             .file_name("audio.wav")
@@ -689,6 +742,9 @@ impl SidecarManager {
         if !prompt.is_empty() {
             form = form.text("prompt", prompt.to_string());
         }
+        if !language.is_empty() {
+            form = form.text("language", language.to_string());
+        }
 
         let resp = self
             .client
@@ -696,12 +752,12 @@ impl SidecarManager {
             .multipart(form)
             .send()
             .await
-            .with_context(|| format!("whisper-server request failed ({url})"))?;
+            .with_context(|| format!("local STT request failed ({url})"))?;
 
         if !resp.status().is_success() {
             let status = resp.status();
             let body = resp.text().await.unwrap_or_default();
-            return Err(anyhow!("whisper-server returned {status}: {body}"));
+            return Err(anyhow!("local STT server returned {status}: {body}"));
         }
 
         #[derive(Deserialize)]

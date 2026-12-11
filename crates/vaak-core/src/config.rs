@@ -160,13 +160,13 @@ fn default_onnx_bin() -> PathBuf {
     PathBuf::from("bin/vaak-stt-onnx.exe")
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct LocalSttFileSpec {
     pub filename: &'static str,
     pub url: &'static str,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct LocalSttCatalogEntry {
     pub id: &'static str,
     pub name: &'static str,

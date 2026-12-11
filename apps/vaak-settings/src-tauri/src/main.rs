@@ -9,7 +9,8 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::sync::Mutex;
 use vaak_core::config::{
-    load_modes, save_mode, DictionaryConfig, ModeProfile, ModelTier, VaakConfig,
+    load_modes, save_mode, DictionaryConfig, ModeProfile, ModelTier, ProviderConfig,
+    ProviderPreset, ResolvedLlm, VaakConfig,
 };
 use vaak_core::history::{DictationRecord, HistoryStore};
 use vaak_core::ipc::{
@@ -17,7 +18,9 @@ use vaak_core::ipc::{
 };
 use vaak_core::plugins::{ensure_default_plugins, save_plugin, PluginRegistry, PluginSpec};
 use vaak_core::sidecar::{
-    delete_groq_api_key, get_groq_api_key, set_groq_api_key, verify_groq_key,
+    check_provider, delete_groq_api_key, delete_provider_api_key, delete_provider_gateway_token,
+    get_groq_api_key, get_provider_api_key, get_provider_gateway_token, set_groq_api_key,
+    set_provider_api_key, set_provider_gateway_token, verify_groq_key, ProviderCheckResult,
 };
 
 struct StreamState {
@@ -207,16 +210,37 @@ async fn get_status() -> Result<DaemonStatus, String> {
             state: state.to_string(),
             typical_ms: None,
         },
-        cleanup: CleanupStatus {
-            provider: cfg.llm.provider.clone(),
-            model: if cfg.llm.provider == "none" {
-                None
-            } else {
-                Some(cfg.byok.groq.llm_model.clone())
+        cleanup: match cfg.resolve_llm() {
+            ResolvedLlm::None => CleanupStatus {
+                provider: "none".to_string(),
+                model: None,
+                provider_label: None,
+                leaves_pc: false,
+            },
+            ResolvedLlm::LocalSidecar => CleanupStatus {
+                provider: "local".to_string(),
+                model: cfg
+                    .llm
+                    .local_model
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .map(String::from),
+                provider_label: Some("Qwen3 1.7B".to_string()),
+                leaves_pc: false,
+            },
+            ResolvedLlm::External {
+                id,
+                provider,
+                model,
+                leaves_pc,
+            } => CleanupStatus {
+                provider: id,
+                model: Some(model),
+                provider_label: Some(provider.label),
+                leaves_pc,
             },
         },
-        cloud: cfg.byok.groq.enabled
-            && (cfg.stt.provider == "groq" || cfg.llm.provider == "groq"),
+        cloud: cfg.is_any_cloud_active(),
         wsl: "not-set-up".to_string(),
         gpu: None::<GpuStatus>,
         memory: None,
@@ -343,6 +367,236 @@ async fn save_modes(modes: Vec<ModeProfile>, default_mode: String) -> Result<(),
     cfg.save(&root.join("config.toml"))
         .map_err(|e| e.to_string())?;
     notify_reload().await;
+    Ok(())
+}
+
+#[derive(Serialize)]
+struct ProviderSummary {
+    id: String,
+    preset: ProviderPreset,
+    label: String,
+    enabled: bool,
+    base_url: String,
+    model: String,
+    models: Vec<String>,
+    account_id: Option<String>,
+    gateway_id: Option<String>,
+    leaves_pc: bool,
+    key_saved: bool,
+    key_end: Option<String>,
+    key_masked: Option<String>,
+    gateway_token_saved: bool,
+}
+
+fn mask_tail(secret: &str) -> String {
+    secret
+        .chars()
+        .rev()
+        .take(4)
+        .collect::<String>()
+        .chars()
+        .rev()
+        .collect()
+}
+
+/// Non-secret visual fingerprint of a saved API key (prefix + masked middle + last 4 chars),
+/// e.g. `sk-or-••••••••b7ea` or `gsk_••••••••91f2`. The full key is never returned to the UI.
+fn mask_secret(secret: &str) -> String {
+    let chars: Vec<char> = secret.trim().chars().collect();
+    let len = chars.len();
+    if len <= 4 {
+        return "••••••••".to_string();
+    }
+    if len < 10 {
+        let head: String = chars.iter().take(2).collect();
+        let tail: String = chars.iter().skip(len - 2).collect();
+        return format!("{head}••••{tail}");
+    }
+    let prefix_len = if secret.trim().starts_with("sk-or-") || secret.trim().starts_with("sk-ant-") {
+        6
+    } else {
+        4
+    };
+    let head: String = chars.iter().take(prefix_len).collect();
+    let tail: String = chars.iter().skip(len - 4).collect();
+    format!("{head}••••••••{tail}")
+}
+
+fn summarize_provider(id: String, p: ProviderConfig) -> ProviderSummary {
+    let key = get_provider_api_key(&id).ok().flatten();
+    let gw_tok = get_provider_gateway_token(&id).ok().flatten();
+    let leaves_pc = p.leaves_pc();
+    let base_url = p.effective_base_url();
+    let model = p.effective_model();
+    let models = p.effective_models();
+    ProviderSummary {
+        id,
+        preset: p.preset,
+        label: p.label,
+        enabled: p.enabled,
+        base_url,
+        model,
+        models,
+        account_id: p.account_id,
+        gateway_id: p.gateway_id,
+        leaves_pc,
+        key_saved: key.is_some(),
+        key_end: key.as_deref().map(mask_tail),
+        key_masked: key.as_deref().map(mask_secret),
+        gateway_token_saved: gw_tok.is_some(),
+    }
+}
+
+#[tauri::command]
+fn list_providers() -> Result<Vec<ProviderSummary>, String> {
+    let cfg = load_cfg(&config_root())?;
+    let mut out: Vec<ProviderSummary> = cfg
+        .providers
+        .iter()
+        .map(|(id, p)| summarize_provider(id.clone(), p.clone()))
+        .collect();
+    if cfg.byok.groq.enabled && !cfg.providers.contains_key("groq") {
+        if let Some(p) = cfg.effective_provider("groq") {
+            out.push(summarize_provider("groq".to_string(), p));
+        }
+    }
+    Ok(out)
+}
+
+#[tauri::command]
+async fn save_provider(
+    id: String,
+    mut provider: ProviderConfig,
+    api_key: Option<String>,
+    gateway_token: Option<String>,
+    skip_check: Option<bool>,
+) -> Result<ProviderCheckResult, String> {
+    let id = id.trim().to_ascii_lowercase();
+    if id.is_empty() || id == "none" || id == "local" {
+        return Err("Invalid provider ID.".to_string());
+    }
+    let root = config_root();
+    let mut cfg = load_cfg(&root)?;
+
+    let new_key = api_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from);
+    let new_gw_tok = gateway_token
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from);
+
+    let effective_key = match &new_key {
+        Some(k) => Some(k.clone()),
+        None => get_provider_api_key(&id).ok().flatten(),
+    };
+    let effective_gw_tok = match &new_gw_tok {
+        Some(t) => Some(t.clone()),
+        None => get_provider_gateway_token(&id).ok().flatten(),
+    };
+
+    let check = if skip_check.unwrap_or(false) {
+        ProviderCheckResult {
+            ok: true,
+            models: Vec::new(),
+            error: None,
+        }
+    } else {
+        check_provider(&provider, effective_key.as_deref(), effective_gw_tok.as_deref()).await
+    };
+
+    if !check.ok {
+        return Ok(check);
+    }
+
+    if let Some(k) = new_key {
+        set_provider_api_key(&id, &k).map_err(|e| e.to_string())?;
+    }
+    if let Some(t) = new_gw_tok {
+        set_provider_gateway_token(&id, &t).map_err(|e| e.to_string())?;
+    }
+    if provider.model.trim().is_empty() {
+        if let Some(first) = provider
+            .models
+            .iter()
+            .map(|s| s.trim())
+            .find(|s| !s.is_empty())
+            .map(String::from)
+            .or_else(|| check.models.first().cloned())
+        {
+            provider.model = first;
+        }
+    }
+    // Keep `models` list normalized & deduplicated and ensure `model` is included if non-empty.
+    let mut norm_models: Vec<String> = Vec::new();
+    for m in &provider.models {
+        let t = m.trim();
+        if !t.is_empty() && !norm_models.iter().any(|x| x == t) {
+            norm_models.push(t.to_string());
+        }
+    }
+    let primary = provider.model.trim();
+    if !primary.is_empty() && !norm_models.iter().any(|x| x == primary) {
+        norm_models.insert(0, primary.to_string());
+    }
+    provider.models = norm_models;
+
+    let is_groq = id == "groq";
+    if is_groq {
+        cfg.byok.groq.enabled = provider.enabled;
+        if !provider.model.trim().is_empty() {
+            cfg.byok.groq.llm_model = provider.model.clone();
+        }
+    }
+    // If this provider is currently active and its selected `llm.model` was deleted, update to effective_model.
+    if cfg.llm.provider == id {
+        if let Some(active_m) = cfg.llm.model.as_deref() {
+            if !provider.models.is_empty() && !provider.models.iter().any(|x| x == active_m) {
+                cfg.llm.model = provider.models.first().cloned();
+            }
+        }
+    }
+    cfg.providers.insert(id, provider);
+    cfg.save(&root.join("config.toml"))
+        .map_err(|e| e.to_string())?;
+    notify_reload().await;
+    Ok(check)
+}
+
+#[tauri::command]
+async fn test_provider(id: String) -> Result<ProviderCheckResult, String> {
+    let cfg = load_cfg(&config_root())?;
+    let provider = cfg
+        .effective_provider(&id)
+        .ok_or_else(|| format!("Provider '{id}' not found"))?;
+    let api_key = get_provider_api_key(&id).ok().flatten();
+    let gw_tok = get_provider_gateway_token(&id).ok().flatten();
+    Ok(check_provider(&provider, api_key.as_deref(), gw_tok.as_deref()).await)
+}
+
+#[tauri::command]
+async fn remove_provider(id: String) -> Result<(), String> {
+    let _ = delete_provider_api_key(&id);
+    let _ = delete_provider_gateway_token(&id);
+    let root = config_root();
+    if let Ok(mut cfg) = load_cfg(&root) {
+        cfg.providers.remove(&id);
+        if id == "groq" {
+            cfg.byok.groq.enabled = false;
+            if cfg.stt.provider == "groq" {
+                cfg.stt.provider = "local".to_string();
+            }
+        }
+        if cfg.llm.provider == id {
+            cfg.llm.provider = "none".to_string();
+            cfg.llm.model = None;
+        }
+        let _ = cfg.save(&root.join("config.toml"));
+        notify_reload().await;
+    }
     Ok(())
 }
 
@@ -852,6 +1106,10 @@ fn main() {
             get_groq_key_info,
             save_groq_key,
             forget_groq_key,
+            list_providers,
+            save_provider,
+            test_provider,
+            remove_provider,
             start_vaak,
             stop_vaak,
             replay_dictation,

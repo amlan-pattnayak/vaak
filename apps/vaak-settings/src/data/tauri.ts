@@ -17,6 +17,10 @@ import type {
   PillSettings,
   PluginInfo,
   PrivacySettings,
+  ProviderCheckResult,
+  ProviderDraft,
+  ProviderInfo,
+  ProviderPreset,
   Status,
 } from "./bridge";
 
@@ -58,6 +62,7 @@ type RustConfig = {
   };
   llm: {
     provider: string;
+    model?: string;
     local_bin: string;
     local_model: string;
     ctx_size: number;
@@ -73,6 +78,19 @@ type RustConfig = {
       base_url: string;
     };
   };
+  providers?: Record<
+    string,
+    {
+      preset: ProviderPreset;
+      label: string;
+      enabled: boolean;
+      base_url: string;
+      model: string;
+      models?: string[];
+      account_id?: string;
+      gateway_id?: string;
+    }
+  >;
 };
 
 type RustMode = {
@@ -118,7 +136,12 @@ export function createTauriBridge(): Bridge {
           state: "ready" | "sleeping" | "loading" | "missing" | "downloading" | "stopped";
           typical_ms?: [number, number];
         };
-        cleanup: { provider: "none" | "local" | "groq"; model?: string };
+        cleanup: {
+          provider: string;
+          model?: string;
+          provider_label?: string;
+          leaves_pc?: boolean;
+        };
         cloud: boolean;
         wsl: "connected" | "not-set-up";
         gpu: { name: string; total_mb: number; parts: { label: string; mb: number }[] } | null;
@@ -134,7 +157,12 @@ export function createTauriBridge(): Bridge {
           state: s.speech.state,
           typicalMs: s.speech.typical_ms,
         },
-        cleanup: s.cleanup,
+        cleanup: {
+          provider: s.cleanup.provider,
+          model: s.cleanup.model,
+          providerLabel: s.cleanup.provider_label,
+          leavesPc: Boolean(s.cleanup.leaves_pc),
+        },
         cloud: s.cloud,
         wsl: s.wsl,
         gpu: s.gpu ? { name: s.gpu.name, totalMb: s.gpu.total_mb, parts: s.gpu.parts } : null,
@@ -148,7 +176,7 @@ export function createTauriBridge(): Bridge {
       // graphics memory in use, to the 0.1 GB Home shows, so the bar follows models loading and unloading
       const gpuUsed = `${Math.round((next.gpu?.parts.reduce((a, p) => a + p.mb, 0) ?? 0) / 100)}/${Math.round((next.gpu?.parts.find((p) => p.label === "vaak")?.mb ?? 0) / 100)}`;
       const ramUsed = `${Math.round((next.memory?.inUseMb ?? 0) / 100)}/${Math.round((next.memory?.vaakMb ?? 0) / 100)}`;
-      const sig = `${next.running}|${next.speech.state}|${next.speech.model}|${next.mic.connected}|${next.mic.chosen}|${next.wsl}|${gpuUsed}|${ramUsed}|${next.cleanup.provider}`;
+      const sig = `${next.running}|${next.speech.state}|${next.speech.model}|${next.mic.connected}|${next.mic.chosen}|${next.wsl}|${gpuUsed}|${ramUsed}|${next.cleanup.provider}|${next.cleanup.model ?? ""}|${next.cloud}`;
       if (lastSig && sig !== lastSig) notify();
       lastSig = sig;
       return next;
@@ -438,7 +466,8 @@ export function createTauriBridge(): Bridge {
           })),
         },
         cleanup: {
-          provider: cfg.llm.provider as "none" | "local" | "groq",
+          provider: cfg.llm.provider,
+          model: cfg.llm.model,
           local: {
             id: "qwen3-1.7b",
             name: "Qwen3 1.7B",
@@ -461,6 +490,7 @@ export function createTauriBridge(): Bridge {
       cfg.stt.local_model = dir + v.speech.chosen;
       cfg.stt.language = v.speech.language;
       cfg.llm.provider = v.cleanup.provider;
+      cfg.llm.model = v.cleanup.model;
       cfg.llm.bypass_max_words = v.cleanup.skipUnderWords;
       cfg.llm.apply_to_dictation = v.cleanup.applyToDictation;
       cfg.general.idle_unload_minutes = v.idleUnloadMin;
@@ -468,13 +498,48 @@ export function createTauriBridge(): Bridge {
     },
 
     async privacy(): Promise<PrivacySettings> {
-      const [cfg, keyInfo] = await Promise.all([
+      const [cfg, keyInfo, rawProviders] = await Promise.all([
         loadConfig(),
         invoke<{ key_saved: boolean; key_end?: string }>("get_groq_key_info"),
+        invoke<
+          {
+            id: string;
+            preset: ProviderPreset;
+            label: string;
+            enabled: boolean;
+            base_url: string;
+            model: string;
+            models?: string[];
+            account_id?: string;
+            gateway_id?: string;
+            leaves_pc: boolean;
+            key_saved: boolean;
+            key_end?: string;
+            key_masked?: string;
+            gateway_token_saved: boolean;
+          }[]
+        >("list_providers").catch(() => []),
       ]);
+      const providers: ProviderInfo[] = rawProviders.map((p) => ({
+        id: p.id,
+        preset: p.preset,
+        label: p.label,
+        enabled: p.enabled,
+        baseUrl: p.base_url,
+        model: p.model,
+        models: p.models && p.models.length > 0 ? p.models : (p.model ? [p.model] : []),
+        accountId: p.account_id,
+        gatewayId: p.gateway_id,
+        leavesPc: p.leaves_pc,
+        keySaved: p.key_saved,
+        keyEnd: p.key_end,
+        keyMasked: p.key_masked,
+        gatewayTokenSaved: p.gateway_token_saved,
+      }));
       return {
         speech: cfg.stt.provider === "groq" ? "groq" : "local",
         groq: { keySaved: keyInfo.key_saved, keyEnd: keyInfo.key_end },
+        providers,
         keepText: cfg.general.history_limit,
         keepAudio: cfg.general.audio_ring_buffer,
       };
@@ -496,6 +561,36 @@ export function createTauriBridge(): Bridge {
 
     async forgetGroqKey() {
       await invoke("forget_groq_key");
+      notify();
+    },
+
+    async saveProvider(draft: ProviderDraft): Promise<ProviderCheckResult> {
+      const res = await invoke<ProviderCheckResult>("save_provider", {
+        id: draft.id,
+        provider: {
+          preset: draft.preset,
+          label: draft.label,
+          enabled: draft.enabled ?? true,
+          base_url: draft.baseUrl,
+          model: draft.model,
+          models: draft.models ?? (draft.model ? [draft.model] : []),
+          account_id: draft.accountId || null,
+          gateway_id: draft.gatewayId || null,
+        },
+        apiKey: draft.apiKey || null,
+        gatewayToken: draft.gatewayToken || null,
+        skipCheck: draft.skipCheck ?? false,
+      });
+      if (res.ok) notify();
+      return res;
+    },
+
+    async testProvider(id: string): Promise<ProviderCheckResult> {
+      return await invoke<ProviderCheckResult>("test_provider", { id });
+    },
+
+    async removeProvider(id: string): Promise<void> {
+      await invoke("remove_provider", { id });
       notify();
     },
 

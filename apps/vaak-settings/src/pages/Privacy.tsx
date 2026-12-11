@@ -1,47 +1,79 @@
 // Privacy & cloud: where your words go, said first as one line you can read left to right; then the choices that
-// change it. Local only is the default; Groq is used only with your own key and only where you choose it. Anything
-// that sends data off this PC is in the cloud colour, here and everywhere else.
-import { useState } from "react";
-import { ArrowRight, AudioLines, ClipboardX, History as HistoryIcon, KeyRound, ShieldAlert, Undo2 } from "@/components/icons";
+// change it. API keys live strictly on a dedicated sub-page (#/privacy/providers) for screen-share safety.
+import { ArrowRight, AudioLines, ClipboardX, History as HistoryIcon, Lock, ShieldAlert, Undo2 } from "@/components/icons";
 import { useBridge, type PrivacySettings } from "@/data";
 import { useLoad } from "@/lib/use";
 import { Group, PageHeader, Row } from "@/components/rows";
 import { PageSkeleton } from "@/components/skeleton";
 import { Choice } from "@/components/choice";
-import { ProblemLine } from "@/components/hotkey";
+import { ProvidersSubpage } from "@/components/providers-subpage";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
-import { Input } from "@/components/ui/input";
-import { Button } from "@/components/ui/button";
 import type { PageId } from "@/components/shell";
 
-export function Privacy({ go }: { go: (p: PageId) => void }) {
+export function Privacy({ sub, go }: { sub?: string; go: (p: PageId, sub?: string) => void }) {
   const b = useBridge();
   const [p, setP] = useLoad((x) => x.privacy());
   const [models] = useLoad((x) => x.models());
-  const [key, setKey] = useState("");
-  const [checking, setChecking] = useState(false);
+
+  if (sub === "providers") {
+    return <ProvidersSubpage parentLabel="Privacy & cloud" onBack={() => go("privacy")} />;
+  }
+
   if (!p || !models) return <PageSkeleton title="Privacy & cloud" groups={[2, 2, 2]} />;
   const save = (next: PrivacySettings) => { setP(next); b.setPrivacy(next); };
-  const speechCloud = p.speech === "groq", cleanCloud = models.cleanup.provider === "groq";
+
+  const activeProvider = p.providers.find((x) => x.id === models.cleanup.provider);
+  const speechCloud = p.speech === "groq";
+  const cleanOff = models.cleanup.provider === "none";
+  const cleanCloud = activeProvider ? activeProvider.leavesPc : models.cleanup.provider === "groq";
+  const cleanWhere = cleanOff
+    ? "off"
+    : activeProvider
+      ? (activeProvider.leavesPc ? `at ${activeProvider.label}` : `on this PC (${activeProvider.label})`)
+      : models.cleanup.provider === "groq"
+        ? "at Groq"
+        : "on this PC";
   const cloud = speechCloud || cleanCloud;
+  const groqReady = p.groq.keySaved || p.providers.some((x) => x.id === "groq" && x.keySaved);
+  const keyCount = p.providers.filter((x) => x.keySaved).length;
 
   return (
     <>
-      <PageHeader title="Privacy & cloud" sub={cloud ? "Some of your dictation goes to Groq, with your key. Everything else stays on this PC." : "Everything stays on this PC. Nothing you say is sent anywhere."} />
+      <PageHeader
+        title="Privacy & cloud"
+        sub={cloud
+          ? "Some of your dictation leaves this PC, using your own provider key. Everything else stays on this PC."
+          : "Everything stays on this PC. Nothing you say is sent anywhere."}
+      />
 
       {/* the route your words take, in order; cloud steps in the cloud colour */}
       <Group label="Where your words go">
         <div className="route">
           <span className="route-step">Microphone</span>
           <ArrowRight className="route-arrow" />
-          <span className="route-step" data-cloud={speechCloud || undefined}>Speech to text <b>{speechCloud ? "at Groq" : "on this PC"}</b></span>
+          <span className="route-step" data-cloud={speechCloud || undefined}>
+            Speech to text <b>{speechCloud ? "at Groq" : "on this PC"}</b>
+          </span>
           <ArrowRight className="route-arrow" />
-          <span className="route-step" data-cloud={cleanCloud || undefined} data-off={models.cleanup.provider === "none" || undefined}>
-            Clean-up <b>{models.cleanup.provider === "none" ? "off" : cleanCloud ? "at Groq" : "on this PC"}</b>
+          <span className="route-step" data-cloud={cleanCloud || undefined} data-off={cleanOff || undefined}>
+            Clean-up <b>{cleanWhere}</b>
           </span>
           <ArrowRight className="route-arrow" />
           <span className="route-step">Your app</span>
         </div>
+      </Group>
+
+      <Group
+        label="API keys & providers"
+        note={<>Choose which model handles edits &amp; clean-up in <button type="button" className="link-btn" onClick={() => go("models")}>Models</button>.</>}
+      >
+        <Row
+          icon={Lock}
+          title="Manage providers & API keys"
+          sub="Stored write-only in Windows Credential Manager. Kept on a separate page for screen-share safety."
+          value={p.providers.length > 0 ? `${p.providers.length} ${p.providers.length === 1 ? "provider" : "providers"}${keyCount ? ` · ${keyCount} ${keyCount === 1 ? "key" : "keys"}` : ""}` : "None yet"}
+          onOpen={() => go("privacy", "providers")}
+        />
       </Group>
 
       <Group label="Speech to text">
@@ -53,32 +85,17 @@ export function Privacy({ go }: { go: (p: PageId) => void }) {
               <span className="row-sub">Your audio never leaves this PC.</span>
             </span>
           </label>
-          <label className="row radio-row" data-disabled={!p.groq.keySaved || undefined}>
-            <RadioGroupItem value="groq" disabled={!p.groq.keySaved} aria-label="Groq" />
+          <label className="row radio-row" data-disabled={!groqReady || undefined}>
+            <RadioGroupItem value="groq" disabled={!groqReady} aria-label="Groq" />
             <span className="flex min-w-0 flex-1 flex-col gap-0.5">
               <span className="row-title"><span className="text-cloud">Groq</span></span>
-              <span className="row-sub">Your audio goes to Groq and comes back as text. Quick on any PC, and it frees graphics memory. {!p.groq.keySaved && "Needs your key below."}</span>
+              <span className="row-sub">
+                Your audio goes to Groq and comes back as text. Quick on any PC, and it frees graphics memory.
+                {!groqReady && " Add Groq under Manage providers & API keys above first."}
+              </span>
             </span>
           </label>
         </RadioGroup>
-      </Group>
-      <p className="group-note">Clean-up has its own choice, in <button type="button" className="link-btn" onClick={() => go("models")}>Models</button>.</p>
-
-      <Group label="Your Groq key" note="vaak uses it only where you choose Groq. What you use counts against your Groq account.">
-        {p.groq.keySaved ? (
-          <Row icon={KeyRound} title={<>Key ending <span className="font-mono">{p.groq.keyEnd}</span></>}
-            sub="Kept in Windows Credential Manager, never in vaak's settings files."
-            control={<Button variant="ghost" size="sm" onClick={() => b.forgetGroqKey()}>Forget the key</Button>} />
-        ) : (
-          <Row icon={KeyRound} title="Add your key" sub={<>Create one at console.groq.com/keys. vaak tries it once before saving it.</>}
-            below={<ProblemLine text={p.groq.checked === "rejected" ? "Groq didn't accept that key. Check it was copied whole." : undefined} />}
-            control={
-              <form className="flex items-center gap-2" onSubmit={async (e) => { e.preventDefault(); setChecking(true); await b.saveGroqKey(key); setChecking(false); setKey(""); }}>
-                <Input type="password" value={key} onChange={(e) => setKey(e.target.value)} placeholder="gsk_…" aria-label="Groq key" className="w-[200px] font-mono" autoComplete="off" />
-                <Button type="submit" variant="outline" size="sm" disabled={!key.trim() || checking}>{checking ? "Checking…" : "Save"}</Button>
-              </form>
-            } />
-        )}
       </Group>
 
       <Group label="History" note="History stays on this PC. It lets you read, replay and copy a dictation.">

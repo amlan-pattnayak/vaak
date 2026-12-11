@@ -47,8 +47,8 @@ export function PageView({ page, sub, go, historyOpen }: { page: PageId; sub?: s
     case "modes": return <Modes sub={sub} go={go} />;
     case "dictionary": return <Dictionary />;
     case "input": return <Input />;
-    case "models": return <Models go={go} />;
-    case "privacy": return <Privacy go={go} />;
+    case "models": return <Models sub={sub} go={go} />;
+    case "privacy": return <Privacy sub={sub} go={go} />;
     case "appearance": return <Appearance />;
     case "diagnostics": return <Diagnostics />;
   }

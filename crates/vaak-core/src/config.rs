@@ -16,7 +16,12 @@ pub struct VaakConfig {
     pub audio: AudioConfig,
     pub stt: SttConfig,
     pub llm: LlmConfig,
+    #[serde(default)]
     pub byok: ByokConfig,
+    /// Named external/cloud/local-server LLM providers (e.g. `openrouter`, `ollama`, `cloudflare`, `groq`).
+    /// Secrets are never stored here; they live in the OS credential store (`provider:<id>:api_key`).
+    #[serde(default)]
+    pub providers: BTreeMap<String, ProviderConfig>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -100,7 +105,11 @@ pub struct SttConfig {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LlmConfig {
-    pub provider: String, // "local" | "groq" | "none"
+    /// `"none"`, `"local"` (bundled llama-server), or a key in `[providers]` (or legacy `"groq"`).
+    pub provider: String,
+    /// Optional model override for the selected external provider; falls back to `provider.model`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
     pub local_bin: PathBuf,
     pub local_model: PathBuf,
     pub ctx_size: u32,
@@ -113,8 +122,201 @@ pub struct LlmConfig {
     pub apply_to_dictation: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProviderPreset {
+    Groq,
+    Openrouter,
+    CloudflareAiGateway,
+    Ollama,
+    OllamaCloud,
+    Openai,
+    Gemini,
+    Anthropic,
+    LmStudio,
+    Custom,
+}
+
+impl ProviderPreset {
+    pub fn default_base_url(self) -> &'static str {
+        match self {
+            Self::Groq => "https://api.groq.com/openai/v1",
+            Self::Openrouter => "https://openrouter.ai/api/v1",
+            Self::CloudflareAiGateway => "",
+            Self::Ollama => "http://localhost:11434/v1",
+            Self::OllamaCloud => "https://ollama.com/v1",
+            Self::Openai => "https://api.openai.com/v1",
+            Self::Gemini => "https://generativelanguage.googleapis.com/v1beta/openai",
+            Self::Anthropic => "https://api.anthropic.com/v1",
+            Self::LmStudio => "http://localhost:1234/v1",
+            Self::Custom => "",
+        }
+    }
+
+    pub fn default_model(self) -> &'static str {
+        match self {
+            Self::Groq => "llama-3.1-8b-instant",
+            Self::Openrouter => "google/gemini-2.5-flash",
+            Self::CloudflareAiGateway => "openai/gpt-4o-mini",
+            Self::Ollama => "qwen3:4b",
+            Self::OllamaCloud => "gpt-oss:20b",
+            Self::Openai => "gpt-4o-mini",
+            Self::Gemini => "gemini-2.5-flash",
+            Self::Anthropic => "claude-haiku-4-5-20251001",
+            Self::LmStudio => "",
+            Self::Custom => "",
+        }
+    }
+
+    pub fn default_label(self) -> &'static str {
+        match self {
+            Self::Groq => "Groq",
+            Self::Openrouter => "OpenRouter",
+            Self::CloudflareAiGateway => "Cloudflare AI Gateway",
+            Self::Ollama => "Ollama",
+            Self::OllamaCloud => "Ollama Cloud",
+            Self::Openai => "OpenAI",
+            Self::Gemini => "Google Gemini",
+            Self::Anthropic => "Anthropic",
+            Self::LmStudio => "LM Studio",
+            Self::Custom => "Custom",
+        }
+    }
+
+    pub fn requires_api_key(self) -> bool {
+        !matches!(self, Self::Ollama | Self::LmStudio | Self::Custom)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProviderConfig {
+    pub preset: ProviderPreset,
+    pub label: String,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub base_url: String,
+    #[serde(default)]
+    pub model: String,
+    /// Saved models pinned under this provider for 1-click switching on Models.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub models: Vec<String>,
+    /// Cloudflare Account ID (used by `cloudflare_ai_gateway`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_id: Option<String>,
+    /// Cloudflare AI Gateway ID (used by `cloudflare_ai_gateway`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gateway_id: Option<String>,
+}
+
+impl ProviderConfig {
+    pub fn effective_base_url(&self) -> String {
+        let custom = self.base_url.trim().trim_end_matches('/');
+        if !custom.is_empty() {
+            return custom.to_string();
+        }
+        if self.preset == ProviderPreset::CloudflareAiGateway {
+            if let Some(acct) = self
+                .account_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                return format!("https://api.cloudflare.com/client/v4/accounts/{acct}/ai/v1");
+            }
+            return String::new();
+        }
+        self.preset.default_base_url().to_string()
+    }
+
+    pub fn effective_model(&self) -> String {
+        let m = self.model.trim();
+        if !m.is_empty() {
+            return m.to_string();
+        }
+        if let Some(first) = self.models.iter().map(|s| s.trim()).find(|s| !s.is_empty()) {
+            return first.to_string();
+        }
+        self.preset.default_model().to_string()
+    }
+
+    /// Returns the deduplicated list of saved models for this provider (backwards-compatible with single `model`).
+    pub fn effective_models(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for m in &self.models {
+            let t = m.trim();
+            if !t.is_empty() && !out.iter().any(|x| x == t) {
+                out.push(t.to_string());
+            }
+        }
+        let primary = self.model.trim();
+        if !primary.is_empty() && !out.iter().any(|x| x == primary) {
+            out.insert(0, primary.to_string());
+        }
+        if out.is_empty() {
+            let def = self.preset.default_model();
+            if !def.is_empty() {
+                out.push(def.to_string());
+            }
+        }
+        out
+    }
+
+    /// True if requests to this provider leave this PC (drives amber `--vaak-cloud` indicator).
+    pub fn leaves_pc(&self) -> bool {
+        let url = self.effective_base_url();
+        if url.is_empty() {
+            return !matches!(self.preset, ProviderPreset::Ollama | ProviderPreset::LmStudio);
+        }
+        url_leaves_pc(&url)
+    }
+}
+
+/// Returns `false` only for loopback hosts (`localhost`, `127.0.0.1`, `::1`, `*.localhost`).
+/// LAN IPs and public domains return `true` because dictation text leaves this PC.
+pub fn url_leaves_pc(base_url: &str) -> bool {
+    let trimmed = base_url.trim();
+    let after_scheme = trimmed
+        .split_once("://")
+        .map(|(_, rest)| rest)
+        .unwrap_or(trimmed);
+    let authority = after_scheme
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or("")
+        .trim();
+    // Strip optional userinfo@
+    let host_port = authority
+        .rsplit_once('@')
+        .map(|(_, hp)| hp)
+        .unwrap_or(authority);
+    let host = if let Some(rest) = host_port.strip_prefix('[') {
+        rest.split(']').next().unwrap_or("")
+    } else {
+        host_port.split(':').next().unwrap_or("")
+    };
+    let lower = host.to_ascii_lowercase();
+    !(lower == "localhost"
+        || lower == "127.0.0.1"
+        || lower == "::1"
+        || lower.ends_with(".localhost"))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ResolvedLlm {
+    None,
+    LocalSidecar,
+    External {
+        id: String,
+        provider: ProviderConfig,
+        model: String,
+        leaves_pc: bool,
+    },
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ByokConfig {
+    #[serde(default)]
     pub groq: GroqConfig,
 }
 
@@ -124,6 +326,17 @@ pub struct GroqConfig {
     pub stt_model: String,
     pub llm_model: String,
     pub base_url: String,
+}
+
+impl Default for GroqConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            stt_model: "whisper-large-v3-turbo".to_string(),
+            llm_model: "llama-3.1-8b-instant".to_string(),
+            base_url: "https://api.groq.com/openai/v1".to_string(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -200,13 +413,77 @@ impl VaakConfig {
         write_atomic(path, &content)
     }
 
-    pub fn is_cloud_active(&self, mode: &ModeProfile) -> bool {
-        if !self.byok.groq.enabled {
-            return false;
+    /// Looks up a configured provider by id, falling back to legacy `[byok.groq]` for `"groq"`.
+    pub fn effective_provider(&self, id: &str) -> Option<ProviderConfig> {
+        if let Some(p) = self.providers.get(id) {
+            return Some(p.clone());
         }
-        self.stt.provider == "groq"
-            || self.llm.provider == "groq"
-            || mode.model_tier == ModelTier::Byok
+        if id == "groq" && self.byok.groq.enabled {
+            return Some(ProviderConfig {
+                preset: ProviderPreset::Groq,
+                label: "Groq".to_string(),
+                enabled: true,
+                base_url: self.byok.groq.base_url.clone(),
+                model: self.byok.groq.llm_model.clone(),
+                models: vec![self.byok.groq.llm_model.clone()],
+                account_id: None,
+                gateway_id: None,
+            });
+        }
+        None
+    }
+
+    /// Resolves the active LLM backend for clean-up and selection transforms.
+    pub fn resolve_llm(&self) -> ResolvedLlm {
+        match self.llm.provider.as_str() {
+            "none" | "" => ResolvedLlm::None,
+            "local" => ResolvedLlm::LocalSidecar,
+            id => match self.effective_provider(id) {
+                Some(provider) if provider.enabled => {
+                    let model = self
+                        .llm
+                        .model
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(String::from)
+                        .unwrap_or_else(|| provider.effective_model());
+                    let leaves_pc = provider.leaves_pc();
+                    ResolvedLlm::External {
+                        id: id.to_string(),
+                        provider,
+                        model,
+                        leaves_pc,
+                    }
+                }
+                _ => ResolvedLlm::None,
+            },
+        }
+    }
+
+    /// True if either STT or the active LLM sends data off this PC.
+    pub fn is_any_cloud_active(&self) -> bool {
+        let stt_cloud = self.byok.groq.enabled && self.stt.provider == "groq";
+        let llm_cloud = matches!(
+            self.resolve_llm(),
+            ResolvedLlm::External {
+                leaves_pc: true,
+                ..
+            }
+        );
+        stt_cloud || llm_cloud
+    }
+
+    pub fn is_cloud_active(&self, mode: &ModeProfile) -> bool {
+        if self.is_any_cloud_active() {
+            return true;
+        }
+        mode.model_tier == ModelTier::Byok
+            && (self.byok.groq.enabled
+                || self
+                    .providers
+                    .values()
+                    .any(|p| p.enabled && p.leaves_pc()))
     }
 }
 
@@ -308,4 +585,112 @@ pub fn resolve_mode<'a>(
         .iter()
         .find(|m| m.id == default_mode_id)
         .or_else(|| modes.first())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn url_leaves_pc_distinguishes_loopback_from_lan_and_cloud() {
+        assert!(!url_leaves_pc("http://localhost:11434/v1"));
+        assert!(!url_leaves_pc("http://127.0.0.1:1234/v1"));
+        assert!(!url_leaves_pc("http://[::1]:11434/v1"));
+        assert!(!url_leaves_pc("http://ollama.localhost:11434/v1"));
+
+        assert!(url_leaves_pc("https://openrouter.ai/api/v1"));
+        assert!(url_leaves_pc("https://ollama.com/v1"));
+        assert!(url_leaves_pc("http://192.168.1.50:11434/v1"));
+        assert!(url_leaves_pc("https://api.cloudflare.com/client/v4/accounts/abc/ai/v1"));
+    }
+
+    #[test]
+    fn cloudflare_gateway_builds_unified_rest_url_from_account_id() {
+        let p = ProviderConfig {
+            preset: ProviderPreset::CloudflareAiGateway,
+            label: "Cloudflare AI Gateway".into(),
+            enabled: true,
+            base_url: String::new(),
+            model: "openai/gpt-4o-mini".into(),
+            models: Vec::new(),
+            account_id: Some("acct123".into()),
+            gateway_id: Some("my-gw".into()),
+        };
+        assert_eq!(
+            p.effective_base_url(),
+            "https://api.cloudflare.com/client/v4/accounts/acct123/ai/v1"
+        );
+        assert!(p.leaves_pc());
+    }
+
+    #[test]
+    fn resolve_llm_supports_legacy_groq_local_ollama_and_cloud_providers() {
+        let mut cfg: VaakConfig =
+            toml::from_str(include_str!("../../../defaults/config.toml")).expect("default config");
+        assert_eq!(cfg.resolve_llm(), ResolvedLlm::None);
+
+        // Legacy [byok.groq] still resolves when llm.provider = "groq"
+        cfg.byok.groq.enabled = true;
+        cfg.llm.provider = "groq".into();
+        match cfg.resolve_llm() {
+            ResolvedLlm::External {
+                id,
+                model,
+                leaves_pc,
+                ..
+            } => {
+                assert_eq!(id, "groq");
+                assert_eq!(model, "llama-3.1-8b-instant");
+                assert!(leaves_pc);
+            }
+            other => panic!("expected External groq, got {other:?}"),
+        }
+
+        // Local Ollama resolves as External with leaves_pc = false
+        cfg.providers.insert(
+            "ollama".into(),
+            ProviderConfig {
+                preset: ProviderPreset::Ollama,
+                label: "Ollama".into(),
+                enabled: true,
+                base_url: "http://localhost:11434/v1".into(),
+                model: "qwen3:4b".into(),
+                models: Vec::new(),
+                account_id: None,
+                gateway_id: None,
+            },
+        );
+        cfg.llm.provider = "ollama".into();
+        match cfg.resolve_llm() {
+            ResolvedLlm::External {
+                id,
+                model,
+                leaves_pc,
+                ..
+            } => {
+                assert_eq!(id, "ollama");
+                assert_eq!(model, "qwen3:4b");
+                assert!(!leaves_pc);
+            }
+            other => panic!("expected External ollama, got {other:?}"),
+        }
+        assert!(!cfg.is_any_cloud_active());
+
+        // OpenRouter resolves with leaves_pc = true
+        cfg.providers.insert(
+            "openrouter".into(),
+            ProviderConfig {
+                preset: ProviderPreset::Openrouter,
+                label: "OpenRouter".into(),
+                enabled: true,
+                base_url: String::new(),
+                model: "google/gemini-2.5-flash".into(),
+                models: Vec::new(),
+                account_id: None,
+                gateway_id: None,
+            },
+        );
+        cfg.llm.provider = "openrouter".into();
+        assert!(cfg.is_any_cloud_active());
+    }
 }

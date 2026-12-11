@@ -75,9 +75,13 @@ pub struct SpeechStatus {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CleanupStatus {
-    pub provider: String, // "none" | "local" | "groq"
+    pub provider: String, // "none" | "local" | "<provider_id>"
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider_label: Option<String>,
+    #[serde(default)]
+    pub leaves_pc: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

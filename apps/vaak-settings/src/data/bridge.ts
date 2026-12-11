@@ -36,7 +36,7 @@ export type Status = {
   /** Is the vaak process running? The settings app is separate and works without it (changes apply on start). */
   running: boolean;
   speech: SpeechModel;
-  cleanup: { provider: "none" | "local" | "groq"; model?: string };
+  cleanup: { provider: string; model?: string; providerLabel?: string; leavesPc?: boolean };
   cloud: boolean;
   wsl: "connected" | "not-set-up";
   /** null: no NVIDIA graphics card. */
@@ -147,7 +147,8 @@ export type ModelFile = {
 export type ModelSettings = {
   speech: { chosen: string; options: ModelFile[]; language: string };
   cleanup: {
-    provider: "none" | "local" | "groq";
+    provider: string; // "none" | "local" | "<provider_id>"
+    model?: string;
     /** The clean-up model on this PC; state "missing" when its file isn't there (Home's "This PC" can't be picked). */
     local: ModelFile;
     skipUnderWords: number;
@@ -158,11 +159,180 @@ export type ModelSettings = {
   idleUnloadMin: number;
 };
 
-/* ── Privacy & cloud ([byok.groq], [general] history limits, clipboard) ────────────────────────── */
+/* ── AI & Cloud Providers ([providers.*], Windows Credential Manager) ──────────────────────────── */
+export type ProviderPreset =
+  | "openrouter"
+  | "cloudflare_ai_gateway"
+  | "ollama"
+  | "ollama_cloud"
+  | "groq"
+  | "openai"
+  | "gemini"
+  | "anthropic"
+  | "lm_studio"
+  | "custom";
+
+export type ProviderPresetMeta = {
+  preset: ProviderPreset;
+  defaultId: string;
+  label: string;
+  defaultBaseUrl: string;
+  defaultModel: string;
+  requiresKey: boolean;
+  keyPlaceholder: string;
+  keyHint: string;
+  localByDefault?: boolean;
+};
+
+export const PROVIDER_PRESETS: ProviderPresetMeta[] = [
+  {
+    preset: "openrouter",
+    defaultId: "openrouter",
+    label: "OpenRouter",
+    defaultBaseUrl: "https://openrouter.ai/api/v1",
+    defaultModel: "google/gemini-2.5-flash",
+    requiresKey: true,
+    keyPlaceholder: "sk-or-v1-…",
+    keyHint: "Create a key at openrouter.ai/keys. Append :nitro to a model ID for lowest latency.",
+  },
+  {
+    preset: "cloudflare_ai_gateway",
+    defaultId: "cloudflare",
+    label: "Cloudflare AI Gateway",
+    defaultBaseUrl: "",
+    defaultModel: "openai/gpt-4o-mini",
+    requiresKey: true,
+    keyPlaceholder: "Cloudflare API token",
+    keyHint: "Uses Cloudflare's unified AI Gateway endpoint (model format: provider/model, e.g. openai/gpt-4o-mini or workers-ai/@cf/meta/llama-3.3-70b-instruct-fp8-fast).",
+  },
+  {
+    preset: "ollama",
+    defaultId: "ollama",
+    label: "Ollama (this PC)",
+    defaultBaseUrl: "http://localhost:11434/v1",
+    defaultModel: "",
+    requiresKey: false,
+    keyPlaceholder: "",
+    keyHint: "Runs locally on this PC. Leave model blank to pick from installed Ollama models.",
+    localByDefault: true,
+  },
+  {
+    preset: "ollama_cloud",
+    defaultId: "ollama-cloud",
+    label: "Ollama Cloud",
+    defaultBaseUrl: "https://ollama.com/v1",
+    defaultModel: "gpt-oss:20b",
+    requiresKey: true,
+    keyPlaceholder: "Ollama API key",
+    keyHint: "Create an API key in your ollama.com account settings.",
+  },
+  {
+    preset: "groq",
+    defaultId: "groq",
+    label: "Groq",
+    defaultBaseUrl: "https://api.groq.com/openai/v1",
+    defaultModel: "llama-3.1-8b-instant",
+    requiresKey: true,
+    keyPlaceholder: "gsk_…",
+    keyHint: "Create a key at console.groq.com/keys. Also unlocks Groq speech to text.",
+  },
+  {
+    preset: "openai",
+    defaultId: "openai",
+    label: "OpenAI",
+    defaultBaseUrl: "https://api.openai.com/v1",
+    defaultModel: "gpt-4o-mini",
+    requiresKey: true,
+    keyPlaceholder: "sk-…",
+    keyHint: "Create a key at platform.openai.com/api-keys.",
+  },
+  {
+    preset: "gemini",
+    defaultId: "gemini",
+    label: "Google Gemini",
+    defaultBaseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
+    defaultModel: "gemini-2.5-flash",
+    requiresKey: true,
+    keyPlaceholder: "AIza…",
+    keyHint: "Create a key in Google AI Studio (aistudio.google.com/apikey).",
+  },
+  {
+    preset: "anthropic",
+    defaultId: "anthropic",
+    label: "Anthropic",
+    defaultBaseUrl: "https://api.anthropic.com/v1",
+    defaultModel: "claude-haiku-4-5-20251001",
+    requiresKey: true,
+    keyPlaceholder: "sk-ant-…",
+    keyHint: "Create a key at console.anthropic.com.",
+  },
+  {
+    preset: "lm_studio",
+    defaultId: "lm-studio",
+    label: "LM Studio (this PC)",
+    defaultBaseUrl: "http://localhost:1234/v1",
+    defaultModel: "",
+    requiresKey: false,
+    keyPlaceholder: "",
+    keyHint: "Start the Local Server in LM Studio first.",
+    localByDefault: true,
+  },
+  {
+    preset: "custom",
+    defaultId: "custom",
+    label: "Custom OpenAI-compatible",
+    defaultBaseUrl: "",
+    defaultModel: "",
+    requiresKey: false,
+    keyPlaceholder: "Optional API key",
+    keyHint: "Any OpenAI-compatible /v1 chat completions server (Cerebras, Together, Fireworks, vLLM, llama.cpp, etc.).",
+  },
+];
+
+export type ProviderInfo = {
+  id: string;
+  preset: ProviderPreset;
+  label: string;
+  enabled: boolean;
+  baseUrl: string;
+  model: string;
+  models: string[];
+  accountId?: string;
+  gatewayId?: string;
+  leavesPc: boolean;
+  keySaved: boolean;
+  keyEnd?: string;
+  keyMasked?: string;
+  gatewayTokenSaved: boolean;
+};
+
+export type ProviderDraft = {
+  id: string;
+  preset: ProviderPreset;
+  label: string;
+  enabled?: boolean;
+  baseUrl: string;
+  model: string;
+  models?: string[];
+  accountId?: string;
+  gatewayId?: string;
+  apiKey?: string;
+  gatewayToken?: string;
+  skipCheck?: boolean;
+};
+
+export type ProviderCheckResult = {
+  ok: boolean;
+  models: string[];
+  error?: string;
+};
+
+/* ── Privacy & cloud ([byok.groq], [providers.*], [general] history limits, clipboard) ─────────── */
 export type PrivacySettings = {
-  /** Where speech to text runs. "groq" needs a saved key. */
+  /** Where speech to text runs. "groq" needs a saved Groq key. */
   speech: "local" | "groq";
   groq: { keySaved: boolean; keyEnd?: string; checked?: "ok" | "rejected" };
+  providers: ProviderInfo[];
   keepText: number;
   keepAudio: number;
 };
@@ -243,6 +413,10 @@ export interface Bridge {
   /** Stores the key in Windows Credential Manager (never in config.toml) and tries it once against Groq. */
   saveGroqKey(key: string): Promise<"ok" | "rejected">;
   forgetGroqKey(): Promise<void>;
+  /** Verifies and saves an LLM provider (OpenRouter, Cloudflare AI Gateway, Ollama, Groq, Custom, etc.). */
+  saveProvider(draft: ProviderDraft): Promise<ProviderCheckResult>;
+  testProvider(id: string): Promise<ProviderCheckResult>;
+  removeProvider(id: string): Promise<void>;
   pill(): Promise<PillSettings>;
   setPill(v: PillSettings): Promise<void>;
   checks(): Promise<Check[]>;

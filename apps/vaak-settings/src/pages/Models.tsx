@@ -1,30 +1,41 @@
-// Models: what turns speech into text, what tidies it, and the graphics memory they use. A model is chosen by its
-// row (radio); one that isn't downloaded offers Download in its row instead. Groq is the one cloud choice and is
-// always marked in the cloud colour; it needs a key from Privacy & cloud first.
+// Models: Option A — fast 1-click switching across all saved AI models (local & cloud), inline Add/Remove model,
+// and a dedicated Providers & API keys sub-page so credentials never appear on the main page.
 import { useRef, useState } from "react";
-import { ArrowRight, ChevronDown, Cpu, Download, Gauge, Languages, Scissors, SlidersHorizontal, Sparkles, Timer, WandSparkles, Memory } from "@/components/icons";
-import { useBridge, type ModelFile, type ModelSettings, englishOnly } from "@/data";
+import {
+  ArrowRight, ChevronDown, Cpu, Download, Gauge, KeyRound, Languages, Memory, Plus, Scissors,
+  SlidersHorizontal, Sparkles, Timer, WandSparkles, X,
+} from "@/components/icons";
+import { useBridge, type ModelFile, type ModelSettings, type ProviderInfo, englishOnly } from "@/data";
 import { useLoad } from "@/lib/use";
 import { Group, PageHeader, Row } from "@/components/rows";
 import { PageSkeleton } from "@/components/skeleton";
 import { Choice } from "@/components/choice";
 import { Collapse } from "@/components/collapse";
+import { Confirm } from "@/components/confirm";
 import { MemoryMeters, gb } from "@/components/meters-status";
+import { ProvidersSubpage } from "@/components/providers-subpage";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Switch } from "@/components/ui/switch";
+import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { PageId } from "@/components/shell";
 
 const mb = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(1)} GB` : `${n} MB`);
 
-export function Models({ go }: { go: (p: PageId) => void }) {
+export function Models({ sub, go }: { sub?: string; go: (p: PageId, sub?: string) => void }) {
   const b = useBridge();
   const [m, setM] = useLoad((x) => x.models());
   const [status] = useLoad((x) => x.status());
   const [privacy] = useLoad((x) => x.privacy());
   const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [addingModel, setAddingModel] = useState(false);
   const timers = useRef<number[]>([]);
+
+  if (sub === "providers") {
+    return <ProvidersSubpage parentLabel="Models" onBack={() => go("models")} />;
+  }
+
   if (!m || !status || !privacy) return <PageSkeleton title="Models" groups={[3, 3, 2]} />;
 
   const save = (next: ModelSettings) => { setM(next); b.setModels(next); };
@@ -35,6 +46,56 @@ export function Models({ go }: { go: (p: PageId) => void }) {
   const advancedSummary = m.cleanup.skipUnderWords
     ? `Skip ≤ ${m.cleanup.skipUnderWords} words`
     : "Clean-up all";
+
+  const enabledProviders = privacy.providers.filter((p) => p.enabled);
+  const activeExt = enabledProviders.find((p) => p.id === m.cleanup.provider);
+  const activeModelId = m.cleanup.model || activeExt?.model || status.cleanup.model || "";
+  const activeIsCloud = activeExt ? activeExt.leavesPc : Boolean(status.cleanup.leavesPc);
+
+  // Build flat 1-click radio value: "none" | "local" | "<providerId>::<modelId>"
+  const radioValue =
+    m.cleanup.provider === "none"
+      ? "none"
+      : m.cleanup.provider === "local"
+        ? "local"
+        : `${m.cleanup.provider}::${activeModelId}`;
+
+  const onRadioChange = (val: string) => {
+    if (val === "none") {
+      save({ ...m, cleanup: { ...m.cleanup, provider: "none", model: undefined } });
+    } else if (val === "local") {
+      save({ ...m, cleanup: { ...m.cleanup, provider: "local", model: undefined } });
+    } else {
+      const idx = val.indexOf("::");
+      const providerId = idx >= 0 ? val.slice(0, idx) : val;
+      const modelId = idx >= 0 ? val.slice(idx + 2) : undefined;
+      save({ ...m, cleanup: { ...m.cleanup, provider: providerId, model: modelId } });
+    }
+  };
+
+  const handleRemoveModel = async (prov: ProviderInfo, modelId: string) => {
+    const remaining = prov.models.filter((x) => x !== modelId);
+    await b.saveProvider({
+      id: prov.id,
+      preset: prov.preset,
+      label: prov.label,
+      enabled: prov.enabled,
+      baseUrl: prov.baseUrl,
+      model: remaining[0] ?? "",
+      models: remaining,
+      accountId: prov.accountId,
+      gatewayId: prov.gatewayId,
+      skipCheck: true,
+    });
+    if (m.cleanup.provider === prov.id && activeModelId === modelId) {
+      if (remaining.length > 0) {
+        save({ ...m, cleanup: { ...m.cleanup, provider: prov.id, model: remaining[0] } });
+      } else {
+        save({ ...m, cleanup: { ...m.cleanup, provider: m.cleanup.local.state === "ready" ? "local" : "none", model: undefined } });
+      }
+    }
+  };
+
   // mock-up: a download finishes after a moment (the real one reports progress over the pipe)
   const download = (id: string) => {
     const mark = (state: ModelFile["state"]) => (o: ModelFile) => (o.id === id ? { ...o, state } : o);
@@ -43,11 +104,19 @@ export function Models({ go }: { go: (p: PageId) => void }) {
     timers.current.push(window.setTimeout(() => save({ ...next, speech: { ...next.speech, options: next.speech.options.map(mark("ready")) } }), 2400));
   };
 
+  const savedEntries: { prov: ProviderInfo; modelId: string }[] = [];
+  for (const prov of enabledProviders) {
+    const list = prov.models.length > 0 ? prov.models : (prov.model ? [prov.model] : []);
+    for (const modelId of list) {
+      savedEntries.push({ prov, modelId });
+    }
+  }
+
   return (
     <>
-      <PageHeader title="Models" sub="What turns your speech into text, and what tidies the text afterwards. Both run on this PC unless a choice says Groq." />
+      <PageHeader title="Models" sub="Pick what turns speech into text and which AI model handles edits & clean-up. API keys live on their own sub-page." />
 
-      <Group label="Active stack" note="Speech to text, then clean-up. A green dot means ready; a hollow one means not yet. The last figure is the graphics memory both use together.">
+      <Group label="Active stack" note="Speech to text, then clean-up. A green dot means ready on this PC; amber means cloud; hollow means off or not yet ready. The last figure is graphics memory.">
         <div className="pipeline-strip" role="list" aria-label="Active model stack">
           <span className="pipeline-step">
             <span className={chosen.state === "ready" ? "status-dot-ok" : "status-dot-off"} aria-hidden />
@@ -57,22 +126,37 @@ export function Models({ go }: { go: (p: PageId) => void }) {
           </span>
           <ArrowRight className="size-3.5 text-subtle-foreground" aria-hidden weight="bold" />
           <span className="pipeline-step">
-            <span className={m.cleanup.provider === "groq" ? "status-dot-cloud" : m.cleanup.provider === "local" && m.cleanup.local.state === "ready" ? "status-dot-ok" : "status-dot-off"} aria-hidden />
+            <span
+              className={
+                activeIsCloud
+                  ? "status-dot-cloud"
+                  : m.cleanup.provider === "none"
+                    ? "status-dot-off"
+                    : m.cleanup.provider === "local"
+                      ? (m.cleanup.local.state === "ready" ? "status-dot-ok" : "status-dot-off")
+                      : "status-dot-ok"
+              }
+              aria-hidden
+            />
             <Sparkles className="size-3.5 text-muted-foreground" weight="bold" />
             <span className="pipeline-val">
               {m.cleanup.provider === "none"
                 ? "AI off"
-                : m.cleanup.provider === "groq"
-                  ? <span className="text-cloud">Groq · Llama 3.1 8B</span>
-                  : m.cleanup.local.name}
+                : m.cleanup.provider === "local"
+                  ? m.cleanup.local.name
+                  : activeIsCloud
+                    ? <span className="text-cloud">{activeModelId || activeExt?.label || m.cleanup.provider}</span>
+                    : (activeModelId || activeExt?.label || m.cleanup.provider)}
             </span>
+            {activeExt && (
+              <span className={cn("hw-chip", activeExt.leavesPc && "text-cloud")}>{activeExt.label}</span>
+            )}
             {m.cleanup.provider !== "none" && (
               <span className="hw-chip">{m.cleanup.applyToDictation ? "All dictation" : "On-demand"}</span>
             )}
           </span>
           {status.gpu && (
             <>
-              {/* not a step after clean-up: what the two above share, so a divider rather than an arrow */}
               <span className="pipeline-divider" aria-hidden />
               <span className="pipeline-step">
                 <span className={gpuUsedMb <= status.gpu.totalMb ? "status-dot-ok" : "status-dot-off"} aria-hidden />
@@ -119,10 +203,9 @@ export function Models({ go }: { go: (p: PageId) => void }) {
 
       <Group
         label="AI model (edits & clean-up)"
-        note="Powers on-demand actions (selection editing like “make this concise” / “explain this”, Right Alt + Shift Structured prompts, and Shell mode). Everyday dictation stays pure Whisper + Dictionary unless you opt in below."
+        note="Switch models in one click. Powers selection editing (“make this concise”, “explain this”), Right Alt + Shift Structured prompts, and Shell mode."
       >
-        <RadioGroup value={m.cleanup.provider} onValueChange={(v) => save({ ...m, cleanup: { ...m.cleanup, provider: v as ModelSettings["cleanup"]["provider"] } })}
-          className="gap-0" aria-label="AI model">
+        <RadioGroup value={radioValue} onValueChange={(v) => onRadioChange(v as string)} className="gap-0" aria-label="AI model">
           <label className="row radio-row">
             <RadioGroupItem value="none" aria-label="Off" />
             <span className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -133,7 +216,10 @@ export function Models({ go }: { go: (p: PageId) => void }) {
           <label className="row radio-row" data-disabled={m.cleanup.local.state !== "ready" || undefined}>
             <RadioGroupItem value="local" disabled={m.cleanup.local.state !== "ready"} aria-label="On this PC" />
             <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-              <span className="row-title">On this PC · {m.cleanup.local.name}</span>
+              <span className="row-title">
+                {m.cleanup.local.name}
+                <span className="hw-chip">This PC · built-in</span>
+              </span>
               <span className="row-sub">{m.cleanup.local.note}</span>
             </span>
             <span className="row-value">{mb(m.cleanup.local.sizeMb)}</span>
@@ -142,15 +228,79 @@ export function Models({ go }: { go: (p: PageId) => void }) {
               timers.current.push(window.setTimeout(() => save({ ...m, cleanup: { ...m.cleanup, local: { ...m.cleanup.local, state: "ready" } } }), 2400));
             }} />
           </label>
-          <label className="row radio-row" data-disabled={!privacy.groq.keySaved || undefined}>
-            <RadioGroupItem value="groq" disabled={!privacy.groq.keySaved} aria-label="Groq" />
-            <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-              <span className="row-title"><span className="text-cloud">Groq</span> · Llama 3.1 8B</span>
-              <span className="row-sub">{privacy.groq.keySaved ? "Sharper & faster for selection edits and structured prompts, using your key. Frees local graphics memory." : "Needs your Groq key first. Your text would go to Groq for edits and structured modes."}</span>
-            </span>
-            {!privacy.groq.keySaved && <Button variant="outline" size="sm" onClick={() => go("privacy")}>Add a key</Button>}
-          </label>
+
+          {savedEntries.map(({ prov, modelId }) => {
+            const val = `${prov.id}::${modelId}`;
+            return (
+              <div key={val} className="row radio-row">
+                <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-3">
+                  <RadioGroupItem value={val} aria-label={`${modelId} on ${prov.label}`} />
+                  <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                    <span className="row-title">
+                      <span className="font-mono text-[13px]">{modelId}</span>
+                      <span className={cn("hw-chip", prov.leavesPc && "text-cloud")}>{prov.label}</span>
+                    </span>
+                    <span className="row-sub">
+                      {prov.leavesPc
+                        ? "Leaves this PC · frees local graphics memory."
+                        : `Runs on this PC · managed by ${prov.label}, not vaak's idle timer.`}
+                    </span>
+                  </span>
+                </label>
+                <Confirm
+                  title={`Remove ${modelId}?`}
+                  body={`Removes ${modelId} from your ${prov.label} model list. Your ${prov.label} connection and key stay saved.`}
+                  action="Remove"
+                  onConfirm={() => handleRemoveModel(prov, modelId)}
+                  trigger={<button type="button" className="icon-btn shrink-0" aria-label={`Remove ${modelId}`} />}
+                >
+                  <X className="size-3.5" weight="bold" />
+                </Confirm>
+              </div>
+            );
+          })}
         </RadioGroup>
+
+        {addingModel ? (
+          <AddModelForm
+            providers={enabledProviders}
+            onCancel={() => setAddingModel(false)}
+            onAdd={async (prov, modelId) => {
+              const nextModels = prov.models.includes(modelId) ? prov.models : [...prov.models, modelId];
+              await b.saveProvider({
+                id: prov.id,
+                preset: prov.preset,
+                label: prov.label,
+                enabled: prov.enabled,
+                baseUrl: prov.baseUrl,
+                model: prov.model || modelId,
+                models: nextModels,
+                accountId: prov.accountId,
+                gatewayId: prov.gatewayId,
+                skipCheck: true,
+              });
+              save({ ...m, cleanup: { ...m.cleanup, provider: prov.id, model: modelId } });
+              setAddingModel(false);
+            }}
+          />
+        ) : (
+          <button
+            type="button"
+            className="row mode-head"
+            onClick={() => enabledProviders.length > 0 ? setAddingModel(true) : go("models", "providers")}
+          >
+            <Plus className="row-icon" aria-hidden />
+            <span className="flex min-w-0 flex-1 flex-col gap-0.5 text-left">
+              <span className="row-title">Add a model…</span>
+              <span className="row-sub">
+                {enabledProviders.length > 0
+                  ? "Pin another model from any connected provider for one-click switching."
+                  : "Connect OpenRouter, Ollama, Cloudflare AI Gateway, or another provider first."}
+              </span>
+            </span>
+          </button>
+        )}
+
         {m.cleanup.provider !== "none" && (
           <Row
             icon={WandSparkles}
@@ -165,6 +315,18 @@ export function Models({ go }: { go: (p: PageId) => void }) {
             }
           />
         )}
+      </Group>
+
+      <Group label="Connections">
+        <Row
+          icon={KeyRound}
+          title="Providers & API keys"
+          sub={enabledProviders.length > 0
+            ? `${enabledProviders.map((p) => p.label).join(" · ")} — keys hidden from this page`
+            : "Add OpenRouter, Cloudflare AI Gateway, Ollama, Groq, or another provider"}
+          value={enabledProviders.length > 0 ? `${enabledProviders.length} connected` : undefined}
+          onOpen={() => go("models", "providers")}
+        />
       </Group>
 
       {m.cleanup.provider !== "none" && (
@@ -191,6 +353,69 @@ export function Models({ go }: { go: (p: PageId) => void }) {
         </Group>
       )}
     </>
+  );
+}
+
+function AddModelForm({
+  providers,
+  onCancel,
+  onAdd,
+}: {
+  providers: ProviderInfo[];
+  onCancel: () => void;
+  onAdd: (prov: ProviderInfo, modelId: string) => Promise<void>;
+}) {
+  const [providerId, setProviderId] = useState(providers[0]?.id ?? "");
+  const [modelId, setModelId] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  const selected = providers.find((p) => p.id === providerId) ?? providers[0];
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selected || !modelId.trim()) return;
+    setSaving(true);
+    try {
+      await onAdd(selected, modelId.trim());
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <form className="drow drow-open" onSubmit={submit}>
+      <div className="provider-form-body-flush">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-sm font-medium text-foreground">Add a model</span>
+        </div>
+        <div className="flex items-center gap-3">
+          <label className="w-28 shrink-0 text-xs text-muted-foreground">Provider</label>
+          <Choice
+            label="Provider"
+            width={240}
+            value={selected?.id ?? ""}
+            items={providers.map((p) => ({ value: p.id, label: p.label, detail: p.leavesPc ? "Cloud" : "This PC" }))}
+            onChange={(v) => setProviderId(v)}
+          />
+        </div>
+        <div className="flex items-center gap-3">
+          <label className="w-28 shrink-0 text-xs text-muted-foreground">Model ID</label>
+          <Input
+            value={modelId}
+            onChange={(e) => setModelId(e.target.value)}
+            placeholder={selected?.preset === "ollama" ? "e.g. qwen3:4b or llama3.2:3b" : "e.g. google/gemini-3.8-flash or anthropic/claude-sonnet-4"}
+            className="h-8 flex-1 font-mono text-xs"
+            autoFocus
+          />
+        </div>
+        <div className="flex items-center justify-end gap-2 pt-1">
+          <Button type="button" variant="ghost" size="sm" onClick={onCancel}>Cancel</Button>
+          <Button type="submit" size="sm" disabled={!modelId.trim() || saving}>
+            {saving ? "Adding…" : "Add & use"}
+          </Button>
+        </div>
+      </div>
+    </form>
   );
 }
 

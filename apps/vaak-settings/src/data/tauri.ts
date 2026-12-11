@@ -9,9 +9,11 @@ import type {
   Dictation,
   DictionarySettings,
   InputSettings,
+  LocalSttEngine,
   Mode,
   ModeId,
   ModeRule,
+  ModelDownloadProgress,
   ModelSettings,
   ModesSettings,
   PillSettings,
@@ -56,6 +58,8 @@ type RustConfig = {
   stt: {
     provider: string;
     model?: string;
+    local_engine?: LocalSttEngine;
+    onnx_bin?: string;
     local_bin: string;
     local_model: string;
     language: string;
@@ -316,6 +320,46 @@ export function createTauriBridge(): Bridge {
       notify();
     },
 
+    async downloadSpeechModel(id: string) {
+      await invoke("download_speech_model", { id });
+      notify();
+    },
+
+    async deleteSpeechModel(id: string) {
+      await invoke("delete_speech_model", { id });
+      notify();
+    },
+
+    onModelDownload(cb: (ev: ModelDownloadProgress) => void): () => void {
+      let unlisten: (() => void) | null = null;
+      let active = true;
+      listen<{
+        id: string;
+        state: "downloading" | "ready" | "error";
+        pct: number;
+        done_mb: number;
+        total_mb: number;
+        error?: string;
+      }>("vaak:model-download", (e) => {
+        const p = e.payload;
+        cb({
+          id: p.id,
+          state: p.state,
+          pct: p.pct,
+          doneMb: p.done_mb,
+          totalMb: p.total_mb,
+          error: p.error,
+        });
+      }).then((u) => {
+        if (!active) u();
+        else unlisten = u;
+      });
+      return () => {
+        active = false;
+        unlisten?.();
+      };
+    },
+
     async restartSpeech() {
       // waking can outlast the 3 s IPC wait; the status says "loading" meanwhile, so a timeout isn't a failure
       await invoke("restart_speech").catch(() => {});
@@ -453,27 +497,60 @@ export function createTauriBridge(): Bridge {
     },
 
     async models(): Promise<ModelSettings> {
-      const [cfg, files, cleanupPresent] = await Promise.all([
+      const [cfg, entries, onnxAvailable, cleanupPresent] = await Promise.all([
         loadConfig(),
-        invoke<{ file: string; size_mb: number }[]>("list_speech_models"),
+        invoke<
+          {
+            id: string;
+            name: string;
+            engine: LocalSttEngine;
+            file: string;
+            size_mb: number;
+            ready: boolean;
+            note: string;
+            catalog: boolean;
+          }[]
+        >("list_speech_models"),
+        invoke<boolean>("onnx_runtime_available").catch(() => false),
         invoke<boolean>("cleanup_model_present").catch(() => true),
       ]);
       const speechFile = cfg.stt.local_model.split(/[\\/]/).pop() ?? "ggml-large-v3-turbo-q5_0.bin";
-      // the Whisper files in vaak's models folder; the configured one is listed even if it has gone missing
-      const found = files.some((f) => f.file === speechFile) ? files : [{ file: speechFile, size_mb: 0 }, ...files];
+      const hasChosen = entries.some((e) => e.file === speechFile || e.id === speechFile);
+      const all = hasChosen
+        ? entries
+        : [
+            {
+              id: speechFile,
+              name: "",
+              engine: (cfg.stt.local_engine ?? "whisper") as LocalSttEngine,
+              file: speechFile,
+              size_mb: 0,
+              ready: false,
+              note: "",
+              catalog: false,
+            },
+            ...entries,
+          ];
       return {
         speech: {
           provider: cfg.stt.provider || "local",
           model: cfg.stt.model,
           chosen: speechFile,
+          onnxAvailable,
           language: cfg.stt.language,
-          options: found.map((f) => ({
-            id: f.file,
-            ...whisperName(f.file),
-            file: f.file,
-            sizeMb: f.size_mb,
-            state: f.size_mb > 0 ? "ready" : "missing",
-          })),
+          options: all.map((f) => {
+            const fallback = whisperName(f.file);
+            return {
+              id: f.file,
+              name: f.name || fallback.name,
+              note: f.note || fallback.note,
+              file: f.file,
+              sizeMb: f.size_mb,
+              engine: f.engine,
+              catalog: f.catalog,
+              state: f.ready ? "ready" : "missing",
+            };
+          }),
         },
         cleanup: {
           provider: cfg.llm.provider,
@@ -495,10 +572,12 @@ export function createTauriBridge(): Bridge {
 
     async setModels(v: ModelSettings) {
       const cfg = await loadConfig();
-      // keep the folder vaak already uses; only the file changes (vaak reloads Whisper when it does)
+      // keep the folder vaak already uses; only the file/folder name changes
       const dir = cfg.stt.local_model.replace(/[^\\/]*$/, "");
+      const chosenOpt = v.speech.options.find((o) => o.id === v.speech.chosen);
       cfg.stt.provider = v.speech.provider || "local";
       cfg.stt.model = v.speech.model;
+      cfg.stt.local_engine = chosenOpt?.engine ?? "whisper";
       cfg.stt.local_model = dir + v.speech.chosen;
       cfg.stt.language = v.speech.language;
       cfg.llm.provider = v.cleanup.provider;

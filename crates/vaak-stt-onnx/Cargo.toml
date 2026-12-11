@@ -1,0 +1,18 @@
+[package]
+name = "vaak-stt-onnx"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "vaak-stt-onnx"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+axum = { version = "0.8", features = ["multipart"] }
+ort = "=2.0.0-rc.12"
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+transcribe-rs = { version = "0.3", features = ["onnx"] }

@@ -8,13 +8,14 @@ Read this file first when starting a new coding session on **`vaak`**. It gives 
 
 **`vaak`** is a local-first, developer-focused voice dictation, selection voice-editing, and contextual voice-action app. It is currently shipped and live-verified on **Windows 11 + WSL2** (`Rex`, `Ghostty`, `WezTerm`, `Windows Terminal`, `herdr`, `tmux`, `Zellij`, `Neovim`, CLI coding agents + everyday Windows apps), with an OS-agnostic Rust core (`crates/vaak-core`: config, Tier-0, plugin matching, pipeline policies). The orchestration that drives it (`run_daemon` in `crates/vaak-cli/src/main.rs`) is `#[cfg(windows)]` and built on concrete Win32 types, so bare Linux or macOS support needs new adapters **and** a port of that loop.
 
-### Three-Binary Topology
-1. **`vaak.exe`** (always-on Windows daemon): `WH_KEYBOARD_LL` hotkey hook (`Right Alt`; keys hard-coded in `vaak-win32/src/hotkey.rs`, only `hotkeys.double_tap_ms` is read from config; Right Alt passes through to Windows while vaak is paused), warm WASAPI capture, local `whisper-server.exe` (CUDA) + on-demand `llama-server.exe` (Vulkan) or Groq BYOK, single-pass Tier-0 Dictionary, 8 declarative TOML plugin packs, CPU-only **Rune** Tally floating pill (0 VRAM) + tray, named-pipe IPC (`\\.\pipe\vaak-ipc`), and `WslBridgeClient`.
-2. **`vaak-settings.exe`** (on-demand Tauri v2 + React 19 + vendored Gesso UI): Opened from the tray and exits on close; also serves the frameless always-on-top Explain popup (`vaak-settings.exe --answer`).
-3. **`vaak-bridge`** (static Linux `x86_64-unknown-linux-musl` binary in WSL2): Spawned over `wsl.exe --stdio` (resolving `~/.local/bin/vaak-bridge` first) for native `herdr`, `tmux`, `Zellij`, direct PTY, git repo term priming, and Neovim MessagePack-RPC injection.
+### Four-Binary Topology
+1. **`vaak.exe`** (always-on Windows daemon): `WH_KEYBOARD_LL` hotkey hook (`Right Alt`; keys hard-coded in `vaak-win32/src/hotkey.rs`, only `hotkeys.double_tap_ms` is read from config; Right Alt passes through to Windows while vaak is paused), warm WASAPI capture, local `whisper-server.exe` (CUDA) / `vaak-stt-onnx.exe` (CPU INT8 ONNX) / cloud STT providers + on-demand `llama-server.exe` (Vulkan) or external LLM providers (OpenRouter, Cloudflare AI Gateway, Ollama, Groq, OpenAI, Gemini, Anthropic, LM Studio, custom), single-pass Tier-0 Dictionary, 8 declarative TOML plugin packs, CPU-only **Rune** Tally floating pill (0 VRAM) + tray, named-pipe IPC (`\\.\pipe\vaak-ipc`), and `WslBridgeClient`.
+2. **`vaak-settings.exe`** (on-demand Tauri v2 + React 19 + vendored Gesso UI): Opened from the tray and exits on close; also serves the frameless always-on-top Explain popup (`vaak-settings.exe --answer`), manages model downloads/deletions, and keeps API keys isolated on its dedicated **Providers & API keys** sub-page (backed by Windows Credential Manager via `keyring` `windows-native`).
+3. **`vaak-stt-onnx.exe`** + **`DirectML.dll`** (on-demand local ONNX STT HTTP sidecar): Speaks the same `/health` + `/inference` API as `whisper-server.exe`, running **NVIDIA Parakeet TDT 0.6B v3**, **AI4Bharat IndicConformer 600M Multilingual** (all 22 Indian languages), and **FunASR SenseVoice-Small** offline on CPU INT8 (keeping GPU VRAM free).
+4. **`vaak-bridge`** (static Linux `x86_64-unknown-linux-musl` binary in WSL2): Spawned over `wsl.exe --stdio` (resolving `~/.local/bin/vaak-bridge` first) for native `herdr`, `tmux`, `Zellij`, direct PTY, git repo term priming, and Neovim MessagePack-RPC injection.
 
-### Current Status (2026-12-10)
-A code-versus-docs review fixed its findings in eight stacked PRs, and the settings and brand work followed as #9. **#1–#9 are all merged into `main` (#6–#9 on 2026-12-10, in order, with merge commits); no PRs are open.** The Windows install is the CI build of `aeede72`, which matches `main` in code (the later commits change only this doc).
+### Current Status (2026-12-12)
+**PRs #1–#12 are all merged into `main` (`3cfdd7d`); no PRs are open.** The Windows install is built from `dda3bd7` (`3cfdd7d` in code).
 
 | PR | Branch | What it changes |
 | :--- | :--- | :--- |
@@ -26,6 +27,9 @@ A code-versus-docs review fixed its findings in eight stacked PRs, and the setti
 | #7 | merged | Press Enter after pasting works in every app (never in Shell mode); Right Alt passes through while paused; History's Play and tray Replay copy instead of paste, in the original mode; transient warning pills hide after 2.4 s; a broken plugin file is skipped and logged; toggling a pack keeps its comments; atomic plugin writes; dead `PipelineState` / ring buffer / Silero download removed. |
 | #8 | merged | A selection command after a window switch edits nothing ("Window changed — nothing edited"); triggers ignore case and Whisper punctuation and accept a few first-word mishearings (`FIRST_WORD_ALIASES`); pausing cancels a recording in progress; Settings' Play waits 90 s; `audio.vad_min_silence_ms` is read; Settings → Input shows the hotkeys read-only; `docs/OPEN_ITEMS.md` added. |
 | #9 | merged | Brand: व. app and tray icon (the tray dot follows vaak's state), the "vaak." wordmark, Phosphor icons, the `apps/vaak-web` landing page. Settings: Home rebuilt as Setup rows (microphone, speech model, clean-up Off / This PC / Cloud, memory in use, Stop vaak) and recent dictations; memory meters for the graphics card and RAM, each with vaak's share shaded apart, gliding on a spring, also on Models; Modes and Dictionary split into pages; delete one dictation; custom modes (Raw too) can be deleted; the stage says "Paused" while models are unloaded. Daemon: `DaemonStatus.memory`; graphics memory split by vaak's pids (Windows "GPU Process Memory" counters); read every second for 10 s after a load or unload; `nvidia-smi` stopped after 3 s. Decisions and reasons in `apps/vaak-settings/DESIGN.md`. |
+| #10 | merged | Multi-provider LLM support (OpenRouter, Cloudflare AI Gateway Unified REST, Ollama local & Cloud, Groq, OpenAI, Google Gemini, Anthropic, LM Studio, Custom OpenAI-compatible); `keyring` `windows-native` backend so daemon and Settings share Windows Credential Manager; automatic retry without reasoning suppression for mandatory-reasoning endpoints; Option A 1-click model switching on Models + dedicated screen-share-safe **Providers & API keys** sub-page with write-only prefix+suffix masked keys. |
+| #11 | merged | STT Wave 1: unified 1-click Speech-to-Text selector on Models; expanded Indian/multilingual language picker (Hindi, Gujarati, Odia, Tamil, Telugu, Bengali, Marathi, Kannada, Malayalam, Punjabi, Chinese, etc.); drop-in local IndicWhisper (`.bin`/`.gguf`) discovery; cloud STT adapters for Sarvam AI (`saaras:v4`), ElevenLabs (`scribe_v2`), Groq, OpenAI, Hugging Face Router, Mistral Voxtral, Fireworks, Together, and Custom; stops `whisper-server` when cloud STT is active; tightened Home Clean-up subtitle copy. |
+| #12 | merged | STT Wave 2: standalone `vaak-stt-onnx.exe` HTTP sidecar (`transcribe-rs` 0.3 + `ort = "=2.0.0-rc.12"`) for offline CPU INT8 **NVIDIA Parakeet TDT 0.6B v3**, **AI4Bharat IndicConformer 600M Multilingual** (all 22 Indian languages), and **FunASR SenseVoice-Small**; streaming one-click Hugging Face model downloader with progress bar; safe deletion of any downloaded local STT model (including Whisper large-v3 turbo and the active model, stopping the sidecar first via `IpcRequest::StopSpeech`). |
 
 Known gaps and unfinished work are tracked in [`docs/OPEN_ITEMS.md`](OPEN_ITEMS.md) (IDs `OI-01` …), not in GitHub issues.
 
@@ -47,7 +51,7 @@ Known gaps and unfinished work are tracked in [`docs/OPEN_ITEMS.md`](OPEN_ITEMS.
 | **Host OS & GPU** | Windows 11 + WSL2 Ubuntu · NVIDIA RTX 4050 Laptop (6 GB VRAM) · Driver `546.18` (CUDA `12.3`) |
 | **Frontend Toolchain (WSL)** | `pnpm` + Node.js ARE installed in WSL — always run `pnpm --dir apps/vaak-settings build` (~1 s) locally before committing any TypeScript/React/CSS edits. |
 | **Rust Toolchain** | Rust (`cargo`) is **NOT** installed in WSL (intentional to keep laptop RAM free). All Rust/Tauri compilation and `cargo test` runs happen on **GitHub Actions CI**. |
-| **Windows Runtime Dir** | `C:\Users\apatt\vaak-alpha\` (`vaak.exe`, `vaak-settings.exe`) |
+| **Windows Runtime Dir** | `C:\Users\apatt\vaak-alpha\` (`vaak.exe`, `vaak-settings.exe`, `vaak-stt-onnx.exe`, `DirectML.dll`) |
 | **Windows AppData Dir** | `C:\Users\apatt\AppData\Roaming\vaak\` (`/mnt/c/Users/apatt/AppData/Roaming/vaak/` from WSL) — holds `config.toml`, `dictionary.toml`, `modes/`, `plugins/`, `models/`, `bin/`, `history.json`, `logs/daemon.log`. |
 | **WSL2 Bridge Binary** | `~/.local/bin/vaak-bridge` (preferred; no `sudo` needed). |
 
@@ -55,9 +59,9 @@ Known gaps and unfinished work are tracked in [`docs/OPEN_ITEMS.md`](OPEN_ITEMS.
 
 ## 3. GitHub Actions CI & Deployment Flow
 
-Every `git push origin main` triggers `.github/workflows/build.yml`. On any other branch, start it by hand: `gh workflow run build.yml --repo amlan-pattnayak/vaak --ref <branch>`. It runs 3 parallel jobs (~6–8 min warm-cached):
-1. **Windows daemon (`vaak.exe`)** — runs `cargo test -p vaak-core -p vaak-bridge-proto -p vaak-win32` + builds `vaak-windows-x64/vaak.exe` (~30.9 MB).
-2. **Windows settings app (`vaak-settings.exe`)** — runs `pnpm build` (`tsc -b && vite build`: typecheck + bundle, no tests) + Tauri v2 release build → `vaak-settings-windows-x64/vaak-settings.exe` (~15.5 MB).
+Every `git push origin main` triggers `.github/workflows/build.yml`. On any other branch, start it by hand: `gh workflow run build.yml --repo amlan-pattnayak/vaak --ref <branch>`. It runs 3 parallel jobs:
+1. **Windows daemon (`vaak.exe` + `vaak-stt-onnx.exe`)** — runs `cargo test -p vaak-core -p vaak-bridge-proto -p vaak-win32 -p vaak-stt-onnx` + builds `vaak-windows-x64/vaak.exe` (~31.3 MB) and `vaak-stt-onnx-windows-x64/` (`vaak-stt-onnx.exe` ~23.9 MB + `DirectML.dll` ~18.5 MB).
+2. **Windows settings app (`vaak-settings.exe`)** — runs `pnpm build` (`tsc -b && vite build`: typecheck + bundle, no tests) + Tauri v2 release build → `vaak-settings-windows-x64/vaak-settings.exe` (~16.8 MB).
 3. **Linux WSL2 bridge (`vaak-bridge`)** — runs `cargo test -p vaak-core -p vaak-bridge-proto -p vaak-bridge` + builds static musl `vaak-bridge-linux-x64/vaak-bridge` (~1.05 MB).
 
 There is no `cargo test --workspace` run. Not tested in CI: `vaak-cli` and `vaak-hud-rune` (no tests; only compiled as part of `vaak.exe`), the settings app's Tauri crate (`apps/vaak-settings/src-tauri`, no tests), and the TypeScript/React app (no test suite; `pnpm build` only typechecks).
@@ -113,9 +117,10 @@ cd /mnt/c/Users/apatt/vaak-alpha && cp -p vaak.exe vaak.exe.bak-<label> && cp -p
 ```
 Then install (PowerShell — copy from the WSL UNC path):
 ```powershell
-Get-Process vaak, vaak-settings, whisper-server, llama-server -ErrorAction SilentlyContinue | Stop-Process -Force
+Get-Process vaak, vaak-settings, vaak-stt-onnx, whisper-server, llama-server -ErrorAction SilentlyContinue | Stop-Process -Force
 Copy-Item -Force "\\wsl.localhost\Ubuntu\home\apatt\projects\vaak\bin\alpha-alpha\vaak-windows-x64\vaak.exe" "C:\Users\apatt\vaak-alpha\vaak.exe"
 Copy-Item -Force "\\wsl.localhost\Ubuntu\home\apatt\projects\vaak\bin\alpha-alpha\vaak-settings-windows-x64\vaak-settings.exe" "C:\Users\apatt\vaak-alpha\vaak-settings.exe"
+Copy-Item -Force "\\wsl.localhost\Ubuntu\home\apatt\projects\vaak\bin\alpha-alpha\vaak-stt-onnx-windows-x64\*" "C:\Users\apatt\vaak-alpha\"
 Start-Process "C:\Users\apatt\vaak-alpha\vaak-settings.exe"
 ```
 *(For frontend-only `vaak-settings.exe` updates, only stop `vaak-settings` and copy `vaak-settings.exe` — the daemon stays running.)*
@@ -125,8 +130,8 @@ Start-Process "C:\Users\apatt\vaak-alpha\vaak-settings.exe"
 ## 4. Critical Rules & Hard-Won Gotchas
 
 1. **Never execute a Windows `.exe` directly from a `\\wsl.localhost\...` 9p path** — Windows SmartScreen/Defender will hang. Always copy to `C:\Users\apatt\vaak-alpha\` first.
-2. **Always verify downloaded binary sizes** with `stat -c "%s bytes %n"` (`vaak.exe` ≈ 30.9 MB, `vaak-settings.exe` ≈ 15.5 MB, `vaak-bridge` ≈ 1.05 MB).
-3. **Follow `apps/vaak-settings/DESIGN.md` strictly:** Tally direction, vendored Gesso components only (`src/components/ui/`), `--spring` motion, ink accent + 3 reserved hues ONLY (red `--vaak-live`, green `--vaak-level`, amber `--vaak-cloud` for Groq only). **Keep the existing sidebar layout and theme switcher untouched.**
+2. **Always verify downloaded binary sizes** with `stat -c "%s bytes %n"` (`vaak.exe` ≈ 31.3 MB, `vaak-settings.exe` ≈ 16.8 MB, `vaak-stt-onnx.exe` ≈ 23.9 MB, `vaak-bridge` ≈ 1.05 MB).
+3. **Follow `apps/vaak-settings/DESIGN.md` strictly:** Tally direction, vendored Gesso components only (`src/components/ui/`), `--spring` motion, ink accent + 3 reserved hues ONLY (red `--vaak-live`, green `--vaak-level`, amber `--vaak-cloud` strictly when data leaves this PC). **Keep the existing sidebar layout and theme switcher untouched.** API keys live strictly on the **Providers & API keys** sub-page (never on main pages) and are shown only as a write-only prefix+suffix masked fingerprint.
 4. **Never straitjacket to one terminal/multiplexer/OS:** Keep `vaak-core` 100% OS-agnostic and support any terminal/multiplexer (`Rex`, `Ghostty`, `WezTerm`, `Windows Terminal`, `herdr`, `tmux`, `Zellij`, direct PTY).
 5. **Respect safety & stability invariants:**
    - `never_auto_execute = true` on `shell-translate` (never auto-press Enter).

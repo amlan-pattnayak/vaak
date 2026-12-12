@@ -14,6 +14,8 @@ pub enum IpcRequest {
     Replay { id: String },
     PasteAgain { id: String },
     RestartSpeech,
+    /// Stops the local speech sidecar (e.g. before deleting the active model file on Windows).
+    StopSpeech,
     SetPaused { paused: bool },
     /// Gracefully stops the `vaak` daemon and its local sidecars.
     Quit,

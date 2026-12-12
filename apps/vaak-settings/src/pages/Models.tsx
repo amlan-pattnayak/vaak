@@ -1,11 +1,14 @@
 // Models: Option A — fast 1-click switching across all saved AI models (local & cloud), inline Add/Remove model,
 // and a dedicated Providers & API keys sub-page so credentials never appear on the main page.
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowRight, ChevronDown, Cpu, Download, Gauge, KeyRound, Languages, Memory, Plus, Scissors,
-  SlidersHorizontal, Sparkles, Timer, WandSparkles, X,
+  SlidersHorizontal, Sparkles, Timer, Trash2, WandSparkles, X,
 } from "@/components/icons";
-import { SPEECH_LANGUAGES, useBridge, type ModelFile, type ModelSettings, type ProviderInfo, englishOnly } from "@/data";
+import {
+  SPEECH_LANGUAGES, useBridge, type ModelDownloadProgress, type ModelFile, type ModelSettings,
+  type ProviderInfo, englishOnly,
+} from "@/data";
 import { useLoad } from "@/lib/use";
 import { Group, PageHeader, Row } from "@/components/rows";
 import { PageSkeleton } from "@/components/skeleton";
@@ -31,7 +34,21 @@ export function Models({ sub, go }: { sub?: string; go: (p: PageId, sub?: string
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [addingModel, setAddingModel] = useState(false);
   const [addingSttModel, setAddingSttModel] = useState(false);
+  const [downloads, setDownloads] = useState<Record<string, ModelDownloadProgress>>({});
   const timers = useRef<number[]>([]);
+
+  useEffect(() => {
+    return b.onModelDownload((ev) => {
+      setDownloads((prev) => {
+        if (ev.state === "ready") {
+          const next = { ...prev };
+          delete next[ev.id];
+          return next;
+        }
+        return { ...prev, [ev.id]: ev };
+      });
+    });
+  }, [b]);
 
   if (sub === "providers") {
     return <ProvidersSubpage parentLabel="Models" onBack={() => go("models")} />;
@@ -42,7 +59,8 @@ export function Models({ sub, go }: { sub?: string; go: (p: PageId, sub?: string
   const save = (next: ModelSettings) => { setM(next); b.setModels(next); };
   const chosen = m.speech.options.find((o) => o.id === m.speech.chosen) ?? m.speech.options[0];
   const enOnly = englishOnly(chosen.id);
-  const hw = status.gpu ? "GPU" : "CPU";
+  const chosenIsOnnx = Boolean(chosen.engine && chosen.engine !== "whisper");
+  const hw = chosenIsOnnx ? "CPU" : (status.gpu ? "GPU" : "CPU");
   const gpuUsedMb = status.gpu ? status.gpu.parts.reduce((a, p) => a + p.mb, 0) : 0;
   const advancedSummary = m.cleanup.skipUnderWords
     ? `Skip ≤ ${m.cleanup.skipUnderWords} words`
@@ -162,12 +180,46 @@ export function Models({ sub, go }: { sub?: string; go: (p: PageId, sub?: string
     }
   };
 
-  // mock-up: a download finishes after a moment (the real one reports progress over the pipe)
-  const download = (id: string) => {
-    const mark = (state: ModelFile["state"]) => (o: ModelFile) => (o.id === id ? { ...o, state } : o);
-    const next = { ...m, speech: { ...m.speech, options: m.speech.options.map(mark("downloading")) } };
-    save(next);
-    timers.current.push(window.setTimeout(() => save({ ...next, speech: { ...next.speech, options: next.speech.options.map(mark("ready")) } }), 2400));
+  const downloadSpeech = async (id: string) => {
+    const opt = m.speech.options.find((o) => o.id === id);
+    setDownloads((prev) => ({
+      ...prev,
+      [id]: { id, state: "downloading", pct: 0, doneMb: 0, totalMb: opt?.sizeMb ?? 0 },
+    }));
+    try {
+      await b.downloadSpeechModel(id);
+    } catch (err) {
+      setDownloads((prev) => ({
+        ...prev,
+        [id]: {
+          id,
+          state: "error",
+          pct: 0,
+          doneMb: 0,
+          totalMb: opt?.sizeMb ?? 0,
+          error: err instanceof Error ? err.message : String(err),
+        },
+      }));
+    }
+  };
+
+  const deleteSpeech = async (id: string) => {
+    const opt = m.speech.options.find((o) => o.id === id);
+    try {
+      await b.deleteSpeechModel(id);
+    } catch (err) {
+      setDownloads((prev) => ({
+        ...prev,
+        [id]: {
+          id,
+          state: "error",
+          pct: 0,
+          doneMb: 0,
+          totalMb: opt?.sizeMb ?? 0,
+          error: err instanceof Error ? err.message : String(err),
+        },
+      }));
+    }
   };
 
   const savedSttEntries: { prov: ProviderInfo; modelId: string }[] = [];
@@ -258,25 +310,65 @@ export function Models({ sub, go }: { sub?: string; go: (p: PageId, sub?: string
       </Group>
 
       <Group label="Speech to text" note={status.gpu
-        ? `Local models run on ${status.gpu.name}. Drop Whisper or IndicWhisper (.bin / .gguf) files into your models folder, or pick a cloud STT provider below.`
-        : "No NVIDIA graphics card, so local speech runs on the processor. Cloud STT or smaller local models are quicker there."}>
+        ? `Whisper runs on ${status.gpu.name}; Parakeet, IndicConformer, and SenseVoice run on the processor (keeping graphics memory free). Drop custom Whisper/IndicWhisper files into models/, or add a cloud provider below.`
+        : "No NVIDIA graphics card detected — local models run on the processor. Parakeet v3, IndicConformer 600M, SenseVoice Small, or cloud STT are quickest here."}>
         <RadioGroup value={speechRadioValue} onValueChange={(v) => onSpeechRadioChange(v as string)}
           className="gap-0" aria-label="Speech model">
-          {m.speech.options.map((o) => (
-            <label key={o.id} className="row radio-row" data-disabled={o.state !== "ready" || undefined}>
-              <RadioGroupItem value={`local::${o.id}`} disabled={o.state !== "ready"} aria-label={o.name} />
-              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                <span className="row-title">
-                  {o.name}
-                  <span className="hw-chip">{hw}</span>
-                  {!status.gpu && o.id.includes("large") && <span className="row-tag">Slow without a graphics card</span>}
-                </span>
-                <span className="row-sub">{o.note}</span>
-              </span>
-              <span className="row-value">{mb(o.sizeMb)}</span>
-              <ModelState o={o} onDownload={() => download(o.id)} />
-            </label>
-          ))}
+          {m.speech.options.map((o) => {
+            const isOnnx = Boolean(o.engine && o.engine !== "whisper");
+            const dl = downloads[o.id];
+            const effectiveState: ModelFile["state"] =
+              dl?.state === "downloading" ? "downloading" : o.state;
+            const onnxBlocked = isOnnx && m.speech.onnxAvailable === false;
+            const canSelect = effectiveState === "ready" && !onnxBlocked;
+            const isActiveLocal = !speechIsExternal && m.speech.chosen === o.id;
+            const chipLabel = isOnnx ? "CPU · ONNX" : (status.gpu ? "GPU" : "CPU");
+            return (
+              <div key={o.id} className="row radio-row" data-disabled={!canSelect || undefined}>
+                <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-3">
+                  <RadioGroupItem value={`local::${o.id}`} disabled={!canSelect} aria-label={o.name} />
+                  <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                    <span className="row-title">
+                      {o.name}
+                      <span className="hw-chip">{chipLabel}</span>
+                      {!status.gpu && !isOnnx && o.id.includes("large") && <span className="row-tag">Slow without a graphics card</span>}
+                      {onnxBlocked && effectiveState === "ready" && <span className="row-tag">Needs vaak-stt-onnx.exe</span>}
+                    </span>
+                    <span className="row-sub">
+                      {dl?.state === "error" && dl.error ? dl.error : o.note}
+                    </span>
+                  </span>
+                </label>
+                <span className="row-value">{mb(o.sizeMb)}</span>
+                <ModelState
+                  o={{ ...o, state: effectiveState }}
+                  progress={dl?.state === "downloading" ? dl : undefined}
+                  onDownload={() => downloadSpeech(o.id)}
+                />
+                {effectiveState === "ready" && (() => {
+                  const fallback = isActiveLocal
+                    ? m.speech.options.find((x) => x.id !== o.id && x.state === "ready")
+                    : undefined;
+                  const body = isActiveLocal
+                    ? fallback
+                      ? `${o.name} is currently active. Deleting it frees ${mb(o.sizeMb)} and switches Speech to text to ${fallback.name}. You can download it again anytime.`
+                      : `${o.name} is currently active. Deleting it stops the local speech engine and frees ${mb(o.sizeMb)} on this PC. You can download it or another model again anytime.`
+                    : `Removes the downloaded files (${mb(o.sizeMb)}) from your models folder. You can download it again anytime.`;
+                  return (
+                    <Confirm
+                      title={`Delete ${o.name}?`}
+                      body={body}
+                      action="Delete"
+                      onConfirm={() => deleteSpeech(o.id)}
+                      trigger={<button type="button" className="icon-btn shrink-0" title={`Delete ${o.name}`} aria-label={`Delete ${o.name}`} />}
+                    >
+                      <Trash2 className="size-3.5" weight="bold" />
+                    </Confirm>
+                  );
+                })()}
+              </div>
+            );
+          })}
 
           {savedSttEntries.map(({ prov, modelId }) => {
             const val = `ext::${prov.id}::${modelId}`;
@@ -351,10 +443,29 @@ export function Models({ sub, go }: { sub?: string; go: (p: PageId, sub?: string
           </button>
         )}
 
-        <Row icon={Languages} title="Language" sub={!speechIsExternal && enOnly ? `${chosen.name} understands English only.` : "Choosing your language improves accuracy (Hindi, Gujarati, Odia, Chinese, etc.)."}
-          control={<Choice label="Language" width={200} value={m.speech.language} disabled={!speechIsExternal && enOnly}
-            items={SPEECH_LANGUAGES}
-            onChange={(v) => save({ ...m, speech: { ...m.speech, language: v } })} />} />
+        <Row
+          icon={Languages}
+          title="Language"
+          sub={
+            !speechIsExternal && enOnly
+              ? `${chosen.name} understands English only.`
+              : !speechIsExternal && chosen.engine === "parakeet"
+                ? "NVIDIA Parakeet v3 automatically detects 25 European languages."
+                : !speechIsExternal && chosen.engine === "indic-conformer"
+                  ? "AI4Bharat IndicConformer supports all 22 official Indian languages (choose one or auto-detect)."
+                  : "Choosing your language improves accuracy (Hindi, Gujarati, Odia, Chinese, etc.)."
+          }
+          control={
+            <Choice
+              label="Language"
+              width={200}
+              value={m.speech.language}
+              disabled={!speechIsExternal && (enOnly || chosen.engine === "parakeet")}
+              items={SPEECH_LANGUAGES}
+              onChange={(v) => save({ ...m, speech: { ...m.speech, language: v } })}
+            />
+          }
+        />
       </Group>
 
       <Group
@@ -645,8 +756,45 @@ function AddSttModelForm({
   );
 }
 
-function ModelState({ o, onDownload }: { o: ModelFile; onDownload: () => void }) {
-  if (o.state === "ready") return <span className="model-state"><span className="ready-tag"><span className="status-dot-ok" aria-hidden />Ready</span></span>;
-  if (o.state === "downloading") return <span className="model-state"><span className="progress progress-sm"><span className="progress-run" /></span>Downloading</span>;
-  return <Button variant="outline" size="sm" onClick={(e) => { e.preventDefault(); onDownload(); }}><Download className="size-3.5" weight="bold" />Download</Button>;
+function ModelState({
+  o,
+  progress,
+  onDownload,
+}: {
+  o: ModelFile;
+  progress?: ModelDownloadProgress;
+  onDownload: () => void;
+}) {
+  if (o.state === "ready") {
+    return (
+      <span className="model-state">
+        <span className="ready-tag">
+          <span className="status-dot-ok" aria-hidden />
+          Ready
+        </span>
+      </span>
+    );
+  }
+  if (o.state === "downloading") {
+    return (
+      <span className="model-state">
+        <span className="progress progress-sm">
+          {progress && progress.pct > 0 ? (
+            <span className="progress-fill" style={{ width: `${progress.pct}%` }} />
+          ) : (
+            <span className="progress-run" />
+          )}
+        </span>
+        <span className="tabular-nums">
+          {progress && progress.pct > 0 ? `${progress.pct}%` : "Downloading"}
+        </span>
+      </span>
+    );
+  }
+  return (
+    <Button variant="outline" size="sm" onClick={(e) => { e.preventDefault(); onDownload(); }}>
+      <Download className="size-3.5" weight="bold" />
+      Download
+    </Button>
+  );
 }

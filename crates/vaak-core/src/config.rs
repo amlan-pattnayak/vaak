@@ -94,17 +94,298 @@ pub struct AudioConfig {
     pub vad_min_silence_ms: u64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LocalSttEngine {
+    #[default]
+    Whisper,
+    Parakeet,
+    IndicConformer,
+    Sensevoice,
+}
+
+impl LocalSttEngine {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Whisper => "whisper",
+            Self::Parakeet => "parakeet",
+            Self::IndicConformer => "indic-conformer",
+            Self::Sensevoice => "sensevoice",
+        }
+    }
+
+    pub fn is_onnx(self) -> bool {
+        !matches!(self, Self::Whisper)
+    }
+
+    pub fn required_files(self) -> &'static [&'static str] {
+        match self {
+            Self::Whisper => &[],
+            Self::Parakeet => &[
+                "encoder-model.int8.onnx",
+                "decoder_joint-model.int8.onnx",
+                "nemo128.onnx",
+                "vocab.txt",
+            ],
+            Self::IndicConformer => &[
+                "encoder.onnx",
+                "ctc_decoder.onnx",
+                "mel_filters.f32",
+                "languages.json",
+            ],
+            Self::Sensevoice => &["model.int8.onnx", "tokens.txt"],
+        }
+    }
+
+    /// Infers engine from a model file or folder name when `local_engine` wasn't explicitly set.
+    pub fn infer_from_path(path: &Path) -> Self {
+        let name = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if name.contains("parakeet") {
+            Self::Parakeet
+        } else if name.contains("indic-conformer") || name.contains("indic_conformer") {
+            Self::IndicConformer
+        } else if name.contains("sense-voice") || name.contains("sensevoice") {
+            Self::Sensevoice
+        } else {
+            Self::Whisper
+        }
+    }
+}
+
+fn default_onnx_bin() -> PathBuf {
+    PathBuf::from("bin/vaak-stt-onnx.exe")
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct LocalSttFileSpec {
+    pub filename: &'static str,
+    pub url: &'static str,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct LocalSttCatalogEntry {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub engine: LocalSttEngine,
+    /// Relative filename (Whisper) or directory name (ONNX) inside the models folder.
+    pub target: &'static str,
+    pub size_mb: u64,
+    pub note: &'static str,
+    pub files: &'static [LocalSttFileSpec],
+}
+
+const WHISPER_TURBO_FILES: &[LocalSttFileSpec] = &[LocalSttFileSpec {
+    filename: "ggml-large-v3-turbo-q5_0.bin",
+    url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin",
+}];
+const WHISPER_SMALL_EN_FILES: &[LocalSttFileSpec] = &[LocalSttFileSpec {
+    filename: "ggml-small.en-q5_1.bin",
+    url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.en-q5_1.bin",
+}];
+const WHISPER_BASE_EN_FILES: &[LocalSttFileSpec] = &[LocalSttFileSpec {
+    filename: "ggml-base.en-q5_1.bin",
+    url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en-q5_1.bin",
+}];
+const PARAKEET_V3_FILES: &[LocalSttFileSpec] = &[
+    LocalSttFileSpec {
+        filename: "encoder-model.int8.onnx",
+        url: "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/main/encoder-model.int8.onnx",
+    },
+    LocalSttFileSpec {
+        filename: "decoder_joint-model.int8.onnx",
+        url: "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/main/decoder_joint-model.int8.onnx",
+    },
+    LocalSttFileSpec {
+        filename: "nemo128.onnx",
+        url: "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/main/nemo128.onnx",
+    },
+    LocalSttFileSpec {
+        filename: "vocab.txt",
+        url: "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/main/vocab.txt",
+    },
+];
+const INDIC_CONFORMER_FILES: &[LocalSttFileSpec] = &[
+    LocalSttFileSpec {
+        filename: "encoder.onnx",
+        url: "https://huggingface.co/manasdutta04/indic-conformer-600m-multilingual-onnx/resolve/main/encoder.onnx",
+    },
+    LocalSttFileSpec {
+        filename: "ctc_decoder.onnx",
+        url: "https://huggingface.co/manasdutta04/indic-conformer-600m-multilingual-onnx/resolve/main/ctc_decoder.onnx",
+    },
+    LocalSttFileSpec {
+        filename: "mel_filters.f32",
+        url: "https://huggingface.co/manasdutta04/indic-conformer-600m-multilingual-onnx/resolve/main/mel_filters.f32",
+    },
+    LocalSttFileSpec {
+        filename: "languages.json",
+        url: "https://huggingface.co/manasdutta04/indic-conformer-600m-multilingual-onnx/resolve/main/languages.json",
+    },
+];
+const SENSEVOICE_SMALL_FILES: &[LocalSttFileSpec] = &[
+    LocalSttFileSpec {
+        filename: "model.int8.onnx",
+        url: "https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/main/model.int8.onnx",
+    },
+    LocalSttFileSpec {
+        filename: "tokens.txt",
+        url: "https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/main/tokens.txt",
+    },
+];
+
+pub const LOCAL_STT_CATALOG: &[LocalSttCatalogEntry] = &[
+    LocalSttCatalogEntry {
+        id: "ggml-large-v3-turbo-q5_0.bin",
+        name: "Whisper large-v3 turbo",
+        engine: LocalSttEngine::Whisper,
+        target: "ggml-large-v3-turbo-q5_0.bin",
+        size_mb: 574,
+        note: "The most accurate all-rounder. Fast on an NVIDIA graphics card. Any language.",
+        files: WHISPER_TURBO_FILES,
+    },
+    LocalSttCatalogEntry {
+        id: "parakeet-tdt-0.6b-v3-int8",
+        name: "NVIDIA Parakeet v3",
+        engine: LocalSttEngine::Parakeet,
+        target: "parakeet-tdt-0.6b-v3-int8",
+        size_mb: 670,
+        note: "Very fast on the processor (keeps graphics memory free). Auto-detects 25 European languages.",
+        files: PARAKEET_V3_FILES,
+    },
+    LocalSttCatalogEntry {
+        id: "indic-conformer-600m-int8",
+        name: "AI4Bharat IndicConformer 600M",
+        engine: LocalSttEngine::IndicConformer,
+        target: "indic-conformer-600m-int8",
+        size_mb: 676,
+        note: "Runs on the processor for all 22 official Indian languages (Hindi, Gujarati, Odia, Tamil, Telugu, and more).",
+        files: INDIC_CONFORMER_FILES,
+    },
+    LocalSttCatalogEntry {
+        id: "sense-voice-small-int8",
+        name: "SenseVoice Small",
+        engine: LocalSttEngine::Sensevoice,
+        target: "sense-voice-small-int8",
+        size_mb: 240,
+        note: "Ultra-fast on the processor for Chinese, Cantonese, English, Japanese, and Korean.",
+        files: SENSEVOICE_SMALL_FILES,
+    },
+    LocalSttCatalogEntry {
+        id: "ggml-small.en-q5_1.bin",
+        name: "Whisper small",
+        engine: LocalSttEngine::Whisper,
+        target: "ggml-small.en-q5_1.bin",
+        size_mb: 190,
+        note: "English only. Good for everyday dictation and quicker on the processor.",
+        files: WHISPER_SMALL_EN_FILES,
+    },
+    LocalSttCatalogEntry {
+        id: "ggml-base.en-q5_1.bin",
+        name: "Whisper base",
+        engine: LocalSttEngine::Whisper,
+        target: "ggml-base.en-q5_1.bin",
+        size_mb: 60,
+        note: "English only. Lightest Whisper model; gets more names and jargon wrong.",
+        files: WHISPER_BASE_EN_FILES,
+    },
+];
+
+pub fn find_local_stt_catalog(id_or_target: &str) -> Option<&'static LocalSttCatalogEntry> {
+    LOCAL_STT_CATALOG
+        .iter()
+        .find(|e| e.id == id_or_target || e.target == id_or_target)
+}
+
+/// Checks whether a local STT model path (Whisper file or ONNX model folder) is complete on disk.
+pub fn is_local_stt_model_ready(path: &Path, engine: LocalSttEngine) -> bool {
+    match engine {
+        LocalSttEngine::Whisper => path.is_file(),
+        _ => {
+            if !path.is_dir() {
+                return false;
+            }
+            engine
+                .required_files()
+                .iter()
+                .all(|f| path.join(f).is_file())
+        }
+    }
+}
+
+/// Total size in MB (10^6 bytes) of either a single model file or a model directory.
+pub fn path_size_mb(path: &Path) -> u64 {
+    if path.is_file() {
+        return fs::metadata(path).map(|m| m.len() / 1_000_000).unwrap_or(0);
+    }
+    if path.is_dir() {
+        let total: u64 = fs::read_dir(path)
+            .ok()
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|e| e.metadata().ok())
+            .filter(|m| m.is_file())
+            .map(|m| m.len())
+            .sum();
+        return total / 1_000_000;
+    }
+    0
+}
+
+/// Resolves `vaak-stt-onnx.exe`, checking `<config_root>/<onnx_bin>` first and falling back
+/// to the directory of the running executable (`vaak.exe` / `vaak-settings.exe`).
+pub fn resolve_onnx_bin(config_root: &Path, onnx_bin: &Path) -> Option<PathBuf> {
+    let primary = config_root.join(onnx_bin);
+    if primary.is_file() {
+        return Some(primary);
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let sibling = dir.join("vaak-stt-onnx.exe");
+            if sibling.is_file() {
+                return Some(sibling);
+            }
+            let sibling_unix = dir.join("vaak-stt-onnx");
+            if sibling_unix.is_file() {
+                return Some(sibling_unix);
+            }
+        }
+    }
+    None
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SttConfig {
-    /// `"local"` (bundled whisper-server) or a key in `[providers]` (or legacy `"groq"`).
+    /// `"local"` (local sidecar) or a key in `[providers]` (or legacy `"groq"`).
     pub provider: String,
     /// Optional model override for the selected external STT provider.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// Local STT engine: `whisper` (whisper-server.exe) or ONNX (`parakeet`, `indic-conformer`, `sensevoice`).
+    #[serde(default)]
+    pub local_engine: LocalSttEngine,
+    /// Path to `vaak-stt-onnx.exe` relative to config root (also searched beside `vaak.exe`).
+    #[serde(default = "default_onnx_bin")]
+    pub onnx_bin: PathBuf,
     pub local_bin: PathBuf,
     pub local_model: PathBuf,
     pub language: String,
     pub port: u16,
+}
+
+impl SttConfig {
+    /// Effective local engine (honoring explicit `local_engine`, or inferring from `local_model` path).
+    pub fn effective_local_engine(&self) -> LocalSttEngine {
+        if self.local_engine != LocalSttEngine::Whisper {
+            self.local_engine
+        } else {
+            LocalSttEngine::infer_from_path(&self.local_model)
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -834,5 +1115,28 @@ mod tests {
         );
         cfg.llm.provider = "openrouter".into();
         assert!(cfg.is_any_cloud_active());
+    }
+
+    #[test]
+    fn local_stt_engine_inference_and_catalog() {
+        assert_eq!(
+            LocalSttEngine::infer_from_path(Path::new("models/parakeet-tdt-0.6b-v3-int8")),
+            LocalSttEngine::Parakeet
+        );
+        assert_eq!(
+            LocalSttEngine::infer_from_path(Path::new("models/indic-conformer-600m-int8")),
+            LocalSttEngine::IndicConformer
+        );
+        assert_eq!(
+            LocalSttEngine::infer_from_path(Path::new("models/sense-voice-small-int8")),
+            LocalSttEngine::Sensevoice
+        );
+        assert_eq!(
+            LocalSttEngine::infer_from_path(Path::new("models/ggml-large-v3-turbo-q5_0.bin")),
+            LocalSttEngine::Whisper
+        );
+        assert!(find_local_stt_catalog("parakeet-tdt-0.6b-v3-int8").is_some());
+        assert!(find_local_stt_catalog("indic-conformer-600m-int8").is_some());
+        assert!(find_local_stt_catalog("sense-voice-small-int8").is_some());
     }
 }

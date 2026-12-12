@@ -1,0 +1,216 @@
+name: Release vaak
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.1.0-alpha.1)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  windows-daemon:
+    name: Build vaak.exe
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: windows-daemon
+      - run: cargo test -p vaak-core -p vaak-bridge-proto -p vaak-win32
+      - run: cargo build --profile release-small --bin vaak
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vaak-windows-x64
+          path: target/release-small/vaak.exe
+          if-no-files-found: error
+
+  windows-onnx-stt:
+    name: Build vaak-stt-onnx.exe
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: windows-onnx-stt
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/ort.pyke.io
+            ~/AppData/Local/ort.pyke.io
+          key: ${{ runner.os }}-ort-${{ hashFiles('crates/vaak-stt-onnx/Cargo.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-ort-
+      - name: Prepare ort-sys 2.0.0-rc.12 copy-dylibs directories
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path `
+            "target/debug/build/deps", `
+            "target/debug/build/examples", `
+            "target/release-small/build/deps", `
+            "target/release-small/build/examples" | Out-Null
+      - run: cargo test -p vaak-stt-onnx
+      - run: cargo build --profile release-small --bin vaak-stt-onnx
+      - name: Stage ONNX STT sidecar bundle
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist-onnx | Out-Null
+          Copy-Item target/release-small/vaak-stt-onnx.exe dist-onnx/ -Force
+          $searchDirs = @(
+            "target/release-small",
+            "target/release-small/build",
+            "target/release-small/deps",
+            "$env:LOCALAPPDATA\ort.pyke.io",
+            "$env:USERPROFILE\.cache\ort.pyke.io"
+          ) | Where-Object { Test-Path $_ }
+          foreach ($pattern in @("onnxruntime*.dll", "DirectML.dll")) {
+            $found = $null
+            foreach ($dir in $searchDirs) {
+              $found = Get-ChildItem -Path $dir -Recurse -Filter $pattern -ErrorAction SilentlyContinue | Select-Object -First 4
+              if ($found) { break }
+            }
+            foreach ($d in $found) {
+              Copy-Item $d.FullName dist-onnx/ -Force
+            }
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vaak-stt-onnx-windows-x64
+          path: dist-onnx/
+          if-no-files-found: error
+
+  windows-settings:
+    name: Build vaak-settings.exe
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: apps/vaak-settings/pnpm-lock.yaml
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/vaak-settings/src-tauri
+      - working-directory: apps/vaak-settings
+        run: pnpm install --frozen-lockfile
+      - working-directory: apps/vaak-settings
+        run: pnpm build
+      - working-directory: apps/vaak-settings/src-tauri
+        run: cargo build --release --bin vaak-settings
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vaak-settings-windows-x64
+          path: apps/vaak-settings/src-tauri/target/release/vaak-settings.exe
+          if-no-files-found: error
+
+  linux-bridge:
+    name: Build vaak-bridge (musl)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl
+      - uses: Swatinem/rust-cache@v2
+      - run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - run: cargo test -p vaak-core -p vaak-bridge-proto -p vaak-bridge
+      - run: cargo build --release --target x86_64-unknown-linux-musl --bin vaak-bridge
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vaak-bridge-linux-x64
+          path: target/x86_64-unknown-linux-musl/release/vaak-bridge
+          if-no-files-found: error
+
+  publish-release:
+    name: Package installer & publish GitHub Release
+    needs: [windows-daemon, windows-onnx-stt, windows-settings, linux-bridge]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: vaak-windows-x64
+          path: dist-bundle
+      - uses: actions/download-artifact@v4
+        with:
+          name: vaak-stt-onnx-windows-x64
+          path: dist-bundle
+      - uses: actions/download-artifact@v4
+        with:
+          name: vaak-settings-windows-x64
+          path: dist-bundle
+      - uses: actions/download-artifact@v4
+        with:
+          name: vaak-bridge-linux-x64
+          path: dist-bridge
+
+      - name: Build installer, zip, and SHA256SUMS
+        id: pkg
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist-release | Out-Null
+          $tag = if ("${{ inputs.tag }}" -ne "") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
+          $ver = $tag.TrimStart("v")
+          $isPre = if ($tag -match "alpha|beta|rc") { "true" } else { "false" }
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "prerelease=$isPre" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+          & "C:\Program Files (x86)\NSIS\makensis.exe" `
+            "/DAPP_VERSION=$ver" `
+            "/DSTAGE_DIR=..\dist-bundle" `
+            "/DOUT_FILE=..\dist-release\vaak-setup-x64.exe" `
+            "installer\vaak.nsi"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          Compress-Archive -Path "dist-bundle\*" -DestinationPath "dist-release\vaak-win-x64.zip" -Force
+          Copy-Item "dist-bridge\vaak-bridge" "dist-release\vaak-bridge-linux-x64" -Force
+
+          $hashes = Get-ChildItem "dist-release" -File | Sort-Object Name | ForEach-Object {
+            $h = (Get-FileHash -Algorithm SHA256 -Path $_.FullName).Hash.ToLowerInvariant()
+            "$h  $($_.Name)"
+          }
+          $hashes | Out-File -FilePath "dist-release\SHA256SUMS.txt" -Encoding ascii
+          Get-ChildItem dist-release
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.pkg.outputs.tag }}
+          name: vaak ${{ steps.pkg.outputs.tag }}
+          prerelease: ${{ steps.pkg.outputs.prerelease == 'true' }}
+          files: |
+            dist-release/vaak-setup-x64.exe
+            dist-release/vaak-win-x64.zip
+            dist-release/vaak-bridge-linux-x64
+            dist-release/SHA256SUMS.txt
+          body: |
+            ## Install vaak on Windows 11
+
+            ### Option 1 — Windows Installer (easiest)
+            1. Download **`vaak-setup-x64.exe`** below and run it *(if Windows SmartScreen appears on this unsigned alpha build, click **More info → Run anyway**)*.
+            2. Open **vaak** (Settings), go to **Models**, and click **Download** on a speech model (or add a cloud API key under **Providers & API keys**).
+               - **No NVIDIA GPU?** **NVIDIA Parakeet v3** (`CPU · ONNX`) runs fast right on your processor — no GPU needed.
+               - **Indian languages?** Try **AI4Bharat IndicConformer 600M** offline or **Sarvam AI** in the cloud.
+            3. Click **Start vaak** on **Home**, then hold **Right Alt** anywhere to dictate.
+
+            ### Option 2 — PowerShell one-liner (auto-installs WSL2 bridge too)
+            ```powershell
+            irm https://raw.githubusercontent.com/amlan-pattnayak/vaak/main/scripts/install.ps1 | iex
+            ```

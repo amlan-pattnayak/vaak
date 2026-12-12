@@ -336,6 +336,177 @@ pub fn path_size_mb(path: &Path) -> u64 {
     0
 }
 
+pub const LOCAL_LLM_MODEL_FILE: &str = "Qwen3-1.7B-Q4_K_M.gguf";
+pub const LOCAL_LLM_MODEL_URL: &str =
+    "https://huggingface.co/unsloth/Qwen3-1.7B-GGUF/resolve/main/Qwen3-1.7B-Q4_K_M.gguf";
+pub const LOCAL_LLM_MODEL_SIZE_MB: u64 = 1107;
+
+const DEFAULT_CONFIG_TOML: &str = include_str!("../../../defaults/config.toml");
+const DEFAULT_DICTIONARY_TOML: &str = include_str!("../../../defaults/dictionary.toml");
+const DEFAULT_MODES: &[(&str, &str)] = &[
+    ("prose.toml", include_str!("../../../defaults/modes/prose.toml")),
+    ("raw.toml", include_str!("../../../defaults/modes/raw.toml")),
+    (
+        "agent-light.toml",
+        include_str!("../../../defaults/modes/agent-light.toml"),
+    ),
+    (
+        "agent-structured.toml",
+        include_str!("../../../defaults/modes/agent-structured.toml"),
+    ),
+    (
+        "shell-translate.toml",
+        include_str!("../../../defaults/modes/shell-translate.toml"),
+    ),
+];
+
+/// Runs `nvidia-smi` (hidden, 3 s cap) and parses the driver's max CUDA version (e.g. `(12, 3)`).
+pub fn detect_nvidia_cuda_version() -> Option<(u32, u32)> {
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    let mut cmd = Command::new("nvidia-smi");
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let mut child = cmd.spawn().ok()?;
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(40));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+    let out = child.wait_with_output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let marker = "CUDA Version:";
+    let pos = text.find(marker)?;
+    let rest = text[pos + marker.len()..].trim_start();
+    let token: String = rest
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || *c == '.')
+        .collect();
+    let mut parts = token.split('.');
+    let major: u32 = parts.next()?.parse().ok()?;
+    let minor: u32 = parts.next().unwrap_or("0").parse().ok()?;
+    Some((major, minor))
+}
+
+/// Seeds `%APPDATA%\vaak` on first launch so clean alpha installs work without cloning the repo.
+/// Never overwrites existing user files.
+pub fn ensure_default_workspace(root: &Path, has_nvidia_gpu: bool) -> Result<()> {
+    let modes_dir = root.join("modes");
+    let plugins_dir = root.join("plugins");
+    let models_dir = root.join("models");
+    let bin_dir = root.join("bin");
+    let logs_dir = root.join("logs");
+
+    for d in [root, &modes_dir, &plugins_dir, &models_dir, &bin_dir, &logs_dir] {
+        fs::create_dir_all(d)
+            .with_context(|| format!("failed creating workspace dir {}", d.display()))?;
+    }
+
+    let cfg_path = root.join("config.toml");
+    if !cfg_path.exists() {
+        if has_nvidia_gpu {
+            write_atomic(&cfg_path, DEFAULT_CONFIG_TOML)?;
+        } else {
+            // Laptops without an NVIDIA GPU default to CPU INT8 Parakeet v3 (runs via bundled
+            // vaak-stt-onnx.exe without needing CUDA or whisper-server.exe).
+            let mut cfg: VaakConfig = toml::from_str(DEFAULT_CONFIG_TOML)
+                .context("embedded defaults/config.toml is invalid")?;
+            cfg.stt.local_engine = LocalSttEngine::Parakeet;
+            cfg.stt.local_model = PathBuf::from("models/parakeet-tdt-0.6b-v3-int8");
+            cfg.save(&cfg_path)?;
+        }
+    }
+
+    let dict_path = root.join("dictionary.toml");
+    if !dict_path.exists() {
+        write_atomic(&dict_path, DEFAULT_DICTIONARY_TOML)?;
+    }
+
+    for (name, body) in DEFAULT_MODES {
+        let p = modes_dir.join(name);
+        if !p.exists() {
+            write_atomic(&p, body)?;
+        }
+    }
+
+    crate::plugins::ensure_default_plugins(root);
+    Ok(())
+}
+
+/// Resolves a sidecar executable (`whisper-server.exe` / `llama-server.exe`), checking the
+/// configured relative path first and then scanning `<config_root>/<subdir>` up to 2 levels deep
+/// so upstream zip layout variations (e.g. `Release/` vs flat) always work.
+pub fn resolve_sidecar_bin(
+    config_root: &Path,
+    configured: &Path,
+    subdir: &str,
+    exe_name: &str,
+) -> Option<PathBuf> {
+    let primary = config_root.join(configured);
+    if primary.is_file() {
+        return Some(primary);
+    }
+    let base = config_root.join(subdir);
+    let direct = base.join(exe_name);
+    if direct.is_file() {
+        return Some(direct);
+    }
+    let release = base.join("Release").join(exe_name);
+    if release.is_file() {
+        return Some(release);
+    }
+    if let Ok(entries) = fs::read_dir(&base) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_dir() {
+                let nested = p.join(exe_name);
+                if nested.is_file() {
+                    return Some(nested);
+                }
+                if let Ok(sub_entries) = fs::read_dir(&p) {
+                    for sub in sub_entries.flatten() {
+                        let sp = sub.path();
+                        if sp.is_dir() {
+                            let deep = sp.join(exe_name);
+                            if deep.is_file() {
+                                return Some(deep);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+pub fn resolve_whisper_bin(config_root: &Path, configured: &Path) -> Option<PathBuf> {
+    resolve_sidecar_bin(config_root, configured, "bin/whisper", "whisper-server.exe")
+}
+
+pub fn resolve_llama_bin(config_root: &Path, configured: &Path) -> Option<PathBuf> {
+    resolve_sidecar_bin(config_root, configured, "bin/llama", "llama-server.exe")
+}
+
 /// Resolves `vaak-stt-onnx.exe`, checking `<config_root>/<onnx_bin>` first and falling back
 /// to the directory of the running executable (`vaak.exe` / `vaak-settings.exe`).
 pub fn resolve_onnx_bin(config_root: &Path, onnx_bin: &Path) -> Option<PathBuf> {
@@ -1138,5 +1309,41 @@ mod tests {
         assert!(find_local_stt_catalog("parakeet-tdt-0.6b-v3-int8").is_some());
         assert!(find_local_stt_catalog("indic-conformer-600m-int8").is_some());
         assert!(find_local_stt_catalog("sense-voice-small-int8").is_some());
+    }
+
+    #[test]
+    fn ensure_default_workspace_seeds_gpu_and_cpu_defaults_without_overwriting() {
+        let base = std::env::temp_dir().join(format!(
+            "vaak-seed-test-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+
+        // Non-GPU laptop defaults to Parakeet v3 ONNX
+        let cpu_root = base.join("cpu");
+        ensure_default_workspace(&cpu_root, false).expect("seed cpu workspace");
+        let cpu_cfg = VaakConfig::load(&cpu_root.join("config.toml")).expect("load cpu config");
+        assert_eq!(cpu_cfg.stt.effective_local_engine(), LocalSttEngine::Parakeet);
+        assert!(cpu_root.join("dictionary.toml").is_file());
+        assert!(cpu_root.join("modes/prose.toml").is_file());
+        assert!(cpu_root.join("plugins/zz-edit.toml").is_file());
+
+        // Second call does NOT overwrite user edits
+        let mut edited = cpu_cfg.clone();
+        edited.stt.language = "hi".to_string();
+        edited.save(&cpu_root.join("config.toml")).unwrap();
+        ensure_default_workspace(&cpu_root, true).expect("idempotent re-seed");
+        let reloaded = VaakConfig::load(&cpu_root.join("config.toml")).unwrap();
+        assert_eq!(reloaded.stt.language, "hi");
+
+        // GPU laptop defaults to Whisper large-v3 turbo
+        let gpu_root = base.join("gpu");
+        ensure_default_workspace(&gpu_root, true).expect("seed gpu workspace");
+        let gpu_cfg = VaakConfig::load(&gpu_root.join("config.toml")).expect("load gpu config");
+        assert_eq!(gpu_cfg.stt.effective_local_engine(), LocalSttEngine::Whisper);
+
+        let _ = fs::remove_dir_all(&base);
     }
 }

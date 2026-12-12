@@ -317,6 +317,9 @@ export function createTauriBridge(): Bridge {
     },
 
     async downloadModel() {
+      const cfg = await loadConfig();
+      const target = cfg.stt.local_model.split(/[\\/]/).pop() ?? "ggml-large-v3-turbo-q5_0.bin";
+      await invoke("download_speech_model", { id: target });
       notify();
     },
 
@@ -330,6 +333,25 @@ export function createTauriBridge(): Bridge {
       notify();
     },
 
+    async downloadCleanupModel() {
+      await invoke("download_cleanup_model");
+      notify();
+    },
+
+    async deleteCleanupModel() {
+      await invoke("delete_cleanup_model");
+      notify();
+    },
+
+    async getAutostart(): Promise<boolean> {
+      return invoke<boolean>("get_autostart").catch(() => false);
+    },
+
+    async setAutostart(enabled: boolean) {
+      await invoke("set_autostart", { enabled });
+      notify();
+    },
+
     onModelDownload(cb: (ev: ModelDownloadProgress) => void): () => void {
       let unlisten: (() => void) | null = null;
       let active = true;
@@ -339,6 +361,7 @@ export function createTauriBridge(): Bridge {
         pct: number;
         done_mb: number;
         total_mb: number;
+        stage?: string;
         error?: string;
       }>("vaak:model-download", (e) => {
         const p = e.payload;
@@ -348,6 +371,7 @@ export function createTauriBridge(): Bridge {
           pct: p.pct,
           doneMb: p.done_mb,
           totalMb: p.total_mb,
+          stage: p.stage,
           error: p.error,
         });
       }).then((u) => {

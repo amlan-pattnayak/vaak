@@ -10,9 +10,11 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::io::AsyncWriteExt;
 use tokio::sync::Mutex;
 use vaak_core::config::{
-    find_local_stt_catalog, is_local_stt_model_ready, load_modes, path_size_mb, resolve_onnx_bin,
-    save_mode, DictionaryConfig, LocalSttEngine, ModeProfile, ModelTier, ProviderConfig,
-    ProviderPreset, ResolvedLlm, ResolvedStt, VaakConfig, LOCAL_STT_CATALOG,
+    detect_nvidia_cuda_version, ensure_default_workspace, find_local_stt_catalog,
+    is_local_stt_model_ready, load_modes, path_size_mb, resolve_llama_bin, resolve_onnx_bin,
+    resolve_whisper_bin, save_mode, DictionaryConfig, LocalSttEngine, ModeProfile, ModelTier,
+    ProviderConfig, ProviderPreset, ResolvedLlm, ResolvedStt, VaakConfig, LOCAL_LLM_MODEL_FILE,
+    LOCAL_LLM_MODEL_SIZE_MB, LOCAL_LLM_MODEL_URL, LOCAL_STT_CATALOG,
 };
 use vaak_core::history::{DictationRecord, HistoryStore};
 use vaak_core::ipc::{
@@ -50,7 +52,11 @@ fn config_root() -> PathBuf {
 }
 
 fn load_cfg(root: &Path) -> Result<VaakConfig, String> {
-    VaakConfig::load(&root.join("config.toml")).map_err(|e| e.to_string())
+    let cfg_path = root.join("config.toml");
+    if !cfg_path.exists() {
+        let _ = ensure_default_workspace(root, detect_nvidia_cuda_version().is_some());
+    }
+    VaakConfig::load(&cfg_path).map_err(|e| e.to_string())
 }
 
 #[cfg(windows)]
@@ -911,7 +917,274 @@ struct ModelDownloadEvent {
     pct: u8,
     done_mb: u64,
     total_mb: u64,
+    stage: Option<String>,
     error: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct GhAsset {
+    name: String,
+    browser_download_url: String,
+}
+
+#[derive(Deserialize)]
+struct GhRelease {
+    #[serde(default)]
+    assets: Vec<GhAsset>,
+}
+
+fn parse_cuda_tuple(raw: &str) -> Option<(u32, u32)> {
+    let mut parts = raw.split('.');
+    let maj: u32 = parts.next()?.parse().ok()?;
+    let min: u32 = parts.next().unwrap_or("0").parse().ok()?;
+    Some((maj, min))
+}
+
+fn extract_cuda_between<'a>(name: &'a str, prefix: &str, suffix: &str) -> Option<(u32, u32, &'a str)> {
+    let start = name.find(prefix)? + prefix.len();
+    let rest = &name[start..];
+    let end = rest.find(suffix)?;
+    let raw = &rest[..end];
+    if raw.is_empty() || !raw.chars().all(|c| c.is_ascii_digit() || c == '.') {
+        return None;
+    }
+    let (maj, min) = parse_cuda_tuple(raw)?;
+    Some((maj, min, raw))
+}
+
+async fn download_and_extract_zip(
+    client: &reqwest::Client,
+    url: &str,
+    dest_dir: &Path,
+) -> Result<(), String> {
+    tokio::fs::create_dir_all(dest_dir)
+        .await
+        .map_err(|e| format!("failed creating {}: {e}", dest_dir.display()))?;
+    let tmp_zip = env::temp_dir().join(format!(
+        "vaak-sidecar-{}.zip",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+
+    let mut resp = client
+        .get(url)
+        .header("User-Agent", "vaak-setup")
+        .send()
+        .await
+        .map_err(|e| format!("network error fetching sidecar: {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("sidecar download failed ({})", resp.status()));
+    }
+    let mut out = tokio::fs::File::create(&tmp_zip)
+        .await
+        .map_err(|e| format!("failed creating temp zip: {e}"))?;
+    while let Some(chunk) = resp
+        .chunk()
+        .await
+        .map_err(|e| format!("sidecar stream error: {e}"))?
+    {
+        out.write_all(&chunk)
+            .await
+            .map_err(|e| format!("sidecar disk write error: {e}"))?;
+    }
+    out.flush().await.map_err(|e| e.to_string())?;
+    drop(out);
+
+    let dest_owned = dest_dir.to_path_buf();
+    let zip_owned = tmp_zip.clone();
+    let extract_res = tokio::task::spawn_blocking(move || -> Result<(), String> {
+        let f = std::fs::File::open(&zip_owned)
+            .map_err(|e| format!("failed opening sidecar zip: {e}"))?;
+        let mut archive = zip::ZipArchive::new(f)
+            .map_err(|e| format!("invalid sidecar zip archive: {e}"))?;
+        for i in 0..archive.len() {
+            let mut entry = archive.by_index(i).map_err(|e| e.to_string())?;
+            let Some(rel) = entry.enclosed_name() else {
+                continue;
+            };
+            let out_path = dest_owned.join(rel);
+            if entry.is_dir() {
+                std::fs::create_dir_all(&out_path).map_err(|e| e.to_string())?;
+            } else {
+                if let Some(parent) = out_path.parent() {
+                    std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+                }
+                let mut outfile = std::fs::File::create(&out_path)
+                    .map_err(|e| format!("failed writing {}: {e}", out_path.display()))?;
+                std::io::copy(&mut entry, &mut outfile)
+                    .map_err(|e| format!("failed extracting {}: {e}", out_path.display()))?;
+            }
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| format!("extract worker failed: {e}"))?;
+    let _ = tokio::fs::remove_file(&tmp_zip).await;
+    extract_res
+}
+
+async fn ensure_whisper_server(
+    app: &AppHandle,
+    id: &str,
+    total_mb: u64,
+    root: &Path,
+    cfg: &mut VaakConfig,
+    client: &reqwest::Client,
+) -> Result<(), String> {
+    if resolve_whisper_bin(root, &cfg.stt.local_bin).is_some() {
+        return Ok(());
+    }
+    let _ = app.emit(
+        "vaak:model-download",
+        ModelDownloadEvent {
+            id: id.to_string(),
+            state: "downloading".to_string(),
+            pct: 0,
+            done_mb: 0,
+            total_mb,
+            stage: Some("Downloading Whisper engine…".to_string()),
+            error: None,
+        },
+    );
+    let max_cuda = detect_nvidia_cuda_version();
+    let rels: Vec<GhRelease> = client
+        .get("https://api.github.com/repos/ggml-org/whisper.cpp/releases?per_page=10")
+        .header("User-Agent", "vaak-setup")
+        .send()
+        .await
+        .map_err(|e| format!("could not check whisper.cpp releases: {e}"))?
+        .json()
+        .await
+        .map_err(|e| format!("invalid whisper.cpp release metadata: {e}"))?;
+
+    let mut chosen_url: Option<String> = None;
+    for rel in &rels {
+        if rel.assets.is_empty() {
+            continue;
+        }
+        if let Some(max_c) = max_cuda {
+            let best_cuda = rel
+                .assets
+                .iter()
+                .filter_map(|a| {
+                    let (maj, min, _) =
+                        extract_cuda_between(&a.name, "whisper-bin-win-cuda-", "-x64.zip")?;
+                    ((maj, min) <= max_c).then_some(((maj, min), a))
+                })
+                .max_by_key(|(v, _)| *v);
+            if let Some((_, asset)) = best_cuda {
+                chosen_url = Some(asset.browser_download_url.clone());
+                break;
+            }
+        }
+        if let Some(cpu) = rel.assets.iter().find(|a| a.name == "whisper-bin-x64.zip") {
+            chosen_url = Some(cpu.browser_download_url.clone());
+            break;
+        }
+    }
+    let url = chosen_url
+        .ok_or_else(|| "No compatible whisper.cpp Windows x64 release found.".to_string())?;
+    let whisper_dir = root.join("bin/whisper");
+    download_and_extract_zip(client, &url, &whisper_dir).await?;
+    if let Some(found) = resolve_whisper_bin(root, &cfg.stt.local_bin) {
+        if let Ok(rel_path) = found.strip_prefix(root) {
+            cfg.stt.local_bin = rel_path.to_path_buf();
+            let _ = cfg.save(&root.join("config.toml"));
+        }
+    }
+    Ok(())
+}
+
+async fn ensure_llama_server(
+    app: &AppHandle,
+    root: &Path,
+    cfg: &mut VaakConfig,
+    client: &reqwest::Client,
+) -> Result<(), String> {
+    if resolve_llama_bin(root, &cfg.llm.local_bin).is_some() {
+        return Ok(());
+    }
+    let _ = app.emit(
+        "vaak:model-download",
+        ModelDownloadEvent {
+            id: "qwen3-1.7b".to_string(),
+            state: "downloading".to_string(),
+            pct: 0,
+            done_mb: 0,
+            total_mb: LOCAL_LLM_MODEL_SIZE_MB,
+            stage: Some("Downloading AI engine…".to_string()),
+            error: None,
+        },
+    );
+    let max_cuda = detect_nvidia_cuda_version();
+    let rels: Vec<GhRelease> = client
+        .get("https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=10")
+        .header("User-Agent", "vaak-setup")
+        .send()
+        .await
+        .map_err(|e| format!("could not check llama.cpp releases: {e}"))?
+        .json()
+        .await
+        .map_err(|e| format!("invalid llama.cpp release metadata: {e}"))?;
+
+    let mut urls: Vec<String> = Vec::new();
+    for rel in &rels {
+        if rel.assets.is_empty() {
+            continue;
+        }
+        if let Some(max_c) = max_cuda {
+            let best_cuda = rel
+                .assets
+                .iter()
+                .filter(|a| a.name.starts_with("llama-") && a.name.ends_with("-x64.zip"))
+                .filter_map(|a| {
+                    let (maj, min, raw) =
+                        extract_cuda_between(&a.name, "-bin-win-cuda-", "-x64.zip")?;
+                    ((maj, min) <= max_c).then_some(((maj, min), raw, a))
+                })
+                .max_by_key(|(v, _, _)| *v);
+            if let Some((_, raw_ver, asset)) = best_cuda {
+                urls.push(asset.browser_download_url.clone());
+                let cudart_name = format!("cudart-llama-bin-win-cuda-{raw_ver}-x64.zip");
+                if let Some(rt) = rel.assets.iter().find(|a| a.name == cudart_name) {
+                    urls.push(rt.browser_download_url.clone());
+                }
+                break;
+            }
+        }
+        if let Some(vulkan) = rel
+            .assets
+            .iter()
+            .find(|a| a.name.starts_with("llama-") && a.name.ends_with("-bin-win-vulkan-x64.zip"))
+        {
+            urls.push(vulkan.browser_download_url.clone());
+            break;
+        }
+        if let Some(cpu) = rel
+            .assets
+            .iter()
+            .find(|a| a.name.starts_with("llama-") && a.name.ends_with("-bin-win-cpu-x64.zip"))
+        {
+            urls.push(cpu.browser_download_url.clone());
+            break;
+        }
+    }
+    if urls.is_empty() {
+        return Err("No compatible llama.cpp Windows x64 release found.".to_string());
+    }
+    let llama_dir = root.join("bin/llama");
+    for url in &urls {
+        download_and_extract_zip(client, url, &llama_dir).await?;
+    }
+    if let Some(found) = resolve_llama_bin(root, &cfg.llm.local_bin) {
+        if let Ok(rel_path) = found.strip_prefix(root) {
+            cfg.llm.local_bin = rel_path.to_path_buf();
+            let _ = cfg.save(&root.join("config.toml"));
+        }
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -919,7 +1192,7 @@ async fn download_speech_model(app: AppHandle, id: String) -> Result<(), String>
     let entry = find_local_stt_catalog(&id)
         .ok_or_else(|| format!("Unknown speech model '{id}'"))?;
     let root = config_root();
-    let cfg = load_cfg(&root)?;
+    let mut cfg = load_cfg(&root)?;
     let dir = models_dir_for(&root, &cfg);
     tokio::fs::create_dir_all(&dir)
         .await
@@ -944,6 +1217,7 @@ async fn download_speech_model(app: AppHandle, id: String) -> Result<(), String>
             pct: 0,
             done_mb: 0,
             total_mb: entry.size_mb,
+            stage: None,
             error: None,
         },
     );
@@ -952,6 +1226,26 @@ async fn download_speech_model(app: AppHandle, id: String) -> Result<(), String>
         .timeout(std::time::Duration::from_secs(60 * 30))
         .build()
         .map_err(|e| e.to_string())?;
+
+    if entry.engine == LocalSttEngine::Whisper {
+        if let Err(msg) =
+            ensure_whisper_server(&app, &id, entry.size_mb, &root, &mut cfg, &client).await
+        {
+            let _ = app.emit(
+                "vaak:model-download",
+                ModelDownloadEvent {
+                    id: id.clone(),
+                    state: "error".to_string(),
+                    pct: 0,
+                    done_mb: 0,
+                    total_mb: entry.size_mb,
+                    stage: None,
+                    error: Some(msg.clone()),
+                },
+            );
+            return Err(msg);
+        }
+    }
 
     let mut total_done: u64 = 0;
     let mut last_emit = std::time::Instant::now();
@@ -980,6 +1274,7 @@ async fn download_speech_model(app: AppHandle, id: String) -> Result<(), String>
                         pct: 0,
                         done_mb: total_done / 1_000_000,
                         total_mb: entry.size_mb,
+                        stage: None,
                         error: Some(msg.clone()),
                     },
                 );
@@ -995,6 +1290,7 @@ async fn download_speech_model(app: AppHandle, id: String) -> Result<(), String>
                         pct: 0,
                         done_mb: total_done / 1_000_000,
                         total_mb: entry.size_mb,
+                        stage: None,
                         error: Some(msg.clone()),
                     },
                 );
@@ -1028,6 +1324,7 @@ async fn download_speech_model(app: AppHandle, id: String) -> Result<(), String>
                         pct,
                         done_mb: total_done / 1_000_000,
                         total_mb: entry.size_mb,
+                        stage: None,
                         error: None,
                     },
                 );
@@ -1048,10 +1345,273 @@ async fn download_speech_model(app: AppHandle, id: String) -> Result<(), String>
             pct: 100,
             done_mb: entry.size_mb,
             total_mb: entry.size_mb,
+            stage: None,
+            error: None,
+        },
+    );
+    notify_reload().await;
+    Ok(())
+}
+
+#[tauri::command]
+async fn download_cleanup_model(app: AppHandle) -> Result<(), String> {
+    let id = "qwen3-1.7b".to_string();
+    let root = config_root();
+    let mut cfg = load_cfg(&root)?;
+    let models_dir = root.join("models");
+    tokio::fs::create_dir_all(&models_dir)
+        .await
+        .map_err(|e| format!("failed creating models folder: {e}"))?;
+
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(60 * 30))
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    if let Err(msg) = ensure_llama_server(&app, &root, &mut cfg, &client).await {
+        let _ = app.emit(
+            "vaak:model-download",
+            ModelDownloadEvent {
+                id: id.clone(),
+                state: "error".to_string(),
+                pct: 0,
+                done_mb: 0,
+                total_mb: LOCAL_LLM_MODEL_SIZE_MB,
+                stage: None,
+                error: Some(msg.clone()),
+            },
+        );
+        return Err(msg);
+    }
+
+    let dest = root.join(&cfg.llm.local_model);
+    let dest = if dest
+        .file_name()
+        .and_then(|s| s.to_str())
+        .map(str::is_empty)
+        .unwrap_or(true)
+    {
+        models_dir.join(LOCAL_LLM_MODEL_FILE)
+    } else {
+        dest
+    };
+    if let Some(parent) = dest.parent() {
+        let _ = tokio::fs::create_dir_all(parent).await;
+    }
+
+    if !dest.is_file() {
+        let part = dest.with_extension("gguf.part");
+        let estimated = LOCAL_LLM_MODEL_SIZE_MB * 1_000_000;
+        let _ = app.emit(
+            "vaak:model-download",
+            ModelDownloadEvent {
+                id: id.clone(),
+                state: "downloading".to_string(),
+                pct: 0,
+                done_mb: 0,
+                total_mb: LOCAL_LLM_MODEL_SIZE_MB,
+                stage: None,
+                error: None,
+            },
+        );
+
+        let mut resp = match client.get(LOCAL_LLM_MODEL_URL).send().await {
+            Ok(r) if r.status().is_success() => r,
+            Ok(r) => {
+                let msg = format!("Download failed ({}) for Qwen3 1.7B", r.status());
+                let _ = app.emit(
+                    "vaak:model-download",
+                    ModelDownloadEvent {
+                        id: id.clone(),
+                        state: "error".to_string(),
+                        pct: 0,
+                        done_mb: 0,
+                        total_mb: LOCAL_LLM_MODEL_SIZE_MB,
+                        stage: None,
+                        error: Some(msg.clone()),
+                    },
+                );
+                return Err(msg);
+            }
+            Err(e) => {
+                let msg = format!("Network error downloading Qwen3 1.7B: {e}");
+                let _ = app.emit(
+                    "vaak:model-download",
+                    ModelDownloadEvent {
+                        id: id.clone(),
+                        state: "error".to_string(),
+                        pct: 0,
+                        done_mb: 0,
+                        total_mb: LOCAL_LLM_MODEL_SIZE_MB,
+                        stage: None,
+                        error: Some(msg.clone()),
+                    },
+                );
+                return Err(msg);
+            }
+        };
+
+        let mut file = tokio::fs::File::create(&part)
+            .await
+            .map_err(|e| format!("failed creating {}: {e}", part.display()))?;
+        let mut done: u64 = 0;
+        let mut last_emit = std::time::Instant::now();
+        while let Some(chunk) = resp
+            .chunk()
+            .await
+            .map_err(|e| format!("stream error on Qwen3 1.7B: {e}"))?
+        {
+            file.write_all(&chunk)
+                .await
+                .map_err(|e| format!("disk write error on Qwen3 1.7B: {e}"))?;
+            done = done.saturating_add(chunk.len() as u64);
+            if last_emit.elapsed() >= std::time::Duration::from_millis(160) {
+                last_emit = std::time::Instant::now();
+                let pct = ((done.saturating_mul(100)) / estimated).min(99) as u8;
+                let _ = app.emit(
+                    "vaak:model-download",
+                    ModelDownloadEvent {
+                        id: id.clone(),
+                        state: "downloading".to_string(),
+                        pct,
+                        done_mb: done / 1_000_000,
+                        total_mb: LOCAL_LLM_MODEL_SIZE_MB,
+                        stage: None,
+                        error: None,
+                    },
+                );
+            }
+        }
+        file.flush().await.map_err(|e| e.to_string())?;
+        drop(file);
+        tokio::fs::rename(&part, &dest)
+            .await
+            .map_err(|e| format!("failed finalizing {}: {e}", dest.display()))?;
+    }
+
+    let _ = app.emit(
+        "vaak:model-download",
+        ModelDownloadEvent {
+            id,
+            state: "ready".to_string(),
+            pct: 100,
+            done_mb: LOCAL_LLM_MODEL_SIZE_MB,
+            total_mb: LOCAL_LLM_MODEL_SIZE_MB,
+            stage: None,
             error: None,
         },
     );
     Ok(())
+}
+
+#[tauri::command]
+async fn delete_cleanup_model() -> Result<(), String> {
+    let root = config_root();
+    let mut cfg = load_cfg(&root)?;
+    let target = root.join(&cfg.llm.local_model);
+    if cfg.llm.provider == "local" {
+        let _ = ipc_call(IpcRequest::StopLlm).await;
+        cfg.llm.provider = "none".to_string();
+        let _ = cfg.save(&root.join("config.toml"));
+    }
+    let mut last_err: Option<String> = None;
+    for attempt in 0..5 {
+        let res = if target.is_file() {
+            tokio::fs::remove_file(&target).await
+        } else {
+            Ok(())
+        };
+        match res {
+            Ok(()) => {
+                last_err = None;
+                break;
+            }
+            Err(e) => {
+                last_err = Some(format!("failed deleting {}: {e}", target.display()));
+                if attempt < 4 {
+                    tokio::time::sleep(std::time::Duration::from_millis(180)).await;
+                }
+            }
+        }
+    }
+    if let Some(err) = last_err {
+        return Err(err);
+    }
+    notify_reload().await;
+    Ok(())
+}
+
+#[tauri::command]
+fn get_autostart() -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let out = Command::new("reg")
+            .creation_flags(0x0800_0000)
+            .args([
+                "query",
+                r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
+                "/v",
+                "vaak",
+            ])
+            .output();
+        matches!(out, Ok(o) if o.status.success())
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+#[tauri::command]
+fn set_autostart(enabled: bool) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        if enabled {
+            let exe = env::current_exe().map_err(|e| e.to_string())?;
+            let daemon = exe
+                .parent()
+                .map(|d| d.join("vaak.exe"))
+                .unwrap_or_else(|| PathBuf::from("vaak.exe"));
+            let val = format!("\"{}\" run", daemon.display());
+            let out = Command::new("reg")
+                .creation_flags(0x0800_0000)
+                .args([
+                    "add",
+                    r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
+                    "/v",
+                    "vaak",
+                    "/t",
+                    "REG_SZ",
+                    "/d",
+                    &val,
+                    "/f",
+                ])
+                .output()
+                .map_err(|e| format!("failed setting Windows startup entry: {e}"))?;
+            if !out.status.success() {
+                return Err("Could not enable Windows startup entry.".to_string());
+            }
+        } else {
+            let _ = Command::new("reg")
+                .creation_flags(0x0800_0000)
+                .args([
+                    "delete",
+                    r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
+                    "/v",
+                    "vaak",
+                    "/f",
+                ])
+                .output();
+        }
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = enabled;
+        Ok(())
+    }
 }
 
 #[tauri::command]
@@ -1481,6 +2041,10 @@ fn main() {
             onnx_runtime_available,
             download_speech_model,
             delete_speech_model,
+            download_cleanup_model,
+            delete_cleanup_model,
+            get_autostart,
+            set_autostart,
             set_window_border,
             cleanup_model_present,
             record_pronunciation_sample,

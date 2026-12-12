@@ -161,6 +161,13 @@ jobs:
           name: vaak-bridge-linux-x64
           path: dist-bridge
 
+      - name: Install NSIS
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "C:\Program Files (x86)\NSIS\makensis.exe")) {
+            choco install nsis -y --no-progress
+          }
+
       - name: Build installer, zip, and SHA256SUMS
         id: pkg
         shell: pwsh
@@ -172,7 +179,9 @@ jobs:
           "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "prerelease=$isPre" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
 
-          & "C:\Program Files (x86)\NSIS\makensis.exe" `
+          $makensis = (Get-Command makensis -ErrorAction SilentlyContinue)?.Source
+          if (-not $makensis) { $makensis = "C:\Program Files (x86)\NSIS\makensis.exe" }
+          & $makensis `
             "/DAPP_VERSION=$ver" `
             "/DSTAGE_DIR=..\dist-bundle" `
             "/DOUT_FILE=..\dist-release\vaak-setup-x64.exe" `

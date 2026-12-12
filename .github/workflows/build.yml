@@ -196,12 +196,21 @@ jobs:
           name: vaak-settings-windows-x64
           path: dist-bundle
 
+      - name: Install NSIS
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "C:\Program Files (x86)\NSIS\makensis.exe")) {
+            choco install nsis -y --no-progress
+          }
+
       - name: Build NSIS installer and portable zip
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist-release | Out-Null
           $ver = "0.1.0-alpha"
-          & "C:\Program Files (x86)\NSIS\makensis.exe" `
+          $makensis = (Get-Command makensis -ErrorAction SilentlyContinue)?.Source
+          if (-not $makensis) { $makensis = "C:\Program Files (x86)\NSIS\makensis.exe" }
+          & $makensis `
             "/DAPP_VERSION=$ver" `
             "/DSTAGE_DIR=..\dist-bundle" `
             "/DOUT_FILE=..\dist-release\vaak-setup-x64.exe" `

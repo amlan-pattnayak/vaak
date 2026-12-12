@@ -25,21 +25,19 @@ const ICON: Record<Issue["id"], typeof Gauge> = {
   "mic-missing": Mic, "no-gpu": Info, wsl: SquareTerminal,
 };
 
-function cleanupSubText(cleanup: Status["cleanup"]): { text: string; cloud: boolean } {
+function cleanupSubText(cleanup: Status["cleanup"], localName?: string): { text: string; cloud: boolean } {
   if (cleanup.provider === "none") {
-    return { text: "Off. Filler words are removed and your dictionary still applies.", cloud: false };
+    return { text: "Removes filler words and applies your dictionary.", cloud: false };
   }
   if (cleanup.leavesPc) {
     const who = cleanup.providerLabel ?? cleanup.provider;
-    const detail = cleanup.model ? `${who} (${cleanup.model})` : who;
-    return { text: `In the cloud, with ${detail}. Each mode tidies the text its own way.`, cloud: true };
+    return { text: cleanup.model ? `${who} (${cleanup.model})` : who, cloud: true };
   }
   if (cleanup.provider === "local") {
-    return { text: "On this PC. Each mode tidies the text its own way.", cloud: false };
+    return { text: localName ?? "Local model", cloud: false };
   }
   const who = cleanup.providerLabel ?? cleanup.provider;
-  const detail = cleanup.model ? `${who} (${cleanup.model})` : who;
-  return { text: `On this PC · ${detail}. Each mode tidies the text its own way.`, cloud: false };
+  return { text: cleanup.model ? `${who} (${cleanup.model})` : who, cloud: false };
 }
 
 export function Home({ go }: { go: (p: PageId, sub?: string) => void }) {
@@ -68,7 +66,7 @@ export function Home({ go }: { go: (p: PageId, sub?: string) => void }) {
         : models.cleanup.provider === "local"
           ? "local"
           : "cloud";
-  const cleanupSub = cleanupSubText(status?.cleanup ?? { provider: "none" });
+  const cleanupSub = cleanupSubText(status?.cleanup ?? { provider: "none" }, models?.cleanup.local.name);
   const hotkey = input?.dictate.keys.map((k) => k.label).join(" + ") ?? "your hotkey";
   const sim = useSim();
   const handleStop = async () => {
@@ -164,7 +162,7 @@ export function Home({ go }: { go: (p: PageId, sub?: string) => void }) {
                 { value: MORE_MODELS, label: "Get more models…", detail: "On the Models page" },
               ]}
               onChange={(v) => v === MORE_MODELS ? go("models")
-                : saveModels({ ...models, speech: { ...models.speech, chosen: v, language: englishOnly(v) ? "en" : models.speech.language } })} />} />
+                : saveModels({ ...models, speech: { ...models.speech, provider: "local", model: undefined, chosen: v, language: englishOnly(v) ? "en" : models.speech.language } })} />} />
           <Row icon={Sparkles} title="Clean-up"
             sub={cleanupSub.cloud ? <span className="text-cloud">{cleanupSub.text}</span> : cleanupSub.text}
             control={models && <Segmented id="home-cleanup" label="Clean-up" value={cleanupBucket} className="w-[220px]"
@@ -228,6 +226,10 @@ function micItems(devices: Device[], chosen: string) {
 /** The speech row's line: where it runs and how fast, or why it isn't loaded. */
 function speechLine(s: Status, idleMin?: number) {
   const sp = s.speech, mem = sp.device === "GPU" ? "graphics memory" : "memory";
+  if (sp.leavesPc) {
+    const who = sp.providerLabel ?? sp.provider ?? "Cloud";
+    return <span className="ready-tag"><span className="status-dot-cloud" aria-hidden /><span className="text-cloud">In the cloud · {who} ({sp.model})</span></span>;
+  }
   if (sp.state === "ready") {
     return <span className="ready-tag"><span className="status-dot-ok" aria-hidden />{sp.device === "GPU" ? "On the graphics card" : "On the processor"} · {speechValue(s)}</span>;
   }

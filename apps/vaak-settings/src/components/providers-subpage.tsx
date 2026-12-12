@@ -76,7 +76,9 @@ function ProviderRow({ prov, open, onToggle }: { prov: ProviderInfo; open: boole
   const [err, setErr] = useState<string | undefined>();
 
   const Icon = prov.leavesPc ? Globe : Cpu;
-  const modelCount = prov.models.length;
+  const llmCount = prov.supportsLlm ? prov.models.length : 0;
+  const sttCount = prov.supportsStt ? prov.sttModels.length : 0;
+  const modelCount = llmCount + sttCount;
   const maskedDisplay = prov.keyMasked ?? (prov.keyEnd ? `••••${prov.keyEnd}` : undefined);
 
   const handleTest = async () => {
@@ -116,6 +118,7 @@ function ProviderRow({ prov, open, onToggle }: { prov: ProviderInfo; open: boole
         baseUrl: prov.baseUrl,
         model: prov.model,
         models: prov.models,
+        sttModels: prov.sttModels,
         accountId: prov.accountId,
         gatewayId: prov.gatewayId,
         apiKey: newKey.trim(),
@@ -247,7 +250,7 @@ function AddProviderForm({
 
   const [label, setLabel] = useState(meta.label);
   const [baseUrl, setBaseUrl] = useState(meta.defaultBaseUrl);
-  const [model, setModel] = useState(meta.defaultModel);
+  const [model, setModel] = useState(meta.supportsLlm === false ? (meta.defaultSttModel ?? "") : meta.defaultModel);
   const [apiKey, setApiKey] = useState("");
   const [accountId, setAccountId] = useState("");
   const [gatewayId, setGatewayId] = useState("");
@@ -261,7 +264,7 @@ function AddProviderForm({
     setPreset(next);
     setLabel(m.label);
     setBaseUrl(m.defaultBaseUrl);
-    setModel(m.defaultModel);
+    setModel(m.supportsLlm === false ? (m.defaultSttModel ?? "") : m.defaultModel);
     setApiKey("");
     setAccountId("");
     setGatewayId("");
@@ -283,14 +286,18 @@ function AddProviderForm({
     setChecking(true);
     setErr(undefined);
     const id = preset === "custom" ? makeUniqueId(label) : makeUniqueId(meta.defaultId);
+    const sttOnly = meta.supportsLlm === false;
     try {
       const res = await b.saveProvider({
         id,
         preset,
         label: label.trim() || meta.label,
         baseUrl: baseUrl.trim(),
-        model: model.trim(),
-        models: model.trim() ? [model.trim()] : [],
+        model: sttOnly ? "" : model.trim(),
+        models: sttOnly ? [] : (model.trim() ? [model.trim()] : []),
+        sttModels: sttOnly
+          ? (model.trim() ? [model.trim()] : (meta.defaultSttModel ? [meta.defaultSttModel] : []))
+          : (meta.defaultSttModel ? [meta.defaultSttModel] : []),
         accountId: accountId.trim() || undefined,
         gatewayId: gatewayId.trim() || undefined,
         apiKey: apiKey.trim() || undefined,
@@ -374,11 +381,13 @@ function AddProviderForm({
         )}
 
         <div className="flex items-center gap-3">
-          <label className="w-28 shrink-0 text-xs text-muted-foreground">Starting model</label>
+          <label className="w-28 shrink-0 text-xs text-muted-foreground">
+            {meta.supportsLlm === false ? "Speech model" : "Starting model"}
+          </label>
           <Input
             value={model}
             onChange={(e) => setModel(e.target.value)}
-            placeholder={isLocalPreset ? "Leave blank to auto-detect" : meta.defaultModel || "model-id"}
+            placeholder={isLocalPreset ? "Leave blank to auto-detect" : (meta.supportsLlm === false ? meta.defaultSttModel : meta.defaultModel) || "model-id"}
             className="h-8 flex-1 font-mono text-xs"
           />
         </div>

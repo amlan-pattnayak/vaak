@@ -340,6 +340,14 @@ export function createMockBridge(s: Scenario): Bridge {
     },
     deleteSpeechModel: async (id: string) => {
       d.models.speech.options = d.models.speech.options.map((o) => (o.id === id ? { ...o, state: "missing" } : o));
+      if (d.models.speech.provider === "local" && d.models.speech.chosen === id) {
+        const nextReady = d.models.speech.options.find((o) => o.state === "ready");
+        if (nextReady) {
+          d.models.speech.chosen = nextReady.id;
+        } else {
+          d.status.speech = { ...d.status.speech, state: "missing" };
+        }
+      }
       changed();
     },
     onModelDownload: () => () => {},

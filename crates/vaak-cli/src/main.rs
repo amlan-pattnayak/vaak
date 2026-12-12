@@ -894,12 +894,16 @@ async fn run_daemon(
                                         println!("[CFG]  External STT active — stopping local STT sidecar to free memory.");
                                         sidecars.stop_whisper();
                                     }
-                                } else if (speech_changed || !sidecars.is_whisper_running())
-                                    && is_local_stt_model_ready(
-                                        &root.join(&cfg.stt.local_model),
-                                        cfg.stt.effective_local_engine(),
-                                    )
-                                {
+                                } else if !is_local_stt_model_ready(
+                                    &root.join(&cfg.stt.local_model),
+                                    cfg.stt.effective_local_engine(),
+                                ) {
+                                    if sidecars.is_whisper_running() {
+                                        println!("[CFG]  Local STT model missing — stopping speech sidecar.");
+                                        sidecars.stop_whisper();
+                                        gpu_refresh.notify_one();
+                                    }
+                                } else if speech_changed || !sidecars.is_whisper_running() {
                                     println!(
                                         "[CFG]  Local STT changed ({}) — reloading speech sidecar...",
                                         cfg.stt.effective_local_engine().as_str()
@@ -948,6 +952,14 @@ async fn run_daemon(
                         println!("[IPC]  quitting vaak...");
                         let _ = cmd.reply.send(IpcMessage::Ok);
                         break Ok(());
+                    }
+                    IpcRequest::StopSpeech => {
+                        if sidecars.is_whisper_running() {
+                            println!("[IPC]  stopping local speech sidecar...");
+                            sidecars.stop_whisper();
+                            gpu_refresh.notify_one();
+                        }
+                        IpcMessage::Ok
                     }
                     IpcRequest::RestartSpeech => {
                         last_activity = Instant::now();

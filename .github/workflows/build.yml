@@ -21,17 +21,70 @@ jobs:
         with:
           cache-on-failure: true
 
+      - name: Cache ONNX Runtime prebuilts
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/ort.pyke.io
+            ~/AppData/Local/ort.pyke.io
+          key: ${{ runner.os }}-ort-${{ hashFiles('crates/vaak-stt-onnx/Cargo.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-ort-
+
+      - name: Prepare ort-sys 2.0.0-rc.12 copy-dylibs directories
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path `
+            "target/debug/build/deps", `
+            "target/debug/build/examples", `
+            "target/release-small/build/deps", `
+            "target/release-small/build/examples" | Out-Null
+
       - name: Run workspace tests
-        run: cargo test -p vaak-core -p vaak-bridge-proto -p vaak-win32
+        run: cargo test -p vaak-core -p vaak-bridge-proto -p vaak-win32 -p vaak-stt-onnx
 
       - name: Build vaak.exe (release-small)
         run: cargo build --profile release-small --bin vaak
+
+      - name: Build vaak-stt-onnx.exe (release-small)
+        run: cargo build --profile release-small --bin vaak-stt-onnx
+
+      - name: Stage ONNX STT sidecar bundle
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist-onnx | Out-Null
+          Copy-Item target/release-small/vaak-stt-onnx.exe dist-onnx/ -Force
+          $searchDirs = @(
+            "target/release-small",
+            "target/release-small/build",
+            "target/release-small/deps",
+            "$env:LOCALAPPDATA\ort.pyke.io",
+            "$env:USERPROFILE\.cache\ort.pyke.io"
+          ) | Where-Object { Test-Path $_ }
+          foreach ($pattern in @("onnxruntime*.dll", "DirectML.dll")) {
+            $found = $null
+            foreach ($dir in $searchDirs) {
+              $found = Get-ChildItem -Path $dir -Recurse -Filter $pattern -ErrorAction SilentlyContinue | Select-Object -First 4
+              if ($found) { break }
+            }
+            foreach ($d in $found) {
+              Copy-Item $d.FullName dist-onnx/ -Force
+            }
+          }
+          Get-ChildItem dist-onnx
 
       - name: Upload vaak.exe
         uses: actions/upload-artifact@v4
         with:
           name: vaak-windows-x64
           path: target/release-small/vaak.exe
+          if-no-files-found: error
+
+      - name: Upload vaak-stt-onnx.exe + runtime DLLs
+        uses: actions/upload-artifact@v4
+        with:
+          name: vaak-stt-onnx-windows-x64
+          path: dist-onnx/
           if-no-files-found: error
 
   linux-bridge:

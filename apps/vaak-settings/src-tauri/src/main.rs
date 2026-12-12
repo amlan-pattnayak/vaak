@@ -7,10 +7,12 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
+use tokio::io::AsyncWriteExt;
 use tokio::sync::Mutex;
 use vaak_core::config::{
-    load_modes, save_mode, DictionaryConfig, ModeProfile, ModelTier, ProviderConfig,
-    ProviderPreset, ResolvedLlm, ResolvedStt, VaakConfig,
+    find_local_stt_catalog, is_local_stt_model_ready, load_modes, path_size_mb, resolve_onnx_bin,
+    save_mode, DictionaryConfig, LocalSttEngine, ModeProfile, ModelTier, ProviderConfig,
+    ProviderPreset, ResolvedLlm, ResolvedStt, VaakConfig, LOCAL_STT_CATALOG,
 };
 use vaak_core::history::{DictationRecord, HistoryStore};
 use vaak_core::ipc::{
@@ -181,10 +183,9 @@ async fn get_status() -> Result<DaemonStatus, String> {
     let root = config_root();
     let cfg = load_cfg(&root)?;
     let model_path = root.join(&cfg.stt.local_model);
-    let size_mb = std::fs::metadata(&model_path)
-        .map(|m| m.len() / (1024 * 1024))
-        .unwrap_or(580);
-    let state = if model_path.exists() {
+    let local_engine = cfg.stt.effective_local_engine();
+    let size_mb = path_size_mb(&model_path);
+    let state = if is_local_stt_model_ready(&model_path, local_engine) {
         "stopped"
     } else {
         "missing"
@@ -222,7 +223,11 @@ async fn get_status() -> Result<DaemonStatus, String> {
                     .unwrap_or("ggml-large-v3-turbo-q5_0.bin")
                     .to_string(),
                 size_mb,
-                device: "GPU".to_string(),
+                device: if local_engine.is_onnx() {
+                    "CPU".to_string()
+                } else {
+                    "GPU".to_string()
+                },
                 state: state.to_string(),
                 typical_ms: None,
                 provider: Some("local".to_string()),
@@ -799,39 +804,335 @@ async fn paste_again(id: String) -> Result<(), String> {
 }
 
 #[derive(Serialize)]
-struct SpeechModelFile {
+struct SpeechModelEntry {
+    id: String,
+    name: String,
+    engine: String,
     file: String,
     size_mb: u64,
+    ready: bool,
+    note: String,
+    catalog: bool,
 }
 
-/// The Whisper models in vaak's models folder (the folder of the configured one), largest first.
+fn models_dir_for(root: &Path, cfg: &VaakConfig) -> PathBuf {
+    let configured = root.join(&cfg.stt.local_model);
+    configured
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| root.join("models"))
+}
+
+/// Curated local STT models (Whisper + ONNX) plus any drop-in Whisper/IndicWhisper files in models/.
 #[tauri::command]
-fn list_speech_models() -> Vec<SpeechModelFile> {
+fn list_speech_models() -> Vec<SpeechModelEntry> {
     let root = config_root();
     let Ok(cfg) = load_cfg(&root) else {
         return Vec::new();
     };
-    let configured = root.join(&cfg.stt.local_model);
-    let Some(dir) = configured.parent() else {
-        return Vec::new();
-    };
-    let mut out: Vec<SpeechModelFile> = std::fs::read_dir(dir)
-        .map(|entries| {
-            entries
-                .filter_map(|e| e.ok())
-                .filter_map(|e| {
-                    let file = e.file_name().to_string_lossy().into_owned();
-                    let lower = file.to_ascii_lowercase();
-                    let whisper = (lower.starts_with("ggml-") && lower.ends_with(".bin") && !lower.contains("silero"))
-                        || (lower.contains("whisper") && (lower.ends_with(".bin") || lower.ends_with(".gguf")));
-                    let size_mb = e.metadata().ok()?.len() / 1_000_000;
-                    whisper.then_some(SpeechModelFile { file, size_mb })
+    let dir = models_dir_for(&root, &cfg);
+    let mut out: Vec<SpeechModelEntry> = Vec::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+
+    // 1. Curated catalog (Whisper + NVIDIA Parakeet v3 + AI4Bharat IndicConformer 600M + SenseVoice Small)
+    for entry in LOCAL_STT_CATALOG {
+        let target_path = dir.join(entry.target);
+        let ready = is_local_stt_model_ready(&target_path, entry.engine);
+        let actual_mb = if ready {
+            path_size_mb(&target_path).max(1)
+        } else {
+            entry.size_mb
+        };
+        seen.insert(entry.target.to_ascii_lowercase());
+        out.push(SpeechModelEntry {
+            id: entry.id.to_string(),
+            name: entry.name.to_string(),
+            engine: entry.engine.as_str().to_string(),
+            file: entry.target.to_string(),
+            size_mb: actual_mb,
+            ready,
+            note: entry.note.to_string(),
+            catalog: true,
+        });
+    }
+
+    // 2. User-dropped Whisper / IndicWhisper (.bin / .gguf) files not in the catalog
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        let mut custom: Vec<SpeechModelEntry> = entries
+            .filter_map(|e| e.ok())
+            .filter_map(|e| {
+                let file = e.file_name().to_string_lossy().into_owned();
+                let lower = file.to_ascii_lowercase();
+                if seen.contains(&lower) {
+                    return None;
+                }
+                let whisper = (lower.starts_with("ggml-")
+                    && lower.ends_with(".bin")
+                    && !lower.contains("silero"))
+                    || (lower.contains("whisper")
+                        && (lower.ends_with(".bin") || lower.ends_with(".gguf")));
+                if !whisper {
+                    return None;
+                }
+                let size_mb = e.metadata().ok()?.len() / 1_000_000;
+                Some(SpeechModelEntry {
+                    id: file.clone(),
+                    name: String::new(),
+                    engine: LocalSttEngine::Whisper.as_str().to_string(),
+                    file,
+                    size_mb,
+                    ready: size_mb > 0,
+                    note: String::new(),
+                    catalog: false,
                 })
-                .collect()
-        })
-        .unwrap_or_default();
-    out.sort_by(|a, b| b.size_mb.cmp(&a.size_mb));
+            })
+            .collect();
+        custom.sort_by(|a, b| b.size_mb.cmp(&a.size_mb));
+        out.extend(custom);
+    }
+
     out
+}
+
+#[tauri::command]
+fn onnx_runtime_available() -> bool {
+    let root = config_root();
+    let cfg = load_cfg(&root).ok();
+    let onnx_bin = cfg
+        .map(|c| c.stt.onnx_bin)
+        .unwrap_or_else(|| PathBuf::from("bin/vaak-stt-onnx.exe"));
+    resolve_onnx_bin(&root, &onnx_bin).is_some()
+}
+
+#[derive(Clone, Serialize)]
+struct ModelDownloadEvent {
+    id: String,
+    state: String,
+    pct: u8,
+    done_mb: u64,
+    total_mb: u64,
+    error: Option<String>,
+}
+
+#[tauri::command]
+async fn download_speech_model(app: AppHandle, id: String) -> Result<(), String> {
+    let entry = find_local_stt_catalog(&id)
+        .ok_or_else(|| format!("Unknown speech model '{id}'"))?;
+    let root = config_root();
+    let cfg = load_cfg(&root)?;
+    let dir = models_dir_for(&root, &cfg);
+    tokio::fs::create_dir_all(&dir)
+        .await
+        .map_err(|e| format!("failed creating models folder: {e}"))?;
+
+    let target_dir = if entry.engine.is_onnx() {
+        let d = dir.join(entry.target);
+        tokio::fs::create_dir_all(&d)
+            .await
+            .map_err(|e| format!("failed creating model folder: {e}"))?;
+        d
+    } else {
+        dir.clone()
+    };
+
+    let estimated_total_bytes = entry.size_mb.max(1) * 1_000_000;
+    let _ = app.emit(
+        "vaak:model-download",
+        ModelDownloadEvent {
+            id: id.clone(),
+            state: "downloading".to_string(),
+            pct: 0,
+            done_mb: 0,
+            total_mb: entry.size_mb,
+            error: None,
+        },
+    );
+
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(60 * 30))
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    let mut total_done: u64 = 0;
+    let mut last_emit = std::time::Instant::now();
+
+    for spec in entry.files {
+        let dest = target_dir.join(spec.filename);
+        if dest.is_file() {
+            if let Ok(meta) = std::fs::metadata(&dest) {
+                if meta.len() > 0 {
+                    total_done = total_done.saturating_add(meta.len());
+                    continue;
+                }
+            }
+        }
+
+        let part = target_dir.join(format!("{}.part", spec.filename));
+        let resp = match client.get(spec.url).send().await {
+            Ok(r) if r.status().is_success() => r,
+            Ok(r) => {
+                let msg = format!("Download failed ({}) for {}", r.status(), spec.filename);
+                let _ = app.emit(
+                    "vaak:model-download",
+                    ModelDownloadEvent {
+                        id: id.clone(),
+                        state: "error".to_string(),
+                        pct: 0,
+                        done_mb: total_done / 1_000_000,
+                        total_mb: entry.size_mb,
+                        error: Some(msg.clone()),
+                    },
+                );
+                return Err(msg);
+            }
+            Err(e) => {
+                let msg = format!("Network error downloading {}: {e}", spec.filename);
+                let _ = app.emit(
+                    "vaak:model-download",
+                    ModelDownloadEvent {
+                        id: id.clone(),
+                        state: "error".to_string(),
+                        pct: 0,
+                        done_mb: total_done / 1_000_000,
+                        total_mb: entry.size_mb,
+                        error: Some(msg.clone()),
+                    },
+                );
+                return Err(msg);
+            }
+        };
+
+        let mut resp = resp;
+        let mut file = tokio::fs::File::create(&part)
+            .await
+            .map_err(|e| format!("failed creating {}: {e}", part.display()))?;
+
+        while let Some(chunk) = resp
+            .chunk()
+            .await
+            .map_err(|e| format!("stream error on {}: {e}", spec.filename))?
+        {
+            file.write_all(&chunk)
+                .await
+                .map_err(|e| format!("disk write error on {}: {e}", spec.filename))?;
+            total_done = total_done.saturating_add(chunk.len() as u64);
+
+            if last_emit.elapsed() >= std::time::Duration::from_millis(160) {
+                last_emit = std::time::Instant::now();
+                let pct = ((total_done.saturating_mul(100)) / estimated_total_bytes).min(99) as u8;
+                let _ = app.emit(
+                    "vaak:model-download",
+                    ModelDownloadEvent {
+                        id: id.clone(),
+                        state: "downloading".to_string(),
+                        pct,
+                        done_mb: total_done / 1_000_000,
+                        total_mb: entry.size_mb,
+                        error: None,
+                    },
+                );
+            }
+        }
+        file.flush().await.map_err(|e| e.to_string())?;
+        drop(file);
+        tokio::fs::rename(&part, &dest)
+            .await
+            .map_err(|e| format!("failed finalizing {}: {e}", dest.display()))?;
+    }
+
+    let _ = app.emit(
+        "vaak:model-download",
+        ModelDownloadEvent {
+            id: id.clone(),
+            state: "ready".to_string(),
+            pct: 100,
+            done_mb: entry.size_mb,
+            total_mb: entry.size_mb,
+            error: None,
+        },
+    );
+    Ok(())
+}
+
+#[tauri::command]
+async fn delete_speech_model(id: String) -> Result<(), String> {
+    if id.is_empty() || id.contains("..") || id.contains('/') || id.contains('\\') {
+        return Err("Invalid model identifier".to_string());
+    }
+    let root = config_root();
+    let mut cfg = load_cfg(&root)?;
+    let dir = models_dir_for(&root, &cfg);
+    let target_name = find_local_stt_catalog(&id)
+        .map(|e| e.target)
+        .unwrap_or(id.as_str());
+    let target = dir.join(target_name);
+
+    let active_name = cfg
+        .stt
+        .local_model
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_string();
+    let deleting_active = active_name.eq_ignore_ascii_case(target_name);
+
+    // If the running speech sidecar may hold open file handles to this model, stop it first.
+    if deleting_active && cfg.stt.provider == "local" {
+        let _ = ipc_call(IpcRequest::StopSpeech).await;
+    }
+
+    let mut last_err: Option<String> = None;
+    for attempt in 0..5 {
+        let res = if target.is_dir() {
+            tokio::fs::remove_dir_all(&target).await
+        } else if target.is_file() {
+            tokio::fs::remove_file(&target).await
+        } else {
+            Ok(())
+        };
+        match res {
+            Ok(()) => {
+                last_err = None;
+                break;
+            }
+            Err(e) => {
+                last_err = Some(format!("failed deleting {}: {e}", target.display()));
+                if attempt < 4 {
+                    tokio::time::sleep(std::time::Duration::from_millis(180)).await;
+                }
+            }
+        }
+    }
+    if let Some(err) = last_err {
+        return Err(err);
+    }
+
+    if deleting_active && cfg.stt.provider == "local" {
+        // Fall back to another downloaded local model if one is available.
+        let mut fallback: Option<(String, LocalSttEngine)> = None;
+        for entry in LOCAL_STT_CATALOG {
+            if entry.target.eq_ignore_ascii_case(target_name) {
+                continue;
+            }
+            if is_local_stt_model_ready(&dir.join(entry.target), entry.engine) {
+                fallback = Some((entry.target.to_string(), entry.engine));
+                break;
+            }
+        }
+        if let Some((next_target, next_engine)) = fallback {
+            let parent = cfg
+                .stt
+                .local_model
+                .parent()
+                .map(Path::to_path_buf)
+                .unwrap_or_else(|| PathBuf::from("models"));
+            cfg.stt.local_model = parent.join(next_target);
+            cfg.stt.local_engine = next_engine;
+            let _ = cfg.save(&root.join("config.toml"));
+        }
+        notify_reload().await;
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -1177,6 +1478,9 @@ fn main() {
             paste_again,
             restart_speech,
             list_speech_models,
+            onnx_runtime_available,
+            download_speech_model,
+            delete_speech_model,
             set_window_border,
             cleanup_model_present,
             record_pronunciation_sample,

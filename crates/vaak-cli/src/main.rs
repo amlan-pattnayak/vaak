@@ -4,7 +4,10 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
-use vaak_core::config::{load_modes, resolve_mode, DictionaryConfig, ResolvedLlm, ResolvedStt, VaakConfig};
+use vaak_core::config::{
+    is_local_stt_model_ready, load_modes, path_size_mb, resolve_mode, DictionaryConfig,
+    ResolvedLlm, ResolvedStt, VaakConfig,
+};
 use vaak_core::pipeline::{
     effective_auto_send, format_target_badge, is_transform_mode, is_windows_shell_title,
     prepare_cleanup_stage,
@@ -245,7 +248,14 @@ async fn run_test_record(root: &Path) -> Result<()> {
                 .transcribe_provider(&id, &provider, &model, &cfg.stt.language, wav, &prime)
                 .await?
         }
-        ResolvedStt::LocalSidecar => sidecars.transcribe_wav(wav, &prime).await?,
+        ResolvedStt::LocalSidecar => {
+            let lang = if cfg.stt.effective_local_engine().is_onnx() {
+                cfg.stt.language.as_str()
+            } else {
+                ""
+            };
+            sidecars.transcribe_wav_lang(wav, &prime, lang).await?
+        }
     };
     let stt_ms = t_stt.elapsed().as_millis();
 
@@ -456,9 +466,9 @@ fn daemon_status(
     memory: Option<vaak_core::ipc::MemoryStatus>,
 ) -> vaak_core::ipc::DaemonStatus {
     use vaak_core::ipc::{CleanupStatus, DaemonStatus, MicStatus, SpeechStatus};
-    let size_mb = std::fs::metadata(root.join(&cfg.stt.local_model))
-        .map(|m| m.len() / (1024 * 1024))
-        .unwrap_or(580);
+    let local_model_path = root.join(&cfg.stt.local_model);
+    let size_mb = path_size_mb(&local_model_path);
+    let local_is_onnx = cfg.stt.effective_local_engine().is_onnx();
     let mic_name = vaak_win32::audio::default_input_device_name();
     DaemonStatus {
         running: true,
@@ -488,7 +498,13 @@ fn daemon_status(
                     .unwrap_or("ggml-large-v3-turbo-q5_0.bin")
                     .to_string(),
                 size_mb,
-                device: if gpu.is_some() { "GPU".into() } else { "CPU".into() },
+                device: if local_is_onnx {
+                    "CPU".into()
+                } else if gpu.is_some() {
+                    "GPU".into()
+                } else {
+                    "CPU".into()
+                },
                 state: speech_state.to_string(),
                 typical_ms,
                 provider: Some("local".to_string()),
@@ -644,7 +660,10 @@ async fn run_daemon(
     // answer ("Ready") while the pill said "Loading models", or decided vaak wasn't running.
     let boot_speech = if matches!(cfg.resolve_stt(), ResolvedStt::External { .. }) {
         "ready"
-    } else if !root.join(&cfg.stt.local_model).exists() {
+    } else if !is_local_stt_model_ready(
+        &root.join(&cfg.stt.local_model),
+        cfg.stt.effective_local_engine(),
+    ) {
         "missing"
     } else {
         "loading"
@@ -791,7 +810,7 @@ async fn run_daemon(
                         let model_path = root.join(&cfg.stt.local_model);
                         let speech_state = if matches!(cfg.resolve_stt(), ResolvedStt::External { .. }) {
                             "ready"
-                        } else if !model_path.exists() {
+                        } else if !is_local_stt_model_ready(&model_path, cfg.stt.effective_local_engine()) {
                             "missing"
                         } else if sidecars.is_whisper_running() {
                             "ready"
@@ -847,6 +866,7 @@ async fn run_daemon(
                         ) {
                             (Ok(new_cfg), Ok(new_dict), Ok(new_modes)) => {
                                 let speech_changed = new_cfg.stt.local_model != cfg.stt.local_model
+                                    || new_cfg.stt.effective_local_engine() != cfg.stt.effective_local_engine()
                                     || new_cfg.stt.language != cfg.stt.language;
                                 hotkeys.set_double_tap_ms(new_cfg.hotkeys.double_tap_ms);
                                 // Settings edits history.json directly (clear, delete) and then asks for this reload:
@@ -868,22 +888,35 @@ async fn run_daemon(
                                     }
                                     plugins = new_plugins;
                                 }
-                                // Keep whisper-server lifecycle aligned with live Settings changes.
+                                // Keep local STT sidecar lifecycle aligned with live Settings changes.
                                 if matches!(cfg.resolve_stt(), ResolvedStt::External { .. }) {
                                     if sidecars.is_whisper_running() {
-                                        println!("[CFG]  External STT active — stopping local whisper-server to free VRAM.");
+                                        println!("[CFG]  External STT active — stopping local STT sidecar to free memory.");
                                         sidecars.stop_whisper();
                                     }
-                                } else if speech_changed && sidecars.is_whisper_running() {
-                                    println!("[CFG]  Speech model or language changed — reloading whisper-server...");
+                                } else if !is_local_stt_model_ready(
+                                    &root.join(&cfg.stt.local_model),
+                                    cfg.stt.effective_local_engine(),
+                                ) {
+                                    if sidecars.is_whisper_running() {
+                                        println!("[CFG]  Local STT model missing — stopping speech sidecar.");
+                                        sidecars.stop_whisper();
+                                        gpu_refresh.notify_one();
+                                    }
+                                } else if speech_changed || !sidecars.is_whisper_running() {
+                                    println!(
+                                        "[CFG]  Local STT changed ({}) — reloading speech sidecar...",
+                                        cfg.stt.effective_local_engine().as_str()
+                                    );
                                     models_loading.store(true, Ordering::Relaxed);
                                     match sidecars.restart_speech(&cfg, root) {
                                         Ok(()) => {
+                                            sidecars_sleeping = false;
                                             if let Err(e) = sidecars.wait_ready(Duration::from_secs(45)).await {
-                                                eprintln!("[ERR]  whisper-server not ready after the change: {e}");
+                                                eprintln!("[ERR]  local STT sidecar not ready after change: {e}");
                                             }
                                         }
-                                        Err(e) => eprintln!("[ERR]  failed to reload whisper-server: {e}"),
+                                        Err(e) => eprintln!("[ERR]  failed to reload local STT sidecar: {e}"),
                                     }
                                 }
                                 if cfg.llm.provider == "local" && !sidecars.is_llama_running() {
@@ -919,6 +952,14 @@ async fn run_daemon(
                         println!("[IPC]  quitting vaak...");
                         let _ = cmd.reply.send(IpcMessage::Ok);
                         break Ok(());
+                    }
+                    IpcRequest::StopSpeech => {
+                        if sidecars.is_whisper_running() {
+                            println!("[IPC]  stopping local speech sidecar...");
+                            sidecars.stop_whisper();
+                            gpu_refresh.notify_one();
+                        }
+                        IpcMessage::Ok
                     }
                     IpcRequest::RestartSpeech => {
                         last_activity = Instant::now();
@@ -1002,7 +1043,12 @@ async fn run_daemon(
                                             sidecars_sleeping = false;
                                         }
                                         let _ = sidecars.wait_ready(Duration::from_secs(30)).await;
-                                        sidecars.transcribe_wav(wav, &prime).await
+                                        let lang = if cfg.stt.effective_local_engine().is_onnx() {
+                                            cfg.stt.language.as_str()
+                                        } else {
+                                            ""
+                                        };
+                                        sidecars.transcribe_wav_lang(wav, &prime, lang).await
                                     }
                                 };
                                 match stt_res {
@@ -1213,7 +1259,12 @@ async fn run_daemon(
                                                     sidecars_sleeping = false;
                                                 }
                                                 let _ = sidecars.wait_ready(Duration::from_secs(30)).await;
-                                                sidecars.transcribe_wav(wav, "").await
+                                                let lang = if cfg.stt.effective_local_engine().is_onnx() {
+                                                    cfg.stt.language.as_str()
+                                                } else {
+                                                    ""
+                                                };
+                                                sidecars.transcribe_wav_lang(wav, "", lang).await
                                             }
                                         };
                                         match stt_res {
@@ -1315,7 +1366,12 @@ async fn run_daemon(
                                                     sidecars_sleeping = false;
                                                 }
                                                 let _ = sidecars.wait_ready(Duration::from_secs(30)).await;
-                                                sidecars.transcribe_wav(wav, &prime).await
+                                                let lang = if cfg.stt.effective_local_engine().is_onnx() {
+                                                    cfg.stt.language.as_str()
+                                                } else {
+                                                    ""
+                                                };
+                                                sidecars.transcribe_wav_lang(wav, &prime, lang).await
                                             }
                                         };
                                         match stt_res {
@@ -1576,7 +1632,12 @@ async fn run_daemon(
                                         cloud_active,
                                     });
                                 }
-                                sidecars.transcribe_wav(wav.clone(), &prime).await
+                                let lang = if cfg.stt.effective_local_engine().is_onnx() {
+                                    cfg.stt.language.as_str()
+                                } else {
+                                    ""
+                                };
+                                sidecars.transcribe_wav_lang(wav.clone(), &prime, lang).await
                             }
                         };
 

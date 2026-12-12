@@ -138,12 +138,27 @@ export type DictionarySettings = {
 };
 
 /* ── Models ([stt], [llm], [general] idle_unload_minutes) ──────────────────────────────────────── */
+export type LocalSttEngine = "whisper" | "parakeet" | "indic-conformer" | "sensevoice";
+
+export type ModelDownloadProgress = {
+  id: string;
+  state: "downloading" | "ready" | "error";
+  pct: number;
+  doneMb: number;
+  totalMb: number;
+  error?: string;
+};
+
 export type ModelFile = {
   id: string;
   name: string;
   file: string;
   sizeMb: number;
   state: "ready" | "missing" | "downloading";
+  /** Local STT runtime engine (defaults to whisper when omitted). */
+  engine?: LocalSttEngine;
+  /** True for built-in catalog models that can be downloaded with one click. */
+  catalog?: boolean;
   /** One plain line: what it's good for. */
   note: string;
 };
@@ -159,7 +174,14 @@ export const SPEECH_LANGUAGES: { value: string; label: string }[] = [
   { value: "kn", label: "Kannada (ಕನ್ನಡ)" },
   { value: "ml", label: "Malayalam (മലയാളം)" },
   { value: "pa", label: "Punjabi (ਪੰਜਾਬੀ)" },
+  { value: "as", label: "Assamese (অসমীয়া)" },
+  { value: "ur", label: "Urdu (اردو)" },
+  { value: "ne", label: "Nepali (नेपाली)" },
+  { value: "sa", label: "Sanskrit (संस्कृतम्)" },
   { value: "zh", label: "Chinese (中文)" },
+  { value: "yue", label: "Cantonese (粵語)" },
+  { value: "ja", label: "Japanese (日本語)" },
+  { value: "ko", label: "Korean (한국어)" },
   { value: "auto", label: "Detect automatically" },
 ];
 
@@ -167,7 +189,8 @@ export type ModelSettings = {
   speech: {
     provider: string; // "local" | "<provider_id>"
     model?: string;   // active model ID when provider !== "local"
-    chosen: string;   // active local Whisper / IndicWhisper filename
+    chosen: string;   // active local Whisper file or ONNX folder name
+    onnxAvailable?: boolean;
     options: ModelFile[];
     language: string;
   };
@@ -521,6 +544,9 @@ export interface Bridge {
   startVaak(): Promise<void>;
   stopVaak(): Promise<void>;
   downloadModel(): Promise<void>;
+  downloadSpeechModel(id: string): Promise<void>;
+  deleteSpeechModel(id: string): Promise<void>;
+  onModelDownload(cb: (ev: ModelDownloadProgress) => void): () => void;
   restartSpeech(): Promise<void>;
 
   modes(): Promise<ModesSettings>;

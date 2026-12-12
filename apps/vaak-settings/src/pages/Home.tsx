@@ -213,6 +213,9 @@ const MORE_MODELS = "__more";
 
 /** A few words on a speech model for Home's list (Models has the full note). */
 function modelBrief(id: string) {
+  if (/parakeet/i.test(id)) return "25 European languages · fast on processor";
+  if (/indic-conformer/i.test(id)) return "22 Indian languages · processor";
+  if (/sense-voice|sensevoice/i.test(id)) return "ZH / EN / JA / KO · ultra-fast";
   const what = /large/.test(id) ? "the most accurate" : /small/.test(id) ? "quicker on the processor" : /base|tiny/.test(id) ? "the quickest" : "";
   return [englishOnly(id) ? "English only" : "Any language", what].filter(Boolean).join(" · ");
 }

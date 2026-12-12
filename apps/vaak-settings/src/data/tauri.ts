@@ -55,6 +55,7 @@ type RustConfig = {
   };
   stt: {
     provider: string;
+    model?: string;
     local_bin: string;
     local_model: string;
     language: string;
@@ -87,6 +88,7 @@ type RustConfig = {
       base_url: string;
       model: string;
       models?: string[];
+      stt_models?: string[];
       account_id?: string;
       gateway_id?: string;
     }
@@ -132,9 +134,12 @@ export function createTauriBridge(): Bridge {
         speech: {
           model: string;
           size_mb: number;
-          device: "GPU" | "CPU";
+          device: "GPU" | "CPU" | "Cloud" | "Local";
           state: "ready" | "sleeping" | "loading" | "missing" | "downloading" | "stopped";
           typical_ms?: [number, number];
+          provider?: string;
+          provider_label?: string;
+          leaves_pc?: boolean;
         };
         cleanup: {
           provider: string;
@@ -156,6 +161,9 @@ export function createTauriBridge(): Bridge {
           device: s.speech.device,
           state: s.speech.state,
           typicalMs: s.speech.typical_ms,
+          provider: s.speech.provider,
+          providerLabel: s.speech.provider_label,
+          leavesPc: Boolean(s.speech.leaves_pc),
         },
         cleanup: {
           provider: s.cleanup.provider,
@@ -455,6 +463,8 @@ export function createTauriBridge(): Bridge {
       const found = files.some((f) => f.file === speechFile) ? files : [{ file: speechFile, size_mb: 0 }, ...files];
       return {
         speech: {
+          provider: cfg.stt.provider || "local",
+          model: cfg.stt.model,
           chosen: speechFile,
           language: cfg.stt.language,
           options: found.map((f) => ({
@@ -487,6 +497,8 @@ export function createTauriBridge(): Bridge {
       const cfg = await loadConfig();
       // keep the folder vaak already uses; only the file changes (vaak reloads Whisper when it does)
       const dir = cfg.stt.local_model.replace(/[^\\/]*$/, "");
+      cfg.stt.provider = v.speech.provider || "local";
+      cfg.stt.model = v.speech.model;
       cfg.stt.local_model = dir + v.speech.chosen;
       cfg.stt.language = v.speech.language;
       cfg.llm.provider = v.cleanup.provider;
@@ -510,6 +522,9 @@ export function createTauriBridge(): Bridge {
             base_url: string;
             model: string;
             models?: string[];
+            stt_models?: string[];
+            supports_stt?: boolean;
+            supports_llm?: boolean;
             account_id?: string;
             gateway_id?: string;
             leaves_pc: boolean;
@@ -528,6 +543,9 @@ export function createTauriBridge(): Bridge {
         baseUrl: p.base_url,
         model: p.model,
         models: p.models && p.models.length > 0 ? p.models : (p.model ? [p.model] : []),
+        sttModels: p.stt_models ?? [],
+        supportsStt: Boolean(p.supports_stt),
+        supportsLlm: p.supports_llm !== false,
         accountId: p.account_id,
         gatewayId: p.gateway_id,
         leavesPc: p.leaves_pc,
@@ -574,6 +592,7 @@ export function createTauriBridge(): Bridge {
           base_url: draft.baseUrl,
           model: draft.model,
           models: draft.models ?? (draft.model ? [draft.model] : []),
+          stt_models: draft.sttModels ?? [],
           account_id: draft.accountId || null,
           gateway_id: draft.gatewayId || null,
         },
@@ -666,9 +685,16 @@ export function createTauriBridge(): Bridge {
   };
 }
 
-/** A name and a line for a Whisper model file (ggml-small.en-q5_1.bin → "Whisper small (English)"). */
+/** A name and a line for a Whisper / IndicWhisper model file. */
 function whisperName(file: string): { name: string; note: string } {
-  const size = /large-v3-turbo/.test(file) ? "large-v3 turbo" : (/(tiny|base|small|medium|large(-v\d)?)/.exec(file)?.[1] ?? file.replace(/^ggml-|\.bin$/g, ""));
+  if (/indic/i.test(file)) {
+    const clean = file.replace(/\.(bin|gguf)$/i, "");
+    return {
+      name: `IndicWhisper (${clean})`,
+      note: "Fine-tuned for Indian languages (Hindi, Gujarati, Odia, etc.) on this PC.",
+    };
+  }
+  const size = /large-v3-turbo/.test(file) ? "large-v3 turbo" : (/(tiny|base|small|medium|large(-v\d)?)/.exec(file)?.[1] ?? file.replace(/^ggml-|\.(bin|gguf)$/g, ""));
   const en = /\.en([.-]|$)/.test(file);
   const note = size === "large-v3 turbo" ? "The most accurate. Fast on an NVIDIA graphics card, slow on the processor. Any language."
     : size === "small" ? "Good for everyday dictation and much quicker on the processor."

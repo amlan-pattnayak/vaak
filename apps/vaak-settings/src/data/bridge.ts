@@ -24,12 +24,15 @@ export function modeLabel(id: ModeId, modes?: Mode[]): string {
 export type SpeechModel = {
   model: string;
   sizeMb: number;
-  /** Where it runs. "CPU" when no NVIDIA graphics card was found. */
-  device: "GPU" | "CPU";
+  /** Where it runs. "CPU" when no NVIDIA graphics card was found; "Cloud" for cloud STT. */
+  device: "GPU" | "CPU" | "Cloud" | "Local";
   /** "loading": vaak is putting the models into memory (starting up, or waking after sleeping). */
   state: "ready" | "sleeping" | "loading" | "missing" | "downloading" | "stopped";
   download?: { doneMb: number; mbPerS: number };
   typicalMs?: [number, number]; // measured on this PC; absent until there is something to measure
+  provider?: string;
+  providerLabel?: string;
+  leavesPc?: boolean;
 };
 
 export type Status = {
@@ -144,8 +147,30 @@ export type ModelFile = {
   /** One plain line: what it's good for. */
   note: string;
 };
+export const SPEECH_LANGUAGES: { value: string; label: string }[] = [
+  { value: "en", label: "English" },
+  { value: "hi", label: "Hindi (हिन्दी)" },
+  { value: "gu", label: "Gujarati (ગુજરાતી)" },
+  { value: "or", label: "Odia (ଓଡ଼ିଆ)" },
+  { value: "ta", label: "Tamil (தமிழ்)" },
+  { value: "te", label: "Telugu (తెలుగు)" },
+  { value: "bn", label: "Bengali (বাংলা)" },
+  { value: "mr", label: "Marathi (मराठी)" },
+  { value: "kn", label: "Kannada (ಕನ್ನಡ)" },
+  { value: "ml", label: "Malayalam (മലയാളം)" },
+  { value: "pa", label: "Punjabi (ਪੰਜਾਬੀ)" },
+  { value: "zh", label: "Chinese (中文)" },
+  { value: "auto", label: "Detect automatically" },
+];
+
 export type ModelSettings = {
-  speech: { chosen: string; options: ModelFile[]; language: string };
+  speech: {
+    provider: string; // "local" | "<provider_id>"
+    model?: string;   // active model ID when provider !== "local"
+    chosen: string;   // active local Whisper / IndicWhisper filename
+    options: ModelFile[];
+    language: string;
+  };
   cleanup: {
     provider: string; // "none" | "local" | "<provider_id>"
     model?: string;
@@ -165,10 +190,16 @@ export type ProviderPreset =
   | "cloudflare_ai_gateway"
   | "ollama"
   | "ollama_cloud"
+  | "sarvam"
+  | "elevenlabs"
+  | "huggingface"
   | "groq"
   | "openai"
   | "gemini"
   | "anthropic"
+  | "mistral"
+  | "fireworks"
+  | "together"
   | "lm_studio"
   | "custom";
 
@@ -178,6 +209,9 @@ export type ProviderPresetMeta = {
   label: string;
   defaultBaseUrl: string;
   defaultModel: string;
+  defaultSttModel?: string;
+  supportsStt?: boolean;
+  supportsLlm?: boolean;
   requiresKey: boolean;
   keyPlaceholder: string;
   keyHint: string;
@@ -191,6 +225,7 @@ export const PROVIDER_PRESETS: ProviderPresetMeta[] = [
     label: "OpenRouter",
     defaultBaseUrl: "https://openrouter.ai/api/v1",
     defaultModel: "google/gemini-2.5-flash",
+    supportsLlm: true,
     requiresKey: true,
     keyPlaceholder: "sk-or-v1-…",
     keyHint: "Create a key at openrouter.ai/keys. Append :nitro to a model ID for lowest latency.",
@@ -201,6 +236,7 @@ export const PROVIDER_PRESETS: ProviderPresetMeta[] = [
     label: "Cloudflare AI Gateway",
     defaultBaseUrl: "",
     defaultModel: "openai/gpt-4o-mini",
+    supportsLlm: true,
     requiresKey: true,
     keyPlaceholder: "Cloudflare API token",
     keyHint: "Uses Cloudflare's unified AI Gateway endpoint (model format: provider/model, e.g. openai/gpt-4o-mini or workers-ai/@cf/meta/llama-3.3-70b-instruct-fp8-fast).",
@@ -211,6 +247,7 @@ export const PROVIDER_PRESETS: ProviderPresetMeta[] = [
     label: "Ollama (this PC)",
     defaultBaseUrl: "http://localhost:11434/v1",
     defaultModel: "",
+    supportsLlm: true,
     requiresKey: false,
     keyPlaceholder: "",
     keyHint: "Runs locally on this PC. Leave model blank to pick from installed Ollama models.",
@@ -222,9 +259,49 @@ export const PROVIDER_PRESETS: ProviderPresetMeta[] = [
     label: "Ollama Cloud",
     defaultBaseUrl: "https://ollama.com/v1",
     defaultModel: "gpt-oss:20b",
+    supportsLlm: true,
     requiresKey: true,
     keyPlaceholder: "Ollama API key",
     keyHint: "Create an API key in your ollama.com account settings.",
+  },
+  {
+    preset: "sarvam",
+    defaultId: "sarvam",
+    label: "Sarvam AI (Indian STT)",
+    defaultBaseUrl: "https://api.sarvam.ai",
+    defaultModel: "",
+    defaultSttModel: "saaras:v4",
+    supportsStt: true,
+    supportsLlm: false,
+    requiresKey: true,
+    keyPlaceholder: "Sarvam API subscription key",
+    keyHint: "Best-in-class speech to text for all 22 Indian languages (Hindi, Gujarati, Odia, etc.) & Hinglish. Create a key at dashboard.sarvam.ai.",
+  },
+  {
+    preset: "elevenlabs",
+    defaultId: "elevenlabs",
+    label: "ElevenLabs Scribe (STT)",
+    defaultBaseUrl: "https://api.elevenlabs.io/v1",
+    defaultModel: "",
+    defaultSttModel: "scribe_v2",
+    supportsStt: true,
+    supportsLlm: false,
+    requiresKey: true,
+    keyPlaceholder: "sk_…",
+    keyHint: "High-accuracy speech to text across 90+ languages including Hindi, Gujarati, Odia, and Chinese.",
+  },
+  {
+    preset: "huggingface",
+    defaultId: "huggingface",
+    label: "Hugging Face",
+    defaultBaseUrl: "https://router.huggingface.co/v1",
+    defaultModel: "",
+    defaultSttModel: "openai/whisper-large-v3-turbo",
+    supportsStt: true,
+    supportsLlm: true,
+    requiresKey: true,
+    keyPlaceholder: "hf_…",
+    keyHint: "Access Hugging Face Inference Router for both STT and LLM models with your HF token.",
   },
   {
     preset: "groq",
@@ -232,9 +309,12 @@ export const PROVIDER_PRESETS: ProviderPresetMeta[] = [
     label: "Groq",
     defaultBaseUrl: "https://api.groq.com/openai/v1",
     defaultModel: "llama-3.1-8b-instant",
+    defaultSttModel: "whisper-large-v3-turbo",
+    supportsStt: true,
+    supportsLlm: true,
     requiresKey: true,
     keyPlaceholder: "gsk_…",
-    keyHint: "Create a key at console.groq.com/keys. Also unlocks Groq speech to text.",
+    keyHint: "Create a key at console.groq.com/keys. Supports both fast cloud Whisper STT and LLM clean-up.",
   },
   {
     preset: "openai",
@@ -242,9 +322,12 @@ export const PROVIDER_PRESETS: ProviderPresetMeta[] = [
     label: "OpenAI",
     defaultBaseUrl: "https://api.openai.com/v1",
     defaultModel: "gpt-4o-mini",
+    defaultSttModel: "gpt-4o-mini-transcribe",
+    supportsStt: true,
+    supportsLlm: true,
     requiresKey: true,
     keyPlaceholder: "sk-…",
-    keyHint: "Create a key at platform.openai.com/api-keys.",
+    keyHint: "Create a key at platform.openai.com/api-keys. Supports both STT and LLM clean-up.",
   },
   {
     preset: "gemini",
@@ -252,6 +335,7 @@ export const PROVIDER_PRESETS: ProviderPresetMeta[] = [
     label: "Google Gemini",
     defaultBaseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
     defaultModel: "gemini-2.5-flash",
+    supportsLlm: true,
     requiresKey: true,
     keyPlaceholder: "AIza…",
     keyHint: "Create a key in Google AI Studio (aistudio.google.com/apikey).",
@@ -262,9 +346,49 @@ export const PROVIDER_PRESETS: ProviderPresetMeta[] = [
     label: "Anthropic",
     defaultBaseUrl: "https://api.anthropic.com/v1",
     defaultModel: "claude-haiku-4-5-20251001",
+    supportsLlm: true,
     requiresKey: true,
     keyPlaceholder: "sk-ant-…",
     keyHint: "Create a key at console.anthropic.com.",
+  },
+  {
+    preset: "mistral",
+    defaultId: "mistral",
+    label: "Mistral (Voxtral STT & LLM)",
+    defaultBaseUrl: "https://api.mistral.ai/v1",
+    defaultModel: "mistral-small-latest",
+    defaultSttModel: "voxtral-mini-latest",
+    supportsStt: true,
+    supportsLlm: true,
+    requiresKey: true,
+    keyPlaceholder: "Mistral API key",
+    keyHint: "Supports Voxtral speech to text (50+ languages incl. Hindi & Chinese) and Mistral LLMs.",
+  },
+  {
+    preset: "fireworks",
+    defaultId: "fireworks",
+    label: "Fireworks AI",
+    defaultBaseUrl: "https://api.fireworks.ai/inference/v1",
+    defaultModel: "accounts/fireworks/models/llama-v3p3-70b-instruct",
+    defaultSttModel: "whisper-v3-turbo",
+    supportsStt: true,
+    supportsLlm: true,
+    requiresKey: true,
+    keyPlaceholder: "fw_…",
+    keyHint: "Supports fast cloud Whisper STT and open-weights LLMs.",
+  },
+  {
+    preset: "together",
+    defaultId: "together",
+    label: "Together AI",
+    defaultBaseUrl: "https://api.together.ai/v1",
+    defaultModel: "meta-llama/Meta-Llama-3.1-8B-Instruct-Turbo",
+    defaultSttModel: "openai/whisper-large-v3",
+    supportsStt: true,
+    supportsLlm: true,
+    requiresKey: true,
+    keyPlaceholder: "Together API key",
+    keyHint: "Supports Whisper STT and open-weights LLMs.",
   },
   {
     preset: "lm_studio",
@@ -272,6 +396,7 @@ export const PROVIDER_PRESETS: ProviderPresetMeta[] = [
     label: "LM Studio (this PC)",
     defaultBaseUrl: "http://localhost:1234/v1",
     defaultModel: "",
+    supportsLlm: true,
     requiresKey: false,
     keyPlaceholder: "",
     keyHint: "Start the Local Server in LM Studio first.",
@@ -283,9 +408,11 @@ export const PROVIDER_PRESETS: ProviderPresetMeta[] = [
     label: "Custom OpenAI-compatible",
     defaultBaseUrl: "",
     defaultModel: "",
+    supportsStt: true,
+    supportsLlm: true,
     requiresKey: false,
     keyPlaceholder: "Optional API key",
-    keyHint: "Any OpenAI-compatible /v1 chat completions server (Cerebras, Together, Fireworks, vLLM, llama.cpp, etc.).",
+    keyHint: "Any OpenAI-compatible server (/v1/chat/completions or /v1/audio/transcriptions, e.g. speaches, faster-whisper-server, vLLM, Cerebras).",
   },
 ];
 
@@ -297,6 +424,9 @@ export type ProviderInfo = {
   baseUrl: string;
   model: string;
   models: string[];
+  sttModels: string[];
+  supportsStt: boolean;
+  supportsLlm: boolean;
   accountId?: string;
   gatewayId?: string;
   leavesPc: boolean;
@@ -314,6 +444,7 @@ export type ProviderDraft = {
   baseUrl: string;
   model: string;
   models?: string[];
+  sttModels?: string[];
   accountId?: string;
   gatewayId?: string;
   apiKey?: string;

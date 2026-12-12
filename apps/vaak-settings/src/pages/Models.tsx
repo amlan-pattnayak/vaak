@@ -5,7 +5,7 @@ import {
   ArrowRight, ChevronDown, Cpu, Download, Gauge, KeyRound, Languages, Memory, Plus, Scissors,
   SlidersHorizontal, Sparkles, Timer, WandSparkles, X,
 } from "@/components/icons";
-import { useBridge, type ModelFile, type ModelSettings, type ProviderInfo, englishOnly } from "@/data";
+import { SPEECH_LANGUAGES, useBridge, type ModelFile, type ModelSettings, type ProviderInfo, englishOnly } from "@/data";
 import { useLoad } from "@/lib/use";
 import { Group, PageHeader, Row } from "@/components/rows";
 import { PageSkeleton } from "@/components/skeleton";
@@ -30,6 +30,7 @@ export function Models({ sub, go }: { sub?: string; go: (p: PageId, sub?: string
   const [privacy] = useLoad((x) => x.privacy());
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [addingModel, setAddingModel] = useState(false);
+  const [addingSttModel, setAddingSttModel] = useState(false);
   const timers = useRef<number[]>([]);
 
   if (sub === "providers") {
@@ -48,7 +49,71 @@ export function Models({ sub, go }: { sub?: string; go: (p: PageId, sub?: string
     : "Clean-up all";
 
   const enabledProviders = privacy.providers.filter((p) => p.enabled);
-  const activeExt = enabledProviders.find((p) => p.id === m.cleanup.provider);
+  const llmProviders = enabledProviders.filter((p) => p.supportsLlm);
+  const sttProviders = enabledProviders.filter((p) => p.supportsStt);
+
+  const activeSpeechExt = sttProviders.find((p) => p.id === m.speech.provider);
+  const speechIsExternal = m.speech.provider !== "local" && Boolean(activeSpeechExt);
+  const speechIsCloud = speechIsExternal ? Boolean(activeSpeechExt?.leavesPc) : Boolean(status.speech.leavesPc);
+  const activeSpeechModelId = m.speech.model || activeSpeechExt?.sttModels[0] || status.speech.model;
+  const speechRadioValue = speechIsExternal
+    ? `ext::${m.speech.provider}::${activeSpeechModelId}`
+    : `local::${m.speech.chosen}`;
+
+  const onSpeechRadioChange = (val: string) => {
+    if (val.startsWith("local::")) {
+      const file = val.slice("local::".length);
+      save({
+        ...m,
+        speech: {
+          ...m.speech,
+          provider: "local",
+          model: undefined,
+          chosen: file,
+          language: englishOnly(file) ? "en" : m.speech.language,
+        },
+      });
+    } else if (val.startsWith("ext::")) {
+      const rest = val.slice("ext::".length);
+      const idx = rest.indexOf("::");
+      const providerId = idx >= 0 ? rest.slice(0, idx) : rest;
+      const modelId = idx >= 0 ? rest.slice(idx + 2) : undefined;
+      save({
+        ...m,
+        speech: {
+          ...m.speech,
+          provider: providerId,
+          model: modelId,
+        },
+      });
+    }
+  };
+
+  const handleRemoveSttModel = async (prov: ProviderInfo, modelId: string) => {
+    const remaining = prov.sttModels.filter((x) => x !== modelId);
+    await b.saveProvider({
+      id: prov.id,
+      preset: prov.preset,
+      label: prov.label,
+      enabled: prov.enabled,
+      baseUrl: prov.baseUrl,
+      model: prov.model,
+      models: prov.models,
+      sttModels: remaining,
+      accountId: prov.accountId,
+      gatewayId: prov.gatewayId,
+      skipCheck: true,
+    });
+    if (m.speech.provider === prov.id && activeSpeechModelId === modelId) {
+      if (remaining.length > 0) {
+        save({ ...m, speech: { ...m.speech, provider: prov.id, model: remaining[0] } });
+      } else {
+        save({ ...m, speech: { ...m.speech, provider: "local", model: undefined } });
+      }
+    }
+  };
+
+  const activeExt = llmProviders.find((p) => p.id === m.cleanup.provider);
   const activeModelId = m.cleanup.model || activeExt?.model || status.cleanup.model || "";
   const activeIsCloud = activeExt ? activeExt.leavesPc : Boolean(status.cleanup.leavesPc);
 
@@ -83,6 +148,7 @@ export function Models({ sub, go }: { sub?: string; go: (p: PageId, sub?: string
       baseUrl: prov.baseUrl,
       model: remaining[0] ?? "",
       models: remaining,
+      sttModels: prov.sttModels,
       accountId: prov.accountId,
       gatewayId: prov.gatewayId,
       skipCheck: true,
@@ -104,8 +170,15 @@ export function Models({ sub, go }: { sub?: string; go: (p: PageId, sub?: string
     timers.current.push(window.setTimeout(() => save({ ...next, speech: { ...next.speech, options: next.speech.options.map(mark("ready")) } }), 2400));
   };
 
+  const savedSttEntries: { prov: ProviderInfo; modelId: string }[] = [];
+  for (const prov of sttProviders) {
+    for (const modelId of prov.sttModels) {
+      savedSttEntries.push({ prov, modelId });
+    }
+  }
+
   const savedEntries: { prov: ProviderInfo; modelId: string }[] = [];
-  for (const prov of enabledProviders) {
+  for (const prov of llmProviders) {
     const list = prov.models.length > 0 ? prov.models : (prov.model ? [prov.model] : []);
     for (const modelId of list) {
       savedEntries.push({ prov, modelId });
@@ -119,10 +192,20 @@ export function Models({ sub, go }: { sub?: string; go: (p: PageId, sub?: string
       <Group label="Active stack" note="Speech to text, then clean-up. A green dot means ready on this PC; amber means cloud; hollow means off or not yet ready. The last figure is graphics memory.">
         <div className="pipeline-strip" role="list" aria-label="Active model stack">
           <span className="pipeline-step">
-            <span className={chosen.state === "ready" ? "status-dot-ok" : "status-dot-off"} aria-hidden />
+            <span className={speechIsCloud ? "status-dot-cloud" : chosen.state === "ready" || speechIsExternal ? "status-dot-ok" : "status-dot-off"} aria-hidden />
             <Gauge className="size-3.5 text-muted-foreground" weight="bold" />
-            <span className="pipeline-val">{chosen.name}</span>
-            <span className="hw-chip">{hw}</span>
+            <span className="pipeline-val">
+              {speechIsExternal
+                ? (speechIsCloud
+                  ? <span className="text-cloud">{activeSpeechModelId}</span>
+                  : activeSpeechModelId)
+                : chosen.name}
+            </span>
+            {speechIsExternal && activeSpeechExt ? (
+              <span className={cn("hw-chip", speechIsCloud && "text-cloud")}>{activeSpeechExt.label}</span>
+            ) : (
+              <span className="hw-chip">{hw}</span>
+            )}
           </span>
           <ArrowRight className="size-3.5 text-subtle-foreground" aria-hidden weight="bold" />
           <span className="pipeline-step">
@@ -175,13 +258,13 @@ export function Models({ sub, go }: { sub?: string; go: (p: PageId, sub?: string
       </Group>
 
       <Group label="Speech to text" note={status.gpu
-        ? `Runs on the graphics card (${status.gpu.name}).`
-        : "No NVIDIA graphics card, so speech runs on the processor. The smaller models are much quicker there."}>
-        <RadioGroup value={m.speech.chosen} onValueChange={(v) => save({ ...m, speech: { ...m.speech, chosen: v as string, language: englishOnly(v as string) ? "en" : m.speech.language } })}
+        ? `Local models run on ${status.gpu.name}. Drop Whisper or IndicWhisper (.bin / .gguf) files into your models folder, or pick a cloud STT provider below.`
+        : "No NVIDIA graphics card, so local speech runs on the processor. Cloud STT or smaller local models are quicker there."}>
+        <RadioGroup value={speechRadioValue} onValueChange={(v) => onSpeechRadioChange(v as string)}
           className="gap-0" aria-label="Speech model">
           {m.speech.options.map((o) => (
             <label key={o.id} className="row radio-row" data-disabled={o.state !== "ready" || undefined}>
-              <RadioGroupItem value={o.id} disabled={o.state !== "ready"} aria-label={o.name} />
+              <RadioGroupItem value={`local::${o.id}`} disabled={o.state !== "ready"} aria-label={o.name} />
               <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                 <span className="row-title">
                   {o.name}
@@ -194,10 +277,83 @@ export function Models({ sub, go }: { sub?: string; go: (p: PageId, sub?: string
               <ModelState o={o} onDownload={() => download(o.id)} />
             </label>
           ))}
+
+          {savedSttEntries.map(({ prov, modelId }) => {
+            const val = `ext::${prov.id}::${modelId}`;
+            return (
+              <div key={val} className="row radio-row">
+                <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-3">
+                  <RadioGroupItem value={val} aria-label={`${modelId} on ${prov.label}`} />
+                  <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                    <span className="row-title">
+                      <span className="font-mono text-[13px]">{modelId}</span>
+                      <span className={cn("hw-chip", prov.leavesPc && "text-cloud")}>{prov.label}</span>
+                    </span>
+                    <span className="row-sub">
+                      {prov.leavesPc
+                        ? "Audio leaves this PC · frees local graphics memory."
+                        : `Runs on this PC via ${prov.label}.`}
+                    </span>
+                  </span>
+                </label>
+                <Confirm
+                  title={`Remove ${modelId}?`}
+                  body={`Removes ${modelId} from your ${prov.label} speech model list. Your ${prov.label} connection and key stay saved.`}
+                  action="Remove"
+                  onConfirm={() => handleRemoveSttModel(prov, modelId)}
+                  trigger={<button type="button" className="icon-btn shrink-0" aria-label={`Remove ${modelId}`} />}
+                >
+                  <X className="size-3.5" weight="bold" />
+                </Confirm>
+              </div>
+            );
+          })}
         </RadioGroup>
-        <Row icon={Languages} title="Language" sub={enOnly ? `${chosen.name} understands English only.` : "Choosing your language is more accurate than detecting it."}
-          control={<Choice label="Language" width={190} value={m.speech.language} disabled={enOnly}
-            items={[{ value: "en", label: "English" }, { value: "hi", label: "Hindi" }, { value: "auto", label: "Detect automatically" }]}
+
+        {addingSttModel ? (
+          <AddSttModelForm
+            providers={sttProviders}
+            onCancel={() => setAddingSttModel(false)}
+            onAdd={async (prov, modelId) => {
+              const nextStt = prov.sttModels.includes(modelId) ? prov.sttModels : [...prov.sttModels, modelId];
+              await b.saveProvider({
+                id: prov.id,
+                preset: prov.preset,
+                label: prov.label,
+                enabled: prov.enabled,
+                baseUrl: prov.baseUrl,
+                model: prov.model,
+                models: prov.models,
+                sttModels: nextStt,
+                accountId: prov.accountId,
+                gatewayId: prov.gatewayId,
+                skipCheck: true,
+              });
+              save({ ...m, speech: { ...m.speech, provider: prov.id, model: modelId } });
+              setAddingSttModel(false);
+            }}
+          />
+        ) : (
+          <button
+            type="button"
+            className="row mode-head"
+            onClick={() => sttProviders.length > 0 ? setAddingSttModel(true) : go("models", "providers")}
+          >
+            <Plus className="row-icon" aria-hidden />
+            <span className="flex min-w-0 flex-1 flex-col gap-0.5 text-left">
+              <span className="row-title">Add a speech model…</span>
+              <span className="row-sub">
+                {sttProviders.length > 0
+                  ? "Pin a cloud or external speech model (Sarvam AI, ElevenLabs, Groq, OpenAI, Hugging Face, Mistral, Custom)."
+                  : "Connect Sarvam AI, ElevenLabs, Groq, OpenAI, or Hugging Face under Providers & API keys first."}
+              </span>
+            </span>
+          </button>
+        )}
+
+        <Row icon={Languages} title="Language" sub={!speechIsExternal && enOnly ? `${chosen.name} understands English only.` : "Choosing your language improves accuracy (Hindi, Gujarati, Odia, Chinese, etc.)."}
+          control={<Choice label="Language" width={200} value={m.speech.language} disabled={!speechIsExternal && enOnly}
+            items={SPEECH_LANGUAGES}
             onChange={(v) => save({ ...m, speech: { ...m.speech, language: v } })} />} />
       </Group>
 
@@ -263,7 +419,7 @@ export function Models({ sub, go }: { sub?: string; go: (p: PageId, sub?: string
 
         {addingModel ? (
           <AddModelForm
-            providers={enabledProviders}
+            providers={llmProviders}
             onCancel={() => setAddingModel(false)}
             onAdd={async (prov, modelId) => {
               const nextModels = prov.models.includes(modelId) ? prov.models : [...prov.models, modelId];
@@ -275,6 +431,7 @@ export function Models({ sub, go }: { sub?: string; go: (p: PageId, sub?: string
                 baseUrl: prov.baseUrl,
                 model: prov.model || modelId,
                 models: nextModels,
+                sttModels: prov.sttModels,
                 accountId: prov.accountId,
                 gatewayId: prov.gatewayId,
                 skipCheck: true,
@@ -287,13 +444,13 @@ export function Models({ sub, go }: { sub?: string; go: (p: PageId, sub?: string
           <button
             type="button"
             className="row mode-head"
-            onClick={() => enabledProviders.length > 0 ? setAddingModel(true) : go("models", "providers")}
+            onClick={() => llmProviders.length > 0 ? setAddingModel(true) : go("models", "providers")}
           >
             <Plus className="row-icon" aria-hidden />
             <span className="flex min-w-0 flex-1 flex-col gap-0.5 text-left">
               <span className="row-title">Add a model…</span>
               <span className="row-sub">
-                {enabledProviders.length > 0
+                {llmProviders.length > 0
                   ? "Pin another model from any connected provider for one-click switching."
                   : "Connect OpenRouter, Ollama, Cloudflare AI Gateway, or another provider first."}
               </span>
@@ -404,6 +561,75 @@ function AddModelForm({
             value={modelId}
             onChange={(e) => setModelId(e.target.value)}
             placeholder={selected?.preset === "ollama" ? "e.g. qwen3:4b or llama3.2:3b" : "e.g. google/gemini-3.8-flash or anthropic/claude-sonnet-4"}
+            className="h-8 flex-1 font-mono text-xs"
+            autoFocus
+          />
+        </div>
+        <div className="flex items-center justify-end gap-2 pt-1">
+          <Button type="button" variant="ghost" size="sm" onClick={onCancel}>Cancel</Button>
+          <Button type="submit" size="sm" disabled={!modelId.trim() || saving}>
+            {saving ? "Adding…" : "Add & use"}
+          </Button>
+        </div>
+      </div>
+    </form>
+  );
+}
+
+function AddSttModelForm({
+  providers,
+  onCancel,
+  onAdd,
+}: {
+  providers: ProviderInfo[];
+  onCancel: () => void;
+  onAdd: (prov: ProviderInfo, modelId: string) => Promise<void>;
+}) {
+  const [providerId, setProviderId] = useState(providers[0]?.id ?? "");
+  const [modelId, setModelId] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  const selected = providers.find((p) => p.id === providerId) ?? providers[0];
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selected || !modelId.trim()) return;
+    setSaving(true);
+    try {
+      await onAdd(selected, modelId.trim());
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <form className="drow drow-open" onSubmit={submit}>
+      <div className="provider-form-body-flush">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-sm font-medium text-foreground">Add a speech model</span>
+        </div>
+        <div className="flex items-center gap-3">
+          <label className="w-28 shrink-0 text-xs text-muted-foreground">Provider</label>
+          <Choice
+            label="Speech provider"
+            width={240}
+            value={selected?.id ?? ""}
+            items={providers.map((p) => ({ value: p.id, label: p.label, detail: p.leavesPc ? "Cloud" : "This PC" }))}
+            onChange={(v) => setProviderId(v)}
+          />
+        </div>
+        <div className="flex items-center gap-3">
+          <label className="w-28 shrink-0 text-xs text-muted-foreground">Model ID</label>
+          <Input
+            value={modelId}
+            onChange={(e) => setModelId(e.target.value)}
+            placeholder={
+              selected?.preset === "sarvam"
+                ? "e.g. saaras:v4"
+                : selected?.preset === "elevenlabs"
+                  ? "e.g. scribe_v2"
+                  : "e.g. whisper-large-v3-turbo or gpt-4o-mini-transcribe"
+            }
             className="h-8 flex-1 font-mono text-xs"
             autoFocus
           />

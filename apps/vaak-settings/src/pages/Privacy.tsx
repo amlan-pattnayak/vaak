@@ -7,7 +7,6 @@ import { Group, PageHeader, Row } from "@/components/rows";
 import { PageSkeleton } from "@/components/skeleton";
 import { Choice } from "@/components/choice";
 import { ProvidersSubpage } from "@/components/providers-subpage";
-import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import type { PageId } from "@/components/shell";
 
 export function Privacy({ sub, go }: { sub?: string; go: (p: PageId, sub?: string) => void }) {
@@ -22,19 +21,26 @@ export function Privacy({ sub, go }: { sub?: string; go: (p: PageId, sub?: strin
   if (!p || !models) return <PageSkeleton title="Privacy & cloud" groups={[2, 2, 2]} />;
   const save = (next: PrivacySettings) => { setP(next); b.setPrivacy(next); };
 
-  const activeProvider = p.providers.find((x) => x.id === models.cleanup.provider);
-  const speechCloud = p.speech === "groq";
+  const activeSpeechProv = p.providers.find((x) => x.id === models.speech.provider);
+  const speechCloud = activeSpeechProv ? activeSpeechProv.leavesPc : models.speech.provider !== "local";
+  const speechWhere = activeSpeechProv
+    ? (activeSpeechProv.leavesPc ? `at ${activeSpeechProv.label}` : `on this PC (${activeSpeechProv.label})`)
+    : models.speech.provider !== "local"
+      ? `at ${models.speech.provider}`
+      : "on this PC";
+
+  const activeCleanProv = p.providers.find((x) => x.id === models.cleanup.provider);
   const cleanOff = models.cleanup.provider === "none";
-  const cleanCloud = activeProvider ? activeProvider.leavesPc : models.cleanup.provider === "groq";
+  const cleanCloud = activeCleanProv ? activeCleanProv.leavesPc : models.cleanup.provider === "groq";
   const cleanWhere = cleanOff
     ? "off"
-    : activeProvider
-      ? (activeProvider.leavesPc ? `at ${activeProvider.label}` : `on this PC (${activeProvider.label})`)
+    : activeCleanProv
+      ? (activeCleanProv.leavesPc ? `at ${activeCleanProv.label}` : `on this PC (${activeCleanProv.label})`)
       : models.cleanup.provider === "groq"
         ? "at Groq"
         : "on this PC";
+
   const cloud = speechCloud || cleanCloud;
-  const groqReady = p.groq.keySaved || p.providers.some((x) => x.id === "groq" && x.keySaved);
   const keyCount = p.providers.filter((x) => x.keySaved).length;
 
   return (
@@ -52,7 +58,7 @@ export function Privacy({ sub, go }: { sub?: string; go: (p: PageId, sub?: strin
           <span className="route-step">Microphone</span>
           <ArrowRight className="route-arrow" />
           <span className="route-step" data-cloud={speechCloud || undefined}>
-            Speech to text <b>{speechCloud ? "at Groq" : "on this PC"}</b>
+            Speech to text <b>{speechWhere}</b>
           </span>
           <ArrowRight className="route-arrow" />
           <span className="route-step" data-cloud={cleanCloud || undefined} data-off={cleanOff || undefined}>
@@ -65,7 +71,7 @@ export function Privacy({ sub, go }: { sub?: string; go: (p: PageId, sub?: strin
 
       <Group
         label="API keys & providers"
-        note={<>Choose which model handles edits &amp; clean-up in <button type="button" className="link-btn" onClick={() => go("models")}>Models</button>.</>}
+        note={<>Choose which speech and clean-up models run in <button type="button" className="link-btn" onClick={() => go("models")}>Models</button>.</>}
       >
         <Row
           icon={Lock}
@@ -74,28 +80,6 @@ export function Privacy({ sub, go }: { sub?: string; go: (p: PageId, sub?: strin
           value={p.providers.length > 0 ? `${p.providers.length} ${p.providers.length === 1 ? "provider" : "providers"}${keyCount ? ` · ${keyCount} ${keyCount === 1 ? "key" : "keys"}` : ""}` : "None yet"}
           onOpen={() => go("privacy", "providers")}
         />
-      </Group>
-
-      <Group label="Speech to text">
-        <RadioGroup value={p.speech} onValueChange={(v) => save({ ...p, speech: v as PrivacySettings["speech"] })} className="gap-0" aria-label="Where speech to text runs">
-          <label className="row radio-row">
-            <RadioGroupItem value="local" aria-label="On this PC" />
-            <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-              <span className="row-title">On this PC</span>
-              <span className="row-sub">Your audio never leaves this PC.</span>
-            </span>
-          </label>
-          <label className="row radio-row" data-disabled={!groqReady || undefined}>
-            <RadioGroupItem value="groq" disabled={!groqReady} aria-label="Groq" />
-            <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-              <span className="row-title"><span className="text-cloud">Groq</span></span>
-              <span className="row-sub">
-                Your audio goes to Groq and comes back as text. Quick on any PC, and it frees graphics memory.
-                {!groqReady && " Add Groq under Manage providers & API keys above first."}
-              </span>
-            </span>
-          </label>
-        </RadioGroup>
       </Group>
 
       <Group label="History" note="History stays on this PC. It lets you read, replay and copy a dictation.">

@@ -1060,20 +1060,77 @@ async fn delete_speech_model(id: String) -> Result<(), String> {
         return Err("Invalid model identifier".to_string());
     }
     let root = config_root();
-    let cfg = load_cfg(&root)?;
+    let mut cfg = load_cfg(&root)?;
     let dir = models_dir_for(&root, &cfg);
     let target_name = find_local_stt_catalog(&id)
         .map(|e| e.target)
         .unwrap_or(id.as_str());
     let target = dir.join(target_name);
-    if target.is_dir() {
-        tokio::fs::remove_dir_all(&target)
-            .await
-            .map_err(|e| format!("failed deleting {}: {e}", target.display()))?;
-    } else if target.is_file() {
-        tokio::fs::remove_file(&target)
-            .await
-            .map_err(|e| format!("failed deleting {}: {e}", target.display()))?;
+
+    let active_name = cfg
+        .stt
+        .local_model
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_string();
+    let deleting_active = active_name.eq_ignore_ascii_case(target_name);
+
+    // If the running speech sidecar may hold open file handles to this model, stop it first.
+    if deleting_active && cfg.stt.provider == "local" {
+        let _ = ipc_call(IpcRequest::StopSpeech).await;
+    }
+
+    let mut last_err: Option<String> = None;
+    for attempt in 0..5 {
+        let res = if target.is_dir() {
+            tokio::fs::remove_dir_all(&target).await
+        } else if target.is_file() {
+            tokio::fs::remove_file(&target).await
+        } else {
+            Ok(())
+        };
+        match res {
+            Ok(()) => {
+                last_err = None;
+                break;
+            }
+            Err(e) => {
+                last_err = Some(format!("failed deleting {}: {e}", target.display()));
+                if attempt < 4 {
+                    tokio::time::sleep(std::time::Duration::from_millis(180)).await;
+                }
+            }
+        }
+    }
+    if let Some(err) = last_err {
+        return Err(err);
+    }
+
+    if deleting_active && cfg.stt.provider == "local" {
+        // Fall back to another downloaded local model if one is available.
+        let mut fallback: Option<(String, LocalSttEngine)> = None;
+        for entry in LOCAL_STT_CATALOG {
+            if entry.target.eq_ignore_ascii_case(target_name) {
+                continue;
+            }
+            if is_local_stt_model_ready(&dir.join(entry.target), entry.engine) {
+                fallback = Some((entry.target.to_string(), entry.engine));
+                break;
+            }
+        }
+        if let Some((next_target, next_engine)) = fallback {
+            let parent = cfg
+                .stt
+                .local_model
+                .parent()
+                .map(Path::to_path_buf)
+                .unwrap_or_else(|| PathBuf::from("models"));
+            cfg.stt.local_model = parent.join(next_target);
+            cfg.stt.local_engine = next_engine;
+            let _ = cfg.save(&root.join("config.toml"));
+        }
+        notify_reload().await;
     }
     Ok(())
 }

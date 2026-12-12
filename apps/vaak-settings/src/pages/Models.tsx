@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
   ArrowRight, ChevronDown, Cpu, Download, Gauge, KeyRound, Languages, Memory, Plus, Scissors,
-  SlidersHorizontal, Sparkles, Timer, WandSparkles, X,
+  SlidersHorizontal, Sparkles, Timer, Trash2, WandSparkles, X,
 } from "@/components/icons";
 import {
   SPEECH_LANGUAGES, useBridge, type ModelDownloadProgress, type ModelFile, type ModelSettings,
@@ -204,7 +204,22 @@ export function Models({ sub, go }: { sub?: string; go: (p: PageId, sub?: string
   };
 
   const deleteSpeech = async (id: string) => {
-    await b.deleteSpeechModel(id);
+    const opt = m.speech.options.find((o) => o.id === id);
+    try {
+      await b.deleteSpeechModel(id);
+    } catch (err) {
+      setDownloads((prev) => ({
+        ...prev,
+        [id]: {
+          id,
+          state: "error",
+          pct: 0,
+          doneMb: 0,
+          totalMb: opt?.sizeMb ?? 0,
+          error: err instanceof Error ? err.message : String(err),
+        },
+      }));
+    }
   };
 
   const savedSttEntries: { prov: ProviderInfo; modelId: string }[] = [];
@@ -330,17 +345,27 @@ export function Models({ sub, go }: { sub?: string; go: (p: PageId, sub?: string
                   progress={dl?.state === "downloading" ? dl : undefined}
                   onDownload={() => downloadSpeech(o.id)}
                 />
-                {effectiveState === "ready" && !isActiveLocal && (
-                  <Confirm
-                    title={`Delete ${o.name}?`}
-                    body={`Removes the downloaded files (${mb(o.sizeMb)}) from your models folder. You can download it again anytime.`}
-                    action="Delete"
-                    onConfirm={() => deleteSpeech(o.id)}
-                    trigger={<button type="button" className="icon-btn shrink-0" aria-label={`Delete ${o.name}`} />}
-                  >
-                    <X className="size-3.5" weight="bold" />
-                  </Confirm>
-                )}
+                {effectiveState === "ready" && (() => {
+                  const fallback = isActiveLocal
+                    ? m.speech.options.find((x) => x.id !== o.id && x.state === "ready")
+                    : undefined;
+                  const body = isActiveLocal
+                    ? fallback
+                      ? `${o.name} is currently active. Deleting it frees ${mb(o.sizeMb)} and switches Speech to text to ${fallback.name}. You can download it again anytime.`
+                      : `${o.name} is currently active. Deleting it stops the local speech engine and frees ${mb(o.sizeMb)} on this PC. You can download it or another model again anytime.`
+                    : `Removes the downloaded files (${mb(o.sizeMb)}) from your models folder. You can download it again anytime.`;
+                  return (
+                    <Confirm
+                      title={`Delete ${o.name}?`}
+                      body={body}
+                      action="Delete"
+                      onConfirm={() => deleteSpeech(o.id)}
+                      trigger={<button type="button" className="icon-btn shrink-0" title={`Delete ${o.name}`} aria-label={`Delete ${o.name}`} />}
+                    >
+                      <Trash2 className="size-3.5" weight="bold" />
+                    </Confirm>
+                  );
+                })()}
               </div>
             );
           })}

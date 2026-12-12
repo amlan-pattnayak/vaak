@@ -1,6 +1,6 @@
 // Models: Option A — fast 1-click switching across all saved AI models (local & cloud), inline Add/Remove model,
 // and a dedicated Providers & API keys sub-page so credentials never appear on the main page.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   ArrowRight, ChevronDown, Cpu, Download, Gauge, KeyRound, Languages, Memory, Plus, Scissors,
   SlidersHorizontal, Sparkles, Timer, Trash2, WandSparkles, X,
@@ -35,7 +35,6 @@ export function Models({ sub, go }: { sub?: string; go: (p: PageId, sub?: string
   const [addingModel, setAddingModel] = useState(false);
   const [addingSttModel, setAddingSttModel] = useState(false);
   const [downloads, setDownloads] = useState<Record<string, ModelDownloadProgress>>({});
-  const timers = useRef<number[]>([]);
 
   useEffect(() => {
     return b.onModelDownload((ev) => {
@@ -216,6 +215,46 @@ export function Models({ sub, go }: { sub?: string; go: (p: PageId, sub?: string
           pct: 0,
           doneMb: 0,
           totalMb: opt?.sizeMb ?? 0,
+          error: err instanceof Error ? err.message : String(err),
+        },
+      }));
+    }
+  };
+
+  const downloadCleanup = async () => {
+    setDownloads((prev) => ({
+      ...prev,
+      "qwen3-1.7b": { id: "qwen3-1.7b", state: "downloading", pct: 0, doneMb: 0, totalMb: m.cleanup.local.sizeMb },
+    }));
+    try {
+      await b.downloadCleanupModel();
+    } catch (err) {
+      setDownloads((prev) => ({
+        ...prev,
+        "qwen3-1.7b": {
+          id: "qwen3-1.7b",
+          state: "error",
+          pct: 0,
+          doneMb: 0,
+          totalMb: m.cleanup.local.sizeMb,
+          error: err instanceof Error ? err.message : String(err),
+        },
+      }));
+    }
+  };
+
+  const deleteCleanup = async () => {
+    try {
+      await b.deleteCleanupModel();
+    } catch (err) {
+      setDownloads((prev) => ({
+        ...prev,
+        "qwen3-1.7b": {
+          id: "qwen3-1.7b",
+          state: "error",
+          pct: 0,
+          doneMb: 0,
+          totalMb: m.cleanup.local.sizeMb,
           error: err instanceof Error ? err.message : String(err),
         },
       }));
@@ -480,21 +519,44 @@ export function Models({ sub, go }: { sub?: string; go: (p: PageId, sub?: string
               <span className="row-sub">Pure Whisper + Dictionary only. Filler words are still removed; selection edits are disabled.</span>
             </span>
           </label>
-          <label className="row radio-row" data-disabled={m.cleanup.local.state !== "ready" || undefined}>
-            <RadioGroupItem value="local" disabled={m.cleanup.local.state !== "ready"} aria-label="On this PC" />
-            <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-              <span className="row-title">
-                {m.cleanup.local.name}
-                <span className="hw-chip">This PC · built-in</span>
-              </span>
-              <span className="row-sub">{m.cleanup.local.note}</span>
-            </span>
-            <span className="row-value">{mb(m.cleanup.local.sizeMb)}</span>
-            <ModelState o={m.cleanup.local} onDownload={() => {
-              save({ ...m, cleanup: { ...m.cleanup, local: { ...m.cleanup.local, state: "downloading" } } });
-              timers.current.push(window.setTimeout(() => save({ ...m, cleanup: { ...m.cleanup, local: { ...m.cleanup.local, state: "ready" } } }), 2400));
-            }} />
-          </label>
+          {(() => {
+            const cdl = downloads["qwen3-1.7b"];
+            const localState: ModelFile["state"] =
+              cdl?.state === "downloading" ? "downloading" : m.cleanup.local.state;
+            return (
+              <div className="row radio-row" data-disabled={localState !== "ready" || undefined}>
+                <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-3">
+                  <RadioGroupItem value="local" disabled={localState !== "ready"} aria-label="On this PC" />
+                  <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                    <span className="row-title">
+                      {m.cleanup.local.name}
+                      <span className="hw-chip">This PC · built-in</span>
+                    </span>
+                    <span className="row-sub">
+                      {cdl?.state === "error" && cdl.error ? cdl.error : m.cleanup.local.note}
+                    </span>
+                  </span>
+                </label>
+                <span className="row-value">{mb(m.cleanup.local.sizeMb)}</span>
+                <ModelState
+                  o={{ ...m.cleanup.local, state: localState }}
+                  progress={cdl?.state === "downloading" ? cdl : undefined}
+                  onDownload={downloadCleanup}
+                />
+                {localState === "ready" && (
+                  <Confirm
+                    title={`Delete ${m.cleanup.local.name}?`}
+                    body={`Removes ${mb(m.cleanup.local.sizeMb)} from your models folder${m.cleanup.provider === "local" ? " and turns local Clean-up off" : ""}. You can download it again anytime.`}
+                    action="Delete"
+                    onConfirm={deleteCleanup}
+                    trigger={<button type="button" className="icon-btn shrink-0" title={`Delete ${m.cleanup.local.name}`} aria-label={`Delete ${m.cleanup.local.name}`} />}
+                  >
+                    <Trash2 className="size-3.5" weight="bold" />
+                  </Confirm>
+                )}
+              </div>
+            );
+          })()}
 
           {savedEntries.map(({ prov, modelId }) => {
             const val = `${prov.id}::${modelId}`;
@@ -786,7 +848,11 @@ function ModelState({
           )}
         </span>
         <span className="tabular-nums">
-          {progress && progress.pct > 0 ? `${progress.pct}%` : "Downloading"}
+          {progress?.stage
+            ? progress.stage
+            : progress && progress.pct > 0
+              ? `${progress.pct}%`
+              : "Downloading"}
         </span>
       </span>
     );

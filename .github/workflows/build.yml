@@ -19,6 +19,33 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
+          key: windows-daemon
+          cache-on-failure: true
+
+      - name: Run core & Win32 tests
+        run: cargo test -p vaak-core -p vaak-bridge-proto -p vaak-win32
+
+      - name: Build vaak.exe (release-small)
+        run: cargo build --profile release-small --bin vaak
+
+      - name: Upload vaak.exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: vaak-windows-x64
+          path: target/release-small/vaak.exe
+          if-no-files-found: error
+
+  windows-onnx-stt:
+    name: Windows ONNX STT sidecar (vaak-stt-onnx.exe)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: windows-onnx-stt
           cache-on-failure: true
 
       - name: Cache ONNX Runtime prebuilts
@@ -40,11 +67,8 @@ jobs:
             "target/release-small/build/deps", `
             "target/release-small/build/examples" | Out-Null
 
-      - name: Run workspace tests
-        run: cargo test -p vaak-core -p vaak-bridge-proto -p vaak-win32 -p vaak-stt-onnx
-
-      - name: Build vaak.exe (release-small)
-        run: cargo build --profile release-small --bin vaak
+      - name: Run vaak-stt-onnx tests
+        run: cargo test -p vaak-stt-onnx
 
       - name: Build vaak-stt-onnx.exe (release-small)
         run: cargo build --profile release-small --bin vaak-stt-onnx
@@ -72,13 +96,6 @@ jobs:
             }
           }
           Get-ChildItem dist-onnx
-
-      - name: Upload vaak.exe
-        uses: actions/upload-artifact@v4
-        with:
-          name: vaak-windows-x64
-          path: target/release-small/vaak.exe
-          if-no-files-found: error
 
       - name: Upload vaak-stt-onnx.exe + runtime DLLs
         uses: actions/upload-artifact@v4
@@ -155,4 +172,47 @@ jobs:
         with:
           name: vaak-settings-windows-x64
           path: apps/vaak-settings/src-tauri/target/release/vaak-settings.exe
+          if-no-files-found: error
+
+  windows-installer:
+    name: Windows installer (vaak-setup-x64.exe + portable zip)
+    needs: [windows-daemon, windows-onnx-stt, windows-settings]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: vaak-windows-x64
+          path: dist-bundle
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: vaak-stt-onnx-windows-x64
+          path: dist-bundle
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: vaak-settings-windows-x64
+          path: dist-bundle
+
+      - name: Build NSIS installer and portable zip
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist-release | Out-Null
+          $ver = "0.1.0-alpha"
+          & "C:\Program Files (x86)\NSIS\makensis.exe" `
+            "/DAPP_VERSION=$ver" `
+            "/DSTAGE_DIR=..\dist-bundle" `
+            "/DOUT_FILE=..\dist-release\vaak-setup-x64.exe" `
+            "installer\vaak.nsi"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Compress-Archive -Path "dist-bundle\*" -DestinationPath "dist-release\vaak-win-x64.zip" -Force
+          Get-ChildItem dist-release
+
+      - name: Upload Windows installer & portable zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: vaak-installer-windows-x64
+          path: dist-release/
           if-no-files-found: error

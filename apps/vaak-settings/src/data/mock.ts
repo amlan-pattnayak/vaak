@@ -350,6 +350,20 @@ export function createMockBridge(s: Scenario): Bridge {
       }
       changed();
     },
+    downloadCleanupModel: async () => {
+      d.models.cleanup.local = { ...d.models.cleanup.local, state: "downloading" };
+      changed();
+      await new Promise((r) => setTimeout(r, 900));
+      d.models.cleanup.local = { ...d.models.cleanup.local, state: "ready" };
+      changed();
+    },
+    deleteCleanupModel: async () => {
+      d.models.cleanup.local = { ...d.models.cleanup.local, state: "missing" };
+      if (d.models.cleanup.provider === "local") d.models.cleanup.provider = "none";
+      changed();
+    },
+    getAutostart: async () => false,
+    setAutostart: async () => { changed(); },
     onModelDownload: () => () => {},
     restartSpeech: async () => {
       d.status.speech = { ...d.status.speech, state: "loading" };

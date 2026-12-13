@@ -998,6 +998,11 @@ fn write_atomic(path: &Path, content: &str) -> Result<()> {
 }
 
 impl VaakConfig {
+    /// Parses the embedded `defaults/config.toml` into a fresh default configuration.
+    pub fn from_embedded_defaults() -> Result<Self> {
+        toml::from_str(DEFAULT_CONFIG_TOML).context("embedded defaults/config.toml is invalid")
+    }
+
     pub fn load(path: &Path) -> Result<Self> {
         let raw = fs::read_to_string(path)
             .with_context(|| format!("failed to read config at {}", path.display()))?;

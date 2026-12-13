@@ -1558,6 +1558,33 @@ pub fn strip_code_fences(input: &str) -> String {
     trimmed.to_string()
 }
 
+/// Unwraps a single Markdown code fence only when it encloses the entire response
+/// (used for STRUCTURED / prose transforms so embedded fenced code examples are never truncated).
+pub fn strip_outer_code_fence(input: &str) -> String {
+    let trimmed = input.trim();
+    if !trimmed.starts_with("```") {
+        return trimmed.to_string();
+    }
+    let lines: Vec<&str> = trimmed.lines().collect();
+    if lines.len() >= 3
+        && lines.first().is_some_and(|l| l.trim_start().starts_with("```"))
+        && lines.last().is_some_and(|l| l.trim() == "```")
+    {
+        let fence_lines = lines
+            .iter()
+            .filter(|l| l.trim_start().starts_with("```"))
+            .count();
+        if fence_lines == 2 {
+            let inner = lines[1..lines.len() - 1].join("\n");
+            let inner_trimmed = inner.trim();
+            if !inner_trimmed.is_empty() {
+                return inner_trimmed.to_string();
+            }
+        }
+    }
+    trimmed.to_string()
+}
+
 /// Removes an echoed shell prompt prefix (`$ `, `PS> `, `> `) that small models occasionally prepend.
 fn strip_shell_prompt_prefix(s: &str) -> &str {
     let t = s.trim();
@@ -1577,7 +1604,12 @@ fn strip_shell_prompt_prefix(s: &str) -> &str {
 /// different tokens (CLI flags, PowerShell cmdlets, bullet headings) than the spoken words, so
 /// length-ratio and novel-word checks are skipped while empty/echo/loop/glitch guards stay active.
 pub fn judge_transform(raw_text: &str, model_output: &str, is_shell: bool) -> CleanupVerdict {
-    let unfenced = strip_code_fences(&strip_think_tags(model_output));
+    let cleaned = strip_think_tags(model_output);
+    let unfenced = if is_shell {
+        strip_code_fences(&cleaned)
+    } else {
+        strip_outer_code_fence(&cleaned)
+    };
     let unquoted = strip_wrapping_quotes(&unfenced);
     let candidate = if is_shell {
         strip_shell_prompt_prefix(unquoted).to_string()
@@ -1846,6 +1878,27 @@ mod tests {
             judge_transform(
                 "Add retry to IPC pipe under two seconds don't touch bridge.",
                 structured,
+                false
+            ),
+            CleanupVerdict::Accepted(structured.into())
+        );
+
+        // Structured prompt containing an embedded fenced code example must preserve surrounding Goal & Constraints.
+        let structured_with_code = "Goal: Parse the JSON payload.\n\nExample:\n```json\n{\"ok\": true}\n```\n\nConstraints:\n- Return a typed error on failure";
+        assert_eq!(
+            judge_transform(
+                "Parse JSON payload with ok true example and return typed error.",
+                structured_with_code,
+                false
+            ),
+            CleanupVerdict::Accepted(structured_with_code.into())
+        );
+
+        // Structured prompt wrapped entirely in a single outer markdown fence is unwrapped cleanly.
+        assert_eq!(
+            judge_transform(
+                "Add retry to IPC pipe.",
+                &format!("```markdown\n{structured}\n```"),
                 false
             ),
             CleanupVerdict::Accepted(structured.into())

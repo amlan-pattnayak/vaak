@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod updater;
+
 use std::env;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -1836,8 +1838,8 @@ struct AboutInfo {
 fn get_about() -> AboutInfo {
     let root = config_root();
     AboutInfo {
-        version: env!("CARGO_PKG_VERSION").to_string(),
-        build: "alpha-alpha".to_string(),
+        version: updater::current_app_version(),
+        build: "alpha".to_string(),
         config_dir: root.display().to_string(),
         log_dir: root.join("logs").display().to_string(),
     }
@@ -2175,6 +2177,10 @@ fn main() {
             get_about,
             open_folder,
             play_sound_preview,
+            updater::check_updates,
+            updater::download_update,
+            updater::apply_staged_update,
+            updater::open_external_url,
             get_checks,
             start_level_stream,
             stop_level_stream,

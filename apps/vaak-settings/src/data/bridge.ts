@@ -529,6 +529,38 @@ export type PluginInfo = {
 
 export type About = { version: string; build: string; configDir: string; logDir: string };
 
+export type ReleaseInfo = {
+  tag: string;
+  version: string;
+  name: string;
+  publishedAt: string;
+  prerelease: boolean;
+  body: string;
+  htmlUrl: string;
+  zipUrl?: string;
+  zipSizeMb: number;
+  bridgeUrl?: string;
+  checksumsUrl?: string;
+};
+
+export type UpdateCheckResult = {
+  currentVersion: string;
+  updateAvailable: boolean;
+  latest?: ReleaseInfo;
+  releases: ReleaseInfo[];
+  checkedAt: string;
+};
+
+export type UpdateProgress = {
+  tag: string;
+  state: "downloading" | "verifying" | "ready" | "error";
+  pct: number;
+  doneMb: number;
+  totalMb: number;
+  stage: string;
+  error?: string;
+};
+
 export interface Bridge {
   status(): Promise<Status>;
   input(): Promise<InputSettings>;
@@ -585,8 +617,18 @@ export interface Bridge {
   about(): Promise<About>;
   /** Opens a vaak folder (logs or config) in Windows File Explorer. */
   openFolder(path: string): Promise<void>;
+  /** Opens an HTTPS URL in the default browser. */
+  openExternalUrl(url: string): Promise<void>;
   /** Plays a short preview of the listening-start cue when enabling Sounds. */
   playSoundPreview(): Promise<void>;
+  /** Queries GitHub Releases for newer versions and release history. */
+  checkUpdates(includePrerelease: boolean): Promise<UpdateCheckResult>;
+  /** Streams, verifies (SHA-256), and stages the release archive locally. */
+  downloadUpdate(rel: ReleaseInfo): Promise<void>;
+  /** Swaps staged binaries into the install folder and restarts vaak-settings. */
+  applyUpdate(tag: string): Promise<void>;
+  /** Subscribes to live update download/verification progress events. */
+  onUpdateProgress(cb: (ev: UpdateProgress) => void): () => void;
   clearHistory(): Promise<void>;
   /** Deletes one dictation and its audio. */
   deleteDictation(id: string): Promise<void>;

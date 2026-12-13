@@ -40,7 +40,7 @@ const ITEMS: JumpItem[] = [
   { id: "appearance", title: "Appearance", sub: "Theme, pill position (top/bottom), app & mode badges", page: "appearance", icon: Palette, keywords: "dark light auto theme pill badges" },
   { id: "diagnostics", title: "Diagnostics", sub: "Health checks, WSL bridge status, logs, reset", page: "diagnostics", icon: Stethoscope, keywords: "doctor check bridge wsl reset clear" },
   { id: "help", title: "Help & guide", sub: "Shortcuts, quick reference, searchable FAQ", page: "help", icon: Question, keywords: "faq guide help shortcuts how to troubleshoot" },
-  { id: "about", title: "About & updates", sub: "Check for updates, version, Bangalore, license", page: "about", icon: Info, keywords: "about update upgrade version bangalore github license" },
+  { id: "about", title: "About & updates", sub: "Check for updates, version, Bengaluru, license", page: "about", icon: Info, keywords: "about update upgrade version bengaluru karnataka bangalore github license" },
   { id: "act-releases", title: "Release history", sub: "About · Changelog for every version", page: "about", subPage: "releases", icon: Info, keywords: "changelog releases whats new history versions" },
   { id: "act-hotkey", title: "See your hotkeys", sub: "Input · Hotkeys", page: "input", icon: Keyboard, keywords: "shortcut keybind change right alt shift esc" },
   { id: "act-teach", title: "Teach a word by voice", sub: "Dictionary · Pronunciation calibration", page: "dictionary", icon: BookA, keywords: "record accent name place calibration" },

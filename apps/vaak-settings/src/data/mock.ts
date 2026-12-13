@@ -171,7 +171,7 @@ const MODELS: ModelSettings = {
 };
 
 const PRIVACY: PrivacySettings = { speech: "local", groq: { keySaved: false }, providers: [], keepText: 10, keepAudio: 5 };
-const PILL: PillSettings = { position: "bottom", screen: "typing", showApp: true, showMode: true };
+const PILL: PillSettings = { theme: "dark", position: "bottom", screen: "typing", showApp: true, showMode: true };
 const ABOUT: About = { version: "0.1.0", build: "4dad124", configDir: "%APPDATA%\\vaak", logDir: "%APPDATA%\\vaak\\logs" };
 
 /** The checks `vaak doctor` runs, plus the ones only the running app can do, read from the same status as Home. */
@@ -507,6 +507,52 @@ export function createMockBridge(s: Scenario): Bridge {
       },
     ]),
     setPluginEnabled: async () => { changed(); },
+    openFolder: async () => {},
+    openExternalUrl: async (url) => { window.open(url, "_blank", "noopener,noreferrer"); },
+    playSoundPreview: async () => {},
+    checkUpdates: async () => ({
+      currentVersion: "0.1.0-alpha.1",
+      updateAvailable: true,
+      checkedAt: String(Math.floor(Date.now() / 1000)),
+      latest: {
+        tag: "v0.1.0-alpha.2",
+        version: "0.1.0-alpha.2",
+        name: "vaak v0.1.0-alpha.2",
+        publishedAt: "2026-12-13T00:00:00Z",
+        prerelease: true,
+        body: "- Soft synthesized audio cues when listening starts, stops, or cancels.\n- In-app updater with SHA-256 verification and Release history.\n- Help & guide and About pages.",
+        htmlUrl: "https://github.com/amlan-pattnayak/vaak/releases",
+        zipUrl: "https://example.invalid/vaak-win-x64.zip",
+        zipSizeMb: 38,
+      },
+      releases: [
+        {
+          tag: "v0.1.0-alpha.2",
+          version: "0.1.0-alpha.2",
+          name: "vaak v0.1.0-alpha.2",
+          publishedAt: "2026-12-13T00:00:00Z",
+          prerelease: true,
+          body: "- Soft synthesized audio cues when listening starts, stops, or cancels.\n- In-app updater with SHA-256 verification and Release history.\n- Help & guide and About pages.",
+          htmlUrl: "https://github.com/amlan-pattnayak/vaak/releases",
+          zipUrl: "https://example.invalid/vaak-win-x64.zip",
+          zipSizeMb: 38,
+        },
+        {
+          tag: "v0.1.0-alpha.1",
+          version: "0.1.0-alpha.1",
+          name: "vaak v0.1.0-alpha.1",
+          publishedAt: "2026-12-12T00:00:00Z",
+          prerelease: true,
+          body: "- Custom Tally Windows installer with WSL2 bridge support.\n- 2-step First-Run Welcome & While-Downloading Tour.\n- Offline ONNX Parakeet v3, IndicConformer 600M, and SenseVoice Small.",
+          htmlUrl: "https://github.com/amlan-pattnayak/vaak/releases",
+          zipUrl: "https://example.invalid/vaak-win-x64.zip",
+          zipSizeMb: 38,
+        },
+      ],
+    }),
+    downloadUpdate: async () => { await new Promise((r) => setTimeout(r, 800)); },
+    applyUpdate: async () => {},
+    onUpdateProgress: () => () => {},
     clearHistory: async () => { d.history = []; changed(); },
     deleteDictation: async (id) => { d.history = d.history.filter((x) => x.id !== id); changed(); },
     resetSettings: async () => { const f = scenarioData("ok"); d.input = f.input; d.modes = f.modes; d.dictionary = f.dictionary; d.pill = f.pill; changed(); },

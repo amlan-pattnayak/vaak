@@ -1499,11 +1499,17 @@ async fn run_daemon(
                         }
                         rec_started = Instant::now();
                         is_recording = true;
+                        if cfg.general.sounds {
+                            vaak_win32::sound::play(vaak_win32::sound::SoundCue::Start);
+                        }
                     }
                     HotkeyEvent::Cancel => {
                         if is_recording {
                             let _ = audio.stop_recording();
                             is_recording = false;
+                            if cfg.general.sounds {
+                                vaak_win32::sound::play(vaak_win32::sound::SoundCue::Cancel);
+                            }
                             hud.set_state(HudState::Hidden);
                             println!("[SKIP] cancelled.");
                         }
@@ -1518,7 +1524,12 @@ async fn run_daemon(
                         let t_all = Instant::now();
 
                         let raw_pcm = match audio.stop_recording() {
-                            Ok(pcm) => pcm,
+                            Ok(pcm) => {
+                                if cfg.general.sounds {
+                                    vaak_win32::sound::play(vaak_win32::sound::SoundCue::Stop);
+                                }
+                                pcm
+                            }
                             Err(e) => {
                                 eprintln!("[ERR]  mic stop failed: {e}");
                                 hud.set_state(HudState::Hidden);

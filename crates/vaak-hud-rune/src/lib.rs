@@ -8,15 +8,17 @@ mod win {
     use std::time::{Duration, Instant};
 
     use rune::{
-        Align, App, AppHandle, AppSpec, Color, Cx, El, KeyPolicy, Live, OverlayHandle,
-        OverlayInput, OverlayOptions, OverlaySpec, RendererKind, ScreenEdge, Tray, TrayEvent,
-        TrayIcon, TrayItem, TraySpec, col, el, row, text,
+        Align, App, AppHandle, AppSpec, Color, Cx, El, Icon, KeyPolicy, Live, OverlayHandle,
+        OverlayInput, OverlayOptions, OverlaySpec, RendererKind, ScreenEdge, Shadow, TextStyle,
+        Tray, TrayEvent, TrayIcon, TrayItem, TraySpec, col, el, icon, row, text,
     };
     use vaak_core::config::HudConfig;
     use vaak_core::ports::{HudOverlay, HudState};
 
-    /// Transparent click-through overlay canvas width; the pill inside auto-sizes and centers.
-    const OVERLAY_W: f32 = 720.0;
+    /// Transparent click-through overlay canvas; padded vertically so the ceramic drop shadow never clips.
+    const OVERLAY_W: f32 = 760.0;
+    const OVERLAY_H: f32 = 96.0;
+    const OVERLAY_MARGIN: f32 = 0.0;
     const PILL_H: f32 = 44.0;
     const METER_W: f32 = 56.0;
     const PEAK_W: f32 = 3.0;
@@ -24,6 +26,28 @@ mod win {
     /// each way, the same numbers as the settings preview's `sweep` (`apps/vaak-settings/src/index.css`).
     const SWEEP_W: f32 = 18.0;
     const SWEEP_LEG_S: f32 = 0.9;
+
+    // Exact Phosphor bold SVG glyphs (256×256 viewBox), matching `apps/vaak-settings/src/components/pill.tsx`.
+    static ICON_APP_WINDOW: Icon = Icon {
+        name: "vaak-app-window",
+        view: 256.0,
+        body: r#"<path d="M216,36H40A20,20,0,0,0,20,56V200a20,20,0,0,0,20,20H216a20,20,0,0,0,20-20V56A20,20,0,0,0,216,36Zm-4,160H44V60H212ZM60,92a16,16,0,1,1,16,16A16,16,0,0,1,60,92Zm48,0a16,16,0,1,1,16,16A16,16,0,0,1,108,92Z" fill="currentColor"/>"#,
+    };
+    static ICON_MAGIC_WAND: Icon = Icon {
+        name: "vaak-magic-wand",
+        view: 256.0,
+        body: r#"<path d="M252,152a12,12,0,0,1-12,12H228v12a12,12,0,0,1-24,0V164H192a12,12,0,0,1,0-24h12V128a12,12,0,0,1,24,0v12h12A12,12,0,0,1,252,152ZM56,76H68V88a12,12,0,0,0,24,0V76h12a12,12,0,1,0,0-24H92V40a12,12,0,0,0-24,0V52H56a12,12,0,0,0,0,24ZM184,188h-4v-4a12,12,0,0,0-24,0v4h-4a12,12,0,0,0,0,24h4v4a12,12,0,0,0,24,0v-4h4a12,12,0,0,0,0-24ZM222.14,82.83,82.82,222.14a20,20,0,0,1-28.28,0L33.85,201.46a20,20,0,0,1,0-28.29L173.17,33.86a20,20,0,0,1,28.28,0l20.69,20.68A20,20,0,0,1,222.14,82.83ZM159,112,144,97,53.65,187.31l15,15Zm43.31-43.31-15-15L161,80l15,15Z" fill="currentColor"/>"#,
+    };
+    static ICON_CHECK: Icon = Icon {
+        name: "vaak-check",
+        view: 256.0,
+        body: r#"<path d="M232.49,80.49l-128,128a12,12,0,0,1-17,0l-56-56a12,12,0,1,1,17-17L96,183,215.51,63.51a12,12,0,0,1,17,17Z" fill="currentColor"/>"#,
+    };
+    static ICON_WARNING: Icon = Icon {
+        name: "vaak-warning",
+        view: 256.0,
+        body: r#"<path d="M240.26,186.1,152.81,34.23h0a28.74,28.74,0,0,0-49.62,0L15.74,186.1a27.45,27.45,0,0,0,0,27.71A28.31,28.31,0,0,0,40.55,228h174.9a28.31,28.31,0,0,0,24.79-14.19A27.45,27.45,0,0,0,240.26,186.1Zm-20.8,15.7a4.46,4.46,0,0,1-4,2.2H40.55a4.46,4.46,0,0,1-4-2.2,3.56,3.56,0,0,1,0-3.73L124,46.2a4.77,4.77,0,0,1,8,0l87.44,151.87A3.56,3.56,0,0,1,219.46,201.8ZM116,136V104a12,12,0,0,1,24,0v32a12,12,0,0,1-24,0Zm28,40a16,16,0,1,1-16-16A16,16,0,0,1,144,176Z" fill="currentColor"/>"#,
+    };
 
     /// Converts 8-bit sRGB channels to Rune's linear-light `Color`.
     fn srgb(r: u8, g: u8, b: u8, a: f32) -> Color {
@@ -43,31 +67,109 @@ mod win {
         }
     }
 
-    // Tally pill tokens from `apps/vaak-settings/styles/vaak-theme.css`.
-    fn pill_ground() -> Color {
-        srgb(0x14, 0x15, 0x18, 0.96)
+    // Tally Ceramic pill palettes (light & dark), synced 1:1 with `apps/vaak-settings/styles/vaak-theme.css`.
+    #[derive(Clone, Copy)]
+    struct PillPalette {
+        grad_top: Color,
+        grad_bottom: Color,
+        edge: Color,
+        inset_top: Color,
+        inset_bottom: Color,
+        shadow_far: Color,
+        shadow_near: Color,
+        ink: Color,
+        muted: Color,
+        live: Color,
+        live_ring: Color,
+        level: Color,
+        cloud: Color,
+        cloud_ink: Color,
+        meter_track: Color,
+        meter_inset: Color,
+        meter_sweep: Color,
+        badge_top: Color,
+        badge_bottom: Color,
+        badge_border: Color,
+        badge_highlight: Color,
+        cloud_fill: Color,
+        cloud_border: Color,
     }
-    fn pill_ink() -> Color {
-        srgb(0xee, 0xef, 0xf1, 1.0)
-    }
-    fn pill_muted() -> Color {
-        srgb(0x9a, 0x9c, 0xa3, 1.0)
-    }
-    fn pill_live() -> Color {
-        srgb(0xf2, 0x46, 0x3a, 1.0)
-    }
-    fn pill_level() -> Color {
-        srgb(0x3c, 0xcb, 0x6b, 1.0)
-    }
-    fn pill_cloud() -> Color {
-        srgb(0xf0, 0xa5, 0x31, 1.0)
-    }
-    fn pill_edge() -> Color {
-        Color {
-            r: 1.0,
-            g: 1.0,
-            b: 1.0,
-            a: 0.10,
+
+    impl PillPalette {
+        fn for_theme(light: bool) -> Self {
+            if light {
+                Self {
+                    grad_top: srgb(0xff, 0xff, 0xff, 1.0),
+                    grad_bottom: srgb(0xf5, 0xf6, 0xf8, 1.0),
+                    edge: srgb(0x16, 0x17, 0x1a, 0.20),
+                    inset_top: srgb(0xff, 0xff, 0xff, 0.96),
+                    inset_bottom: srgb(0x16, 0x17, 0x1a, 0.06),
+                    shadow_far: srgb(0x16, 0x17, 0x1a, 0.14),
+                    shadow_near: srgb(0x16, 0x17, 0x1a, 0.08),
+                    ink: srgb(0x16, 0x17, 0x1a, 1.0),
+                    muted: srgb(0x4d, 0x4f, 0x57, 1.0),
+                    live: srgb(0xd9, 0x34, 0x2a, 1.0),
+                    live_ring: srgb(0xd9, 0x34, 0x2a, 0.18),
+                    level: srgb(0x1b, 0x9a, 0x4e, 1.0),
+                    cloud: srgb(0xa8, 0x62, 0x00, 1.0),
+                    cloud_ink: srgb(0x84, 0x4c, 0x00, 1.0),
+                    meter_track: srgb(0xe4, 0xe6, 0xeb, 1.0),
+                    meter_inset: srgb(0x16, 0x17, 0x1a, 0.12),
+                    meter_sweep: srgb(0x16, 0x17, 0x1a, 0.48),
+                    badge_top: srgb(0xec, 0xee, 0xf2, 1.0),
+                    badge_bottom: srgb(0xec, 0xee, 0xf2, 1.0),
+                    badge_border: srgb(0x16, 0x17, 0x1a, 0.09),
+                    badge_highlight: srgb(0xff, 0xff, 0xff, 0.85),
+                    cloud_fill: srgb(0xa8, 0x62, 0x00, 0.09),
+                    cloud_border: srgb(0xa8, 0x62, 0x00, 0.42),
+                }
+            } else {
+                Self {
+                    grad_top: srgb(0x21, 0x22, 0x27, 1.0),
+                    grad_bottom: srgb(0x14, 0x15, 0x18, 1.0),
+                    edge: Color {
+                        r: 1.0,
+                        g: 1.0,
+                        b: 1.0,
+                        a: 0.18,
+                    },
+                    inset_top: Color {
+                        r: 1.0,
+                        g: 1.0,
+                        b: 1.0,
+                        a: 0.15,
+                    },
+                    inset_bottom: srgb(0x00, 0x00, 0x00, 0.48),
+                    shadow_far: srgb(0x00, 0x00, 0x00, 0.42),
+                    shadow_near: srgb(0x00, 0x00, 0x00, 0.28),
+                    ink: srgb(0xec, 0xed, 0xef, 1.0),
+                    muted: srgb(0xa8, 0xaa, 0xb1, 1.0),
+                    live: srgb(0xf2, 0x46, 0x3a, 1.0),
+                    live_ring: srgb(0xf2, 0x46, 0x3a, 0.26),
+                    level: srgb(0x3c, 0xcb, 0x6b, 1.0),
+                    cloud: srgb(0xf0, 0xa5, 0x31, 1.0),
+                    cloud_ink: srgb(0xf4, 0xb4, 0x4d, 1.0),
+                    meter_track: srgb(0x0d, 0x0e, 0x11, 1.0),
+                    meter_inset: srgb(0x00, 0x00, 0x00, 0.70),
+                    meter_sweep: srgb(0xec, 0xed, 0xef, 0.56),
+                    badge_top: srgb(0x26, 0x28, 0x2e, 1.0),
+                    badge_bottom: srgb(0x1e, 0x20, 0x25, 1.0),
+                    badge_border: Color {
+                        r: 1.0,
+                        g: 1.0,
+                        b: 1.0,
+                        a: 0.09,
+                    },
+                    badge_highlight: Color {
+                        r: 1.0,
+                        g: 1.0,
+                        b: 1.0,
+                        a: 0.08,
+                    },
+                    cloud_fill: srgb(0xf0, 0xa5, 0x31, 0.11),
+                    cloud_border: srgb(0xf0, 0xa5, 0x31, 0.46),
+                }
+            }
         }
     }
 
@@ -95,6 +197,7 @@ mod win {
         target: String,
         mode: String,
         cloud: bool,
+        light_theme: bool,
         show_app: bool,
         show_mode: bool,
         level: Live<f32>,
@@ -105,27 +208,70 @@ mod win {
     }
 
     fn pill_view(s: &PillModel, _: &mut Cx<PillModel>) -> El {
-        let lamp_color = match s.phase {
-            PillPhase::Warming => pill_muted(),
-            PillPhase::Listening => pill_live(),
-            PillPhase::Processing => pill_muted(),
-            PillPhase::Done => pill_level(),
-            PillPhase::Warning => pill_ink(),
+        let pal = PillPalette::for_theme(s.light_theme);
+        let lamp = match s.phase {
+            PillPhase::Done => icon(&ICON_CHECK, 16.0).color(pal.level),
+            PillPhase::Warning => icon(&ICON_WARNING, 16.0).color(pal.ink),
+            PillPhase::Listening => {
+                let dot = el().key("lamp").size(10.0, 10.0).radius(5.0).fill(pal.live);
+                if s.cloud {
+                    el().key("lamp-cloud-ring")
+                        .size(17.0, 17.0)
+                        .radius(8.5)
+                        .border(1.5, pal.cloud)
+                        .center()
+                        .child(dot)
+                } else {
+                    dot.box_shadow(Shadow {
+                        spread: 3.0,
+                        color: pal.live_ring,
+                        ..Shadow::default()
+                    })
+                }
+            }
+            PillPhase::Processing => el().key("lamp").size(10.0, 10.0).radius(5.0).fill(pal.ink),
+            PillPhase::Warming => el().key("lamp").size(10.0, 10.0).radius(5.0).fill(pal.muted),
         };
 
-        let lamp = match s.phase {
-            PillPhase::Done => text("✓").color(lamp_color),
-            PillPhase::Warning => text("▲").color(lamp_color),
-            _ => el().key("lamp").size(8.0, 8.0).radius(4.0).fill(lamp_color),
-        };
+        let show_badges_phase = matches!(s.phase, PillPhase::Listening | PillPhase::Processing);
+        let has_app = show_badges_phase && s.show_app && !s.target.is_empty();
+        let has_mode = show_badges_phase && s.show_mode && !s.mode.is_empty();
+        let has_cloud = show_badges_phase && s.cloud;
+        let has_any_badge = has_app || has_mode || has_cloud;
 
         let mut content = row()
             .key("pill")
-            .h_full()
+            .h(PILL_H)
             .radius(PILL_H / 2.0)
-            .fill(pill_ground())
-            .border(1.0, pill_edge())
-            .padding(14.0)
+            .fill(pal.grad_top)
+            .gradient(pal.grad_top, pal.grad_bottom)
+            .border(1.5, pal.edge)
+            .box_shadow(Shadow {
+                y: 1.0,
+                color: pal.inset_top,
+                inset: true,
+                ..Shadow::default()
+            })
+            .box_shadow(Shadow {
+                y: -1.0,
+                color: pal.inset_bottom,
+                inset: true,
+                ..Shadow::default()
+            })
+            .box_shadow(Shadow {
+                y: 8.0,
+                blur: 20.0,
+                color: pal.shadow_far,
+                ..Shadow::default()
+            })
+            .box_shadow(Shadow {
+                y: 2.0,
+                blur: 6.0,
+                color: pal.shadow_near,
+                ..Shadow::default()
+            })
+            .pl(16.0)
+            .pr(if has_any_badge { 8.0 } else { 18.0 })
             .gap(10.0)
             .items_center()
             .child(lamp);
@@ -135,13 +281,20 @@ mod win {
                 .key("meter-track")
                 .size(METER_W, 6.0)
                 .radius(3.0)
-                .fill(pill_ink().alpha(0.14))
+                .fill(pal.meter_track)
+                .box_shadow(Shadow {
+                    y: 1.0,
+                    blur: 1.5,
+                    color: pal.meter_inset,
+                    inset: true,
+                    ..Shadow::default()
+                })
                 .child(
                     el().key("meter-fill")
                         .absolute(0.0, 0.0)
                         .size(METER_W, 6.0)
                         .radius(3.0)
-                        .fill(pill_level())
+                        .fill(pal.level)
                         .origin(0.0, 0.5)
                         .live_w_frac(&s.level),
                 )
@@ -149,7 +302,12 @@ mod win {
                     el().key("meter-peak")
                         .absolute(0.0, 0.0)
                         .size(PEAK_W, 6.0)
-                        .radius(1.5)
+                        .radius(1.0)
+                        .box_shadow(Shadow {
+                            x: -1.5,
+                            color: pal.meter_track,
+                            ..Shadow::default()
+                        })
                         .live_fill(&s.peak_color)
                         .live_opacity(&s.peak_opacity)
                         .live_offset(&s.peak_offset),
@@ -161,51 +319,107 @@ mod win {
                 .key("meter-track")
                 .size(METER_W, 6.0)
                 .radius(3.0)
-                .fill(pill_ink().alpha(0.14))
+                .fill(pal.meter_track)
+                .box_shadow(Shadow {
+                    y: 1.0,
+                    blur: 1.5,
+                    color: pal.meter_inset,
+                    inset: true,
+                    ..Shadow::default()
+                })
                 .child(
                     el().key("meter-sweep")
                         .absolute(0.0, 0.0)
                         .size(SWEEP_W, 6.0)
                         .radius(3.0)
-                        .fill(pill_ink().alpha(0.55))
+                        .fill(pal.meter_sweep)
                         .live_offset(&s.sweep_offset),
                 );
             content = content.child(sweep);
         }
 
-        content = content.child(text(s.status_text.clone()).color(pill_ink()));
+        content = content.child(
+            text(s.status_text.clone())
+                .font(TextStyle::new(13.5, 500.0))
+                .color(pal.ink),
+        );
 
-        if s.show_app && !s.target.is_empty() && matches!(s.phase, PillPhase::Listening | PillPhase::Processing) {
-            content = content.child(
-                row()
-                    .key("badge-app")
-                    .radius(6.0)
-                    .fill(pill_ink().alpha(0.08))
-                    .padding(6.0)
-                    .child(text(format!("▣ {}", s.target)).color(pill_muted())),
-            );
-        }
+        if has_any_badge {
+            let mut badges = row().key("badges").gap(4.0).items_center();
 
-        if s.show_mode && !s.mode.is_empty() && matches!(s.phase, PillPhase::Listening | PillPhase::Processing) {
-            let badge_color = if s.cloud { pill_cloud() } else { pill_muted() };
-            let badge_fill = if s.cloud {
-                pill_cloud().alpha(0.14)
-            } else {
-                pill_ink().alpha(0.08)
-            };
-            let label = if s.cloud {
-                format!("✦ {} · CLOUD", s.mode)
-            } else {
-                format!("✦ {}", s.mode)
-            };
-            content = content.child(
-                row()
-                    .key("badge-mode")
-                    .radius(6.0)
-                    .fill(badge_fill)
-                    .padding(6.0)
-                    .child(text(label).color(badge_color)),
-            );
+            if has_app {
+                badges = badges.child(
+                    row()
+                        .key("badge-app")
+                        .h(28.0)
+                        .radius(14.0)
+                        .px(10.0)
+                        .gap(5.0)
+                        .items_center()
+                        .fill(pal.badge_top)
+                        .gradient(pal.badge_top, pal.badge_bottom)
+                        .border(1.0, pal.badge_border)
+                        .box_shadow(Shadow {
+                            y: 1.0,
+                            color: pal.badge_highlight,
+                            inset: true,
+                            ..Shadow::default()
+                        })
+                        .child(icon(&ICON_APP_WINDOW, 12.0).color(pal.muted))
+                        .child(
+                            text(s.target.clone())
+                                .font(TextStyle::new(11.5, 500.0).mono())
+                                .color(pal.ink),
+                        ),
+                );
+            }
+
+            if has_mode {
+                badges = badges.child(
+                    row()
+                        .key("badge-mode")
+                        .h(28.0)
+                        .radius(14.0)
+                        .px(10.0)
+                        .gap(5.0)
+                        .items_center()
+                        .fill(pal.badge_top)
+                        .gradient(pal.badge_top, pal.badge_bottom)
+                        .border(1.0, pal.badge_border)
+                        .box_shadow(Shadow {
+                            y: 1.0,
+                            color: pal.badge_highlight,
+                            inset: true,
+                            ..Shadow::default()
+                        })
+                        .child(icon(&ICON_MAGIC_WAND, 12.0).color(pal.muted))
+                        .child(
+                            text(s.mode.clone())
+                                .font(TextStyle::new(11.5, 500.0).mono().tracking(0.69))
+                                .color(pal.ink),
+                        ),
+                );
+            }
+
+            if has_cloud {
+                badges = badges.child(
+                    row()
+                        .key("badge-cloud")
+                        .h(28.0)
+                        .radius(14.0)
+                        .px(10.0)
+                        .items_center()
+                        .fill(pal.cloud_fill)
+                        .border(1.0, pal.cloud_border)
+                        .child(
+                            text("Cloud")
+                                .font(TextStyle::new(11.5, 500.0).mono())
+                                .color(pal.cloud_ink),
+                        ),
+                );
+            }
+
+            content = content.child(badges);
         }
 
         col().w_full().h_full().center().child(content)
@@ -306,6 +520,7 @@ mod win {
         /// Warming or writing: the ballistics thread moves the sweep only while this is set.
         busy: Arc<AtomicBool>,
         target_rms_bits: Arc<AtomicU32>,
+        light_theme: Arc<AtomicBool>,
         show_app: AtomicBool,
         show_mode: AtomicBool,
         app_handle: AppHandle<Host>,
@@ -315,14 +530,23 @@ mod win {
 
     impl RunePillHud {
         pub fn update_hud_config(&self, cfg: &HudConfig) {
-            self.show_app.store(cfg.show_app, Ordering::Relaxed);
-            self.show_mode.store(cfg.show_mode, Ordering::Relaxed);
+            let light = cfg.theme.eq_ignore_ascii_case("light");
+            let show_app = cfg.show_app;
+            let show_mode = cfg.show_mode;
+            self.light_theme.store(light, Ordering::Relaxed);
+            self.show_app.store(show_app, Ordering::Relaxed);
+            self.show_mode.store(show_mode, Ordering::Relaxed);
             let edge = if cfg.position == "top" {
                 ScreenEdge::Top
             } else {
                 ScreenEdge::Bottom
             };
-            self.overlay.place(edge, 18.0);
+            self.overlay.place(edge, OVERLAY_MARGIN);
+            self.overlay.update(move |s: &mut PillModel, _| {
+                s.light_theme = light;
+                s.show_app = show_app;
+                s.show_mode = show_mode;
+            });
         }
 
         pub fn quit(&self) {
@@ -352,6 +576,7 @@ mod win {
                 matches!(state, HudState::WarmingGpu | HudState::Processing { .. }),
                 Ordering::Relaxed,
             );
+            let light_theme = self.light_theme.load(Ordering::Relaxed);
             let show_app = self.show_app.load(Ordering::Relaxed);
             let show_mode = self.show_mode.load(Ordering::Relaxed);
             match state {
@@ -370,6 +595,7 @@ mod win {
                         s.target.clear();
                         s.mode.clear();
                         s.cloud = false;
+                        s.light_theme = light_theme;
                         s.show_app = show_app;
                         s.show_mode = show_mode;
                     });
@@ -394,6 +620,7 @@ mod win {
                             s.target = target_badge;
                             s.mode = mode_badge;
                             s.cloud = cloud_active;
+                            s.light_theme = light_theme;
                             s.show_app = show_app;
                             s.show_mode = show_mode;
                         });
@@ -415,6 +642,7 @@ mod win {
                         s.target = target_badge;
                         s.mode = mode_badge;
                         s.cloud = cloud_active;
+                        s.light_theme = light_theme;
                         s.show_app = show_app;
                         s.show_mode = show_mode;
                     });
@@ -436,6 +664,7 @@ mod win {
                         s.target.clear();
                         s.mode.clear();
                         s.cloud = false;
+                        s.light_theme = light_theme;
                         s.show_app = show_app;
                         s.show_mode = show_mode;
                     });
@@ -451,6 +680,7 @@ mod win {
                         s.target.clear();
                         s.mode.clear();
                         s.cloud = false;
+                        s.light_theme = light_theme;
                         s.show_app = show_app;
                         s.show_mode = show_mode;
                     });
@@ -469,10 +699,12 @@ mod win {
         F: FnOnce(Arc<RunePillHud>) + Send + 'static,
         T: Fn(TrayAction) + Send + Sync + 'static,
     {
+        let initial_light = hud_cfg.theme.eq_ignore_ascii_case("light");
+        let initial_pal = PillPalette::for_theme(initial_light);
         let level = Live::new(0.0f32);
         let peak_offset = Live::new([0.0f32, 0.0f32]);
         let peak_opacity = Live::new(0.0f32);
-        let peak_color = Live::new(pill_level());
+        let peak_color = Live::new(initial_pal.level);
         let sweep_offset = Live::new([0.0f32, 0.0f32]);
 
         let mut app = App::new(AppSpec::new("vaak", (1.0, 1.0), host_init, host_view))
@@ -486,9 +718,9 @@ mod win {
         };
         let spec = OverlaySpec {
             edge,
-            margin: 18.0,
+            margin: OVERLAY_MARGIN,
             align: Align::Center,
-            ..OverlaySpec::new("vaak pill", (OVERLAY_W, PILL_H), pill_view)
+            ..OverlaySpec::new("vaak pill", (OVERLAY_W, OVERLAY_H), pill_view)
         };
 
         let overlay = app.overlay(
@@ -506,6 +738,7 @@ mod win {
                 target: String::new(),
                 mode: String::new(),
                 cloud: false,
+                light_theme: initial_light,
                 show_app: hud_cfg.show_app,
                 show_mode: hud_cfg.show_mode,
                 level: level.clone(),
@@ -550,11 +783,13 @@ mod win {
         let listening = Arc::new(AtomicBool::new(false));
         let busy = Arc::new(AtomicBool::new(false));
         let target_rms_bits = Arc::new(AtomicU32::new(0.0f32.to_bits()));
+        let light_theme = Arc::new(AtomicBool::new(initial_light));
 
         // 60 Hz broadcast-meter ballistics thread (12 ms rise / 300 ms fall + 3 px peak held 0.7 s).
         let ballistics_listening = Arc::clone(&listening);
         let ballistics_rms = Arc::clone(&target_rms_bits);
         let ballistics_busy = Arc::clone(&busy);
+        let ballistics_light = Arc::clone(&light_theme);
         std::thread::spawn(move || {
             let mut sweep_t = 0.0f32;
             let mut lvl = 0.0f32;
@@ -599,10 +834,11 @@ mod win {
                 let px = (peak * METER_W - PEAK_W).clamp(0.0, METER_W - PEAK_W);
                 peak_offset.set([px, 0.0]);
                 peak_opacity.set(if peak > 0.06 { 1.0 } else { 0.0 });
+                let pal = PillPalette::for_theme(ballistics_light.load(Ordering::Relaxed));
                 peak_color.set(if peak > 6.0 / 7.0 {
-                    pill_ink()
+                    pal.ink
                 } else {
-                    pill_level()
+                    pal.level
                 });
             }
         });
@@ -613,6 +849,7 @@ mod win {
             listening,
             busy,
             target_rms_bits,
+            light_theme,
             show_app: AtomicBool::new(hud_cfg.show_app),
             show_mode: AtomicBool::new(hud_cfg.show_mode),
             app_handle,

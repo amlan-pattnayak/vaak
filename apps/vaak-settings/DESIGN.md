@@ -181,6 +181,9 @@ that were turned down are in `../../../docs/05-ui-stack-and-design-research.md` 
 - **Expandable rows** open in place through `<Collapse>` (`src/components/collapse.tsx`). Long text is clamped, with
   "Show all N words".
 - **Cards in one row or grid** share one width and height.
+- **Approved panel/tile exceptions** (owner's choice from Option A prototype, 2026-12-13):
+  - **About → Updates (`.update-panel`):** a bordered update status panel inside the Updates group holds multi-step download progress, release summary, and the primary Download / Install action so release notes and progress stay visually grouped.
+  - **Help & guide (`.ref-tile` grid):** a two-column grid of equal-height quick-reference tiles for core shortcuts and triggers, sharing one width and height across the grid.
 
 ## 6. Controls
 
@@ -279,6 +282,10 @@ that were turned down are in `../../../docs/05-ui-stack-and-design-research.md` 
 The real pill is drawn by Rune in the vaak process. The settings window only previews it, so the preview must stay
 something Rune can draw.
 
+- **Tally Ceramic (Dark & Light):** The pill ships in Tally Ceramic with independent **Dark** and **Light** themes
+  (`hud.theme`, chosen on Appearance separately from the window theme so users can mix a light window with a dark pill
+  or vice versa). Both themes share the same capsule geometry, crisp 1.5 px border (no outer halo), sunken meter
+  trough, and ceramic badge wells.
 - **Rune's limits:** animate only what Rune's live bindings can change (opacity, offset, scale, fill, size, text
   colour, border, shadow, width fraction). Put flair on the page around the pill, not on the pill.
 - **Anatomy, left to right:**

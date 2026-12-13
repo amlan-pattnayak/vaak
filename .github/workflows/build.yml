@@ -167,6 +167,8 @@ jobs:
 
       - name: Build vaak-settings.exe (Tauri v2 release)
         working-directory: apps/vaak-settings/src-tauri
+        env:
+          VAAK_VERSION: 0.1.0-alpha.1
         run: cargo build --release --bin vaak-settings
 
       - name: Upload vaak-settings.exe

@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod updater;
+
 use std::env;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -1836,11 +1838,48 @@ struct AboutInfo {
 fn get_about() -> AboutInfo {
     let root = config_root();
     AboutInfo {
-        version: env!("CARGO_PKG_VERSION").to_string(),
-        build: "alpha-alpha".to_string(),
+        version: updater::current_app_version(),
+        build: "alpha".to_string(),
         config_dir: root.display().to_string(),
         log_dir: root.join("logs").display().to_string(),
     }
+}
+
+#[tauri::command]
+fn open_folder(path: String) -> Result<(), String> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return Err("Folder path is empty.".to_string());
+    }
+    let root = config_root();
+    let target = PathBuf::from(trimmed);
+
+    // Ensure vaak's own config/logs directory exists before opening so Explorer lands inside it.
+    if target == root || target == root.join("logs") || target.starts_with(&root) {
+        let _ = std::fs::create_dir_all(&target);
+    }
+    if !target.exists() {
+        return Err(format!("Folder does not exist: {}", target.display()));
+    }
+
+    #[cfg(windows)]
+    {
+        Command::new("explorer.exe")
+            .arg(&target)
+            .spawn()
+            .map_err(|e| format!("Failed opening Explorer: {e}"))?;
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = target;
+        Ok(())
+    }
+}
+
+#[tauri::command]
+fn play_sound_preview() {
+    vaak_win32::sound::play(vaak_win32::sound::SoundCue::Start);
 }
 
 #[derive(Serialize)]
@@ -2136,6 +2175,12 @@ fn main() {
             record_pronunciation_sample,
             test_dictionary_sentence,
             get_about,
+            open_folder,
+            play_sound_preview,
+            updater::check_updates,
+            updater::download_update,
+            updater::apply_staged_update,
+            updater::open_external_url,
             get_checks,
             start_level_stream,
             stop_level_stream,

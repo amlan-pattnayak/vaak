@@ -30,12 +30,47 @@ export function Pager({ total, page, onPage, size = PAGE_SIZE, label }: { total:
   );
 }
 
-/** "Show 25 more · 40 older": the next batch of a newest-first list, below it. */
-export function ShowMore({ left, onMore, size = PAGE_SIZE, noun = "older" }: { left: number; onMore: () => void; size?: number; noun?: string }) {
-  if (left <= 0) return null;
+/** "Show 25 more · 40 older" / "Show less": batch reveal and collapse for a newest-first list. */
+export function ShowMore({
+  left,
+  onMore,
+  canShowLess = false,
+  onLess,
+  size = PAGE_SIZE,
+  noun = "older",
+}: {
+  left: number;
+  onMore: () => void;
+  canShowLess?: boolean;
+  onLess?: () => void;
+  size?: number;
+  noun?: string;
+}) {
+  const hasMore = left > 0;
+  const hasLess = Boolean(canShowLess && onLess);
+  if (!hasMore && !hasLess) return null;
+  if (hasMore && hasLess) {
+    return (
+      <div className="more-bar">
+        <button type="button" className="more-btn" onClick={onMore}>
+          Show {Math.min(size, left)} more<span className="more-btn-left">· {left} {noun}</span>
+        </button>
+        <button type="button" className="more-btn more-btn-less" onClick={onLess}>
+          Show less
+        </button>
+      </div>
+    );
+  }
+  if (hasMore) {
+    return (
+      <button type="button" className="more-btn" onClick={onMore}>
+        Show {Math.min(size, left)} more<span className="more-btn-left">· {left} {noun}</span>
+      </button>
+    );
+  }
   return (
-    <button type="button" className="more-btn" onClick={onMore}>
-      Show {Math.min(size, left)} more<span className="more-btn-left">· {left} {noun}</span>
+    <button type="button" className="more-btn" onClick={onLess}>
+      Show less<span className="more-btn-left">· first {size}</span>
     </button>
   );
 }

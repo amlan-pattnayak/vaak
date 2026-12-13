@@ -1,187 +1,231 @@
-# `vaak` — User Help & Feature Reference
+# vaak User Guide
 
-Welcome to **`vaak`** — your local-first voice dictation, voice-editing, and contextual command assistant for Windows 11, WSL2, and developer terminals.
+Welcome to **vaak**, your private, offline-first voice dictation, voice editing, and smart terminal assistant for Windows 11 and WSL2.
 
 ---
 
-## 1. Quick Start & Core Controls
+## 1. Installing & Updating
 
-### Hotkeys (fixed for now — only the double-tap window can be changed)
+### First-Time Setup
+1. Download **`vaak-setup-x64.exe`** from [GitHub Releases](https://github.com/amlan-pattnayak/vaak/releases) and run it.
+2. Pick your install folder (or keep the default) and let the installer place `vaak`, add your Start Menu shortcut, and launch the **First-Run Welcome**.
+3. Follow the 2-step welcome guide:
+   - **Step 1:** Downloads your starter speech model while showing quick tips on hotkeys, modes, and the dictionary.
+   - **Step 2:** Lets you pick your microphone and try a live test dictation right inside the window.
 
-| Action | Default Hotkey | What It Does |
+### Updating vaak
+You do not need to manually download installers for future updates:
+- Open **Settings → About** and click **Check for updates** (or click the update banner in the bottom-left sidebar whenever a new version is available).
+- Click **Install update** to download and launch the new installer while preserving your settings, dictionary, modes, and history.
+- View full release notes for past and current versions under **Settings → About → Release history**.
+
+---
+
+## 2. Quick Start & Core Controls
+
+### Hotkeys
+
+| Action | Shortcut | What It Does |
 | :--- | :--- | :--- |
-| **Push-to-talk dictation** | Hold **`Right Alt`** | Records while held; releases to transcribe and paste into your focused app or terminal. |
+| **Push-to-talk dictation** | Hold **`Right Alt`** | Records while held; release to transcribe and paste into your active app or terminal. |
 | **Hands-free dictation** | Double-tap **`Right Alt`** | Starts continuous recording; tap `Right Alt` again to stop and paste. |
-| **Structured Agent Prompt** | Hold **`Right Alt + Shift`** | Runs the LLM in **Structured Prompt** mode (`agent-structured`) to turn rambling thoughts into a crisp, structured prompt for coding agents. |
-| **Cancel recording** | Press **`Esc`** | Immediately discards the current recording without pasting anything. Pausing vaak while it is listening does the same. |
-| **Quick Jump (in Settings)** | **`Ctrl + K`** | Opens the command palette inside `vaak-settings` to jump to any page or setting. |
+| **Structured Prompt** | Hold **`Right Alt + Shift`** | Turns rambling speech into a clean, structured prompt (`STRUCTURED` mode). |
+| **Cancel recording** | Press **`Esc`** | Discards the current recording immediately without pasting. Pausing vaak while listening does the same. |
+| **Quick Jump (in Settings)** | **`Ctrl + K`** | Opens the search palette inside Settings to jump to any page or option. |
 | **Toggle Sidebar (in Settings)** | **`Ctrl + B`** | Collapses or expands the Settings sidebar into a compact icon rail. |
 
-> **Right Alt and pausing:** while vaak is running, Right Alt is reserved for dictation, so it never opens app menus. **Pause vaak** (tray or Settings → Home) to give Right Alt back to Windows — needed for AltGr characters (`@`, `{`, `€`) on German, Polish and similar keyboard layouts. Idle sleep is not a pause: Right Alt still wakes vaak.
+> **Right Alt and international keyboards (AltGr):** While vaak is active, `Right Alt` is reserved for dictation so it never opens app menus. Use **Pause vaak** (in the system tray or **Settings → Home**) whenever you need `Right Alt` back for AltGr characters (`@`, `{`, `€`). Idle GPU sleep is not a pause: `Right Alt` still wakes vaak automatically.
 
 ### Understanding the Floating Pill
-The floating pill never steals focus from your active window. From left to right:
-1. **Status lamp:** Grey = warming up · Red = listening · Green check = pasted/done · Triangle = warning.
-2. **Audio level meter:** Live microphone level with peak hold.
-3. **State text:** `Listening`, `Writing`, `Pasted`, or warning message.
-4. **Target badge:** Shows where your text will land — e.g., `WSL · herdr · agy`, `WSL · tmux · claude`, `WSL · zellij · nvim`, `Win · rex`, `Win · chrome`, or an active plugin label like `YouTube`.
-5. **Mode badge:** Active mode (`PROSE`, `AGENT`, `STRUCTURED`, `SHELL`, `RAW`). Turns **amber** only when a cloud provider (Groq) is active.
+The floating pill never steals focus from the app you are working in. From left to right:
+1. **Status lamp:** Grey = warming up · Red = listening · Green check = pasted/done · Triangle = warning. (An amber ring appears around the live dot when a cloud model is active.)
+2. **Audio level meter:** Live microphone meter with peak hold (turns into a subtle sweep bar while transcribing or writing).
+3. **State label:** `Listening`, `Writing`, `Pasted · N words`, or a short status notice.
+4. **Target badge:** Shows where your text will land, such as `Chrome`, `Notepad`, `PowerShell`, `WSL · herdr · agy`, `WSL · tmux · claude`, or `WSL · nvim`.
+5. **Mode badge:** Active mode (`PROSE`, `AGENT`, `STRUCTURED`, `SHELL`, `RAW`), plus an amber **`Cloud`** badge whenever a cloud speech or AI provider is active.
+
+You can switch between **Tally Light Ceramic** and **Tally Dark Ceramic** pills independently of your Settings window theme under **Settings → Appearance**, and toggle subtle start/stop audio chimes under **Settings → Input**.
 
 ---
 
-## 2. Everyday Dictation vs. On-Demand AI
+## 3. Everyday Dictation vs. On-Demand AI
 
-By default, `vaak` **decouples everyday dictation from AI rewriting** for maximum speed and faithfulness:
+By default, vaak separates everyday dictation from AI rewriting so dictation stays instant and faithful to your words:
 
-- **Everyday Dictation (`Right Alt`):** Uses **pure Whisper + your Tier-0 Dictionary** (~450 ms). It strips filler words (`um`, `uh`, `er`, `hmm`) and applies your exact dictionary spellings without an LLM paraphrasing or dropping words.
-- **On-Demand AI Actions:** Automatically use your configured Clean-up model (local `Qwen3-1.7B` or optional Groq BYOK) only when you explicitly ask for them:
+- **Everyday Dictation (`Right Alt`):** Runs pure Speech-to-Text plus your personal Dictionary (~450 ms on GPU, zero AI drift). Filler words (`um`, `uh`, `er`, `hmm`) are removed automatically and your custom spellings are applied without an AI paraphrasing you.
+- **On-Demand AI Actions:** Automatically call your configured Clean-up model (local **This PC** or opt-in **Cloud**) only when you explicitly invoke them:
   - **Selection Voice Editing** (*"make this concise"*, *"fix grammar"*, *"make this formal"*, *"explain this"*, etc.)
   - **Structured Prompt** (`Right Alt + Shift`)
-  - **Shell Translation** (`shell-translate` mode in bare shells)
-- **Opt-in Everyday Cleanup:** If you *want* the LLM to rewrite everyday dictation too, enable **Also rewrite everyday dictation** in **Settings → Models**.
+  - **Shell Translation** (`SHELL` mode in PowerShell, `cmd.exe`, or bare WSL shells)
+- **Opt-in Everyday Cleanup:** If you want your AI model to polish everyday dictation as well, turn on **Also rewrite everyday dictation** under **Settings → Models**.
 
 ---
 
-## 3. Selection Voice Editing (Any App Except Terminals)
+## 4. Speech-to-Text & AI Models
 
-Highlight any text in Notepad, Chrome, VS Code, Slack, Word, or your editor, hold **`Right Alt`**, and speak one of these commands. Capitals and the punctuation Whisper adds don't matter. When said on its own, a command still works if Whisper writes *made* for *make* ("Made this concise."), *fixed* for *fix* or *summarise* for *summarize*.
+### Speech-to-Text Models
+You can **download, switch, and delete** local speech models with one click directly in **Settings → Models**:
+
+| Model | Engine | Best For |
+| :--- | :--- | :--- |
+| **Whisper large-v3 turbo** | Local GPU (or CPU) | Highest accuracy across 99+ languages (~0.35–0.88 s on NVIDIA GPU) |
+| **NVIDIA Parakeet v3** | Local CPU (INT8 ONNX) | Fast dictation on any PC without using VRAM; 25 European languages |
+| **AI4Bharat IndicConformer 600M** | Local CPU (INT8 ONNX) | All 22 official Indian languages (Hindi, Bengali, Tamil, Telugu, Marathi, Kannada, Odia, Gujarati, Punjabi, Malayalam, etc.) |
+| **FunASR SenseVoice Small** | Local CPU (INT8 ONNX) | Ultra-fast Chinese, English, Japanese, and Korean |
+
+Optional **Cloud Speech-to-Text** providers are also supported (BYOK): **Sarvam AI** (`saaras:v4`), **ElevenLabs** (`scribe_v2`), **Groq**, **OpenAI**, **Hugging Face Router**, **Mistral Voxtral**, **Fireworks**, and **Together**.
+
+### AI Clean-up & Transform Models
+- **Off:** Everyday dictation still works at full speed; AI-powered transforms (`SHELL`, `STRUCTURED`, Selection Editing) will remind you to pick a model.
+- **This PC:** Use the bundled local `Qwen3-1.7B` model or point to a local **Ollama** server (`http://localhost:11434`).
+- **Cloud (BYOK):** Connect **OpenRouter**, **Cloudflare AI Gateway**, **Groq**, **OpenAI**, **Google Gemini**, **Anthropic**, **Ollama Cloud**, or any custom OpenAI-compatible provider.
+
+> **Screen-share safe API keys:** All API keys live on their own sub-page (**Settings → Models → Providers & API keys** or **Settings → Privacy & cloud**). Once saved, keys are stored in **Windows Credential Manager** (never written to `config.toml`) and displayed only in masked format (first/last few characters) so you can verify which key is active without exposing it on screen.
+
+---
+
+## 5. Selection Voice Editing (Any App Except Terminals)
+
+Highlight text in Notepad, Chrome, VS Code, Slack, Word, or any regular app, hold **`Right Alt`**, and speak a command. Capitalization and punctuation do not matter.
 
 | Command | Spoken Triggers | Behavior |
 | :--- | :--- | :--- |
 | **Fix Grammar** | `"fix grammar"`, `"fix spelling"`, `"proofread this"`, `"proofread"` | Fixes grammar, spelling, and punctuation and **replaces** your selection in place. |
-| **Make Concise** | `"make this concise"`, `"shorten this"`, `"make this shorter"` | Tightens the selected text while keeping every key fact and **replaces** it in place. |
-| **Make Formal** | `"make this formal"`, `"make this more formal"`, `"make this professional"` | Rewrites in a clear, polite, professional tone and **replaces** it in place. |
-| **Rewrite Selection** | `"rewrite this <instruction>"`, `"rewrite <instruction>"` | Rewrites your selection following your spoken instruction (e.g., *"rewrite this as bullet points"*). |
-| **Transform Selection** | `"turn this into <format>"`, `"convert this to <format>"`, `"translate this to <lang>"` | Transforms or translates your selection (e.g., *"turn this into a JSON object"*, *"translate this to Hindi"*). |
-| **Explain / Summarize** | `"explain this"`, `"what does this mean"`, `"summarize this"` | Copies the explanation to your clipboard **and** opens a frameless, draggable always-on-top **Explain popup** with a one-click **Copy** button (`Esc` to close). |
+| **Make Concise** | `"make this concise"`, `"shorten this"`, `"make this shorter"` | Tightens the text while keeping every key fact and **replaces** your selection. |
+| **Make Formal** | `"make this formal"`, `"make this more formal"`, `"make this professional"` | Rewrites in a clear, polite, professional tone and **replaces** your selection. |
+| **Rewrite Selection** | `"rewrite this <instruction>"`, `"rewrite <instruction>"` | Rewrites your selection following your instruction (e.g., *"rewrite this as bullet points"*). |
+| **Transform Selection** | `"turn this into <format>"`, `"convert this to <format>"`, `"translate this to <lang>"` | Converts or translates your selection (e.g., *"turn this into a JSON object"*, *"translate this to Hindi"*). |
+| **Explain / Summarize** | `"explain this"`, `"what does this mean"`, `"summarize this"` | Copies the explanation to your clipboard and opens a floating **Explain popup** with a one-click **Copy** button (`Esc` to close). |
 
-> **Requirement:** Selection Voice Editing uses your Clean-up model. Make sure **Clean-up** is enabled (Local or Groq) under **Settings → Models**.
->
-> **Only with a selection:** if nothing is selected, the words are pasted as ordinary dictation, so a sentence like *"Explain this function to me"* still lands where you're typing.
->
-> **Not in terminals:** copying a selection means pressing `Ctrl+C`, which interrupts the program running in a terminal. While a terminal (Rex, Windows Terminal, WezTerm, …) is focused, these commands are pasted as ordinary dictation instead.
+> **Notes:**
+> - Selection Voice Editing requires a Clean-up model (**This PC** or **Cloud**) enabled under **Settings → Models**.
+> - If nothing is selected, your words paste as ordinary dictation.
+> - Inside terminals (`Rex`, `Windows Terminal`, `WezTerm`, PowerShell), selection editing is intentionally disabled because reading a selection sends `Ctrl+C`, which would interrupt a running terminal process.
 
 ---
 
-## 4. Contextual Voice Actions (Plugin Packs)
+## 6. Contextual Voice Actions (Plugin Packs)
 
-`vaak` ships with **8 declarative TOML plugin packs** stored in `%APPDATA%\vaak\plugins\`. You can enable/disable any pack live in **Settings → Modes → Voice actions (Plugins)**, or edit/add your own `.toml` files.
+vaak ships with **8 declarative TOML plugin packs** in `%APPDATA%\vaak\plugins\`. Toggle any pack live under **Settings → Modes → Voice actions**, or customize the `.toml` files directly.
 
-> **Focus safety:** App shortcuts (like YouTube's `k` or `/`) automatically **stay out of your way** whenever your cursor is inside a text box (like a YouTube comment or search field), so normal dictation always works safely.
+> **Focus safety:** Single-key shortcuts (like YouTube's `k` or `/`) automatically stand down whenever your cursor is inside a text box (such as a comment or search field), so normal dictation always works safely.
 
-### Global Launcher, Media & Snippets (`zz-global.toml` — works anywhere; in terminals, use the two-word forms)
-- `"youtube <query>"` / `"search youtube <query>"` — Opens YouTube search in your browser.
-- `"google <query>"` / `"search google <query>"` — Opens Google search.
-- `"perplexity <query>"` / `"ask perplexity <query>"` — Asks Perplexity.
-- *In terminals*, the one-word starts (`"youtube …"`, `"google …"`, `"perplexity …"`) are pasted as ordinary dictation, because they begin normal sentences far more often than commands. Say `"search youtube …"`, `"search google …"` or `"ask perplexity …"` instead.
-- `"github search <query>"` — Searches GitHub.
-- `"docs rs <crate>"` / `"rust docs <crate>"` — Searches docs.rs.
-- `"pause music"` / `"resume music"` / `"play music"` — Media Play/Pause.
-- `"next track"` / `"skip track"` — Next media track.
-- `"mute audio"` / `"unmute audio"` — Toggles system audio mute.
-- `"insert todo <text>"` / `"add todo <text>"` — Pastes `TODO(YYYY-MM-DD): <text>` (works inside editors!). "to-do", "to do" and commas are fine: *"Insert, to do, test the card."*
+### Global Launcher, Media & Snippets (`zz-global.toml`)
+- `"youtube <query>"` / `"search youtube <query>"`: Opens YouTube search in your browser.
+- `"google <query>"` / `"search google <query>"`: Opens Google search.
+- `"perplexity <query>"` / `"ask perplexity <query>"`: Asks Perplexity.
+- *Tip for terminals:* One-word triggers (`"youtube …"`, `"google …"`, `"perplexity …"`) paste as normal text in terminals; use the two-word forms (`"search youtube …"`, `"search google …"`, `"ask perplexity …"`) there.
+- `"github search <query>"`: Searches GitHub.
+- `"docs rs <crate>"` / `"rust docs <crate>"`: Searches docs.rs.
+- `"pause music"` / `"resume music"` / `"play music"`: Media Play/Pause.
+- `"next track"` / `"skip track"`: Next media track.
+- `"mute audio"` / `"unmute audio"`: Toggles system audio mute.
+- `"insert todo <text>"` / `"add todo <text>"`: Pastes `TODO(YYYY-MM-DD): <text>` right inside your editor.
 
-### YouTube (`youtube.toml` — active when a browser tab title contains `YouTube`)
-- `"search <query>"` / `"search for <query>"` / `"find <query>"` — Focuses YouTube search, pastes query, and presses Enter.
-- `"pause"` / `"play"` / `"resume"` / `"pause video"` / `"play video"` — Toggles playback (`k`).
-- `"mute"` / `"unmute"` / `"mute video"` — Toggles mute (`m`).
-- `"fullscreen"` / `"full screen"` / `"exit fullscreen"` — Toggles fullscreen (`f`).
-- `"captions"` / `"subtitles"` / `"toggle captions"` — Toggles captions (`c`).
-- `"theater"` / `"theater mode"` — Toggles theater mode (`t`).
+### YouTube (`youtube.toml`)
+- `"search <query>"` / `"search for <query>"` / `"find <query>"`: Focuses YouTube search and searches.
+- `"pause"` / `"play"` / `"resume"` / `"pause video"` / `"play video"`: Toggles playback (`k`).
+- `"mute"` / `"unmute"` / `"mute video"`: Toggles mute (`m`).
+- `"fullscreen"` / `"full screen"` / `"exit fullscreen"`: Toggles fullscreen (`f`).
+- `"captions"` / `"subtitles"` / `"toggle captions"`: Toggles captions (`c`).
+- `"theater"` / `"theater mode"`: Toggles theater mode (`t`).
 
-### GitHub (`github.toml` — browser tab title contains `GitHub`)
-- `"search <query>"` / `"search github <query>"` / `"find <query>"` — Searches GitHub (`/`).
-- `"jump to <query>"` / `"go to <query>"` / `"command <query>"` — Opens GitHub Command Palette (`Ctrl+K`).
-- `"find file <name>"` / `"open file <name>"` — Opens GitHub file finder (`t`).
-- `"new issue <title>"` / `"create issue <title>"` — Opens new issue form (`c`).
+### GitHub (`github.toml`)
+- `"search <query>"` / `"search github <query>"` / `"find <query>"`: Searches GitHub (`/`).
+- `"jump to <query>"` / `"go to <query>"` / `"command <query>"`: Opens GitHub Command Palette (`Ctrl+K`).
+- `"find file <name>"` / `"open file <name>"`: Opens GitHub file finder (`t`).
+- `"new issue <title>"` / `"create issue <title>"`: Opens new issue form (`c`).
 
-### Gmail (`gmail.toml` — browser tab title contains `Gmail` or `Mail`)
-- `"search mail <query>"` / `"search <query>"` / `"find mail <query>"` — Searches mail (`/`).
-- `"compose <text>"` / `"new email <text>"` — Opens compose window (`c`).
-- `"reply <text>"` — Starts a reply (`r`).
+### Gmail (`gmail.toml`)
+- `"search mail <query>"` / `"search <query>"` / `"find mail <query>"`: Searches mail (`/`).
+- `"compose <text>"` / `"new email <text>"`: Starts a new email (`c`).
+- `"reply <text>"`: Starts a reply (`r`).
 
 ### Slack & Discord (`slack-discord.toml`)
-- `"jump to <channel/person>"` / `"switch to <name>"` / `"dm <name>"` / `"open channel <name>"` — Opens Quick Switcher (`Ctrl+K`) and jumps.
-- `"search <query>"` / `"find messages <query>"` — Searches messages (`Ctrl+G`).
+- `"jump to <channel/person>"` / `"switch to <name>"` / `"dm <name>"` / `"open channel <name>"`: Opens Quick Switcher (`Ctrl+K`).
+- `"search <query>"` / `"find messages <query>"`: Searches messages (`Ctrl+G`).
 
-### VS Code & Cursor (`vscode.toml` — works even while editing code)
-- `"open file <name>"` / `"go to file <name>"` — Quick Open (`Ctrl+P`).
-- `"run command <name>"` / `"command palette <name>"` — Command Palette (`Ctrl+Shift+P`).
-- `"search workspace <query>"` / `"grep workspace <query>"` — Workspace Search (`Ctrl+Shift+F`).
+### VS Code & Cursor (`vscode.toml`)
+- `"open file <name>"` / `"go to file <name>"`: Quick Open (`Ctrl+P`).
+- `"run command <name>"` / `"command palette <name>"`: Command Palette (`Ctrl+Shift+P`).
+- `"search workspace <query>"` / `"grep workspace <query>"`: Workspace Search (`Ctrl+Shift+F`).
 
 ### Spotify (`spotify.toml`)
-- `"search <query>"` / `"find song <query>"` / `"play track <query>"` — Opens Spotify Search (`Ctrl+K`).
-- `"pause"` / `"play"` / `"resume"` — Toggles playback (`Space`).
+- `"search <query>"` / `"find song <query>"` / `"play track <query>"`: Opens Spotify Search (`Ctrl+K`).
+- `"pause"` / `"play"` / `"resume"`: Toggles playback (`Space`).
 
 ---
 
-## 5. Voice-Calibrated Dictionary (**Settings → Dictionary**)
+## 7. Voice-Calibrated Dictionary
 
-Teach `vaak` local place names (e.g. *Koramangala*), personal names, or technical tools (*herdr*, *tmux*, *WezTerm*, *gRPC*) so Whisper and Tier-0 get them right every time with **zero LLM latency**:
+Teach vaak local place names (such as *Koramangala* or *Bengaluru*), personal names, or technical terms (`herdr`, `tmux`, `WezTerm`, `gRPC`) so they come out right every time with zero AI latency:
 
-1. **Add & Teach:** Type a word in the top **Add a word** bar and click **Add & teach** (or click **Add** to add it without recording).
-2. **Record 1–3 Voice Samples:** Say the word at your normal pace — `vaak` automatically detects when you stop speaking, listens unprimed, and saves whatever Whisper misheard (e.g. `kora mangla`, `koro mangla`) as an automatic fix right under that word's row.
-3. **Manage Everything in One Row:** Click any word under **Your words** to expand it, record additional samples, remove a mishearing chip, or type a manual mishearing (`+ Add mishearing and press Enter`).
-4. **Verify Live:** Click **Test sentence** in the top bar and speak a normal sentence using your word — `vaak` immediately displays **Whisper heard → vaak wrote ✓** so you know your rules work before leaving the page.
+1. **Add & Teach:** Type a word in **Add a word** and click **Add & teach** (or **Add** to add without recording).
+2. **Record 1–3 Voice Samples:** Say the word normally. vaak automatically detects when you stop speaking and saves whatever the speech engine misheard as an automatic correction right under that word.
+3. **Manage Inline:** Click any word under **Your words** to record more samples, delete a mishearing chip, or type a manual mishearing (`+ Add mishearing` and press Enter).
+4. **Verify Live:** Click **Test sentence** and speak a normal sentence containing your word. vaak displays **Heard → vaak wrote ✓** immediately.
 
-> Matching is **single-pass, longest-match-first**, case-insensitive, and treats spaces and hyphens interchangeably (`kora mangala` matches `kora-mangala`).
+> Matching is single-pass, longest-match-first, case-insensitive, and treats spaces and hyphens interchangeably (`kora mangala` matches `kora-mangala`).
 
 ---
 
-## 6. Modes & Multi-Terminal / WSL2 Awareness (**Settings → Modes**)
+## 8. Modes & Multi-Terminal / WSL2 Awareness
 
-`vaak` automatically picks a mode based on what is focused, in strict priority order:
-1. **`Right Alt + Shift` (Override):** `Structured Prompt` (`agent-structured`)
-2. **Terminal / Multiplexer Tool:** Active tool inside `herdr`, `tmux`, `zellij`, or direct WSL2 shell (`claude`, `codex`, `herdr`, `agy`, `aider`, `opencode`, `gemini`, `amp`, `goose` → `AGENT`; `zsh`/`bash`/`fish` → `SHELL`)
-3. **Windows App:** Matches configured `.exe` names
-4. **Default:** `Prose` (`prose`)
+vaak selects a mode automatically in strict priority order:
+1. **`Right Alt + Shift` (Override):** `Structured Prompt` (`STRUCTURED`)
+2. **Terminal / Multiplexer Tool:** Active program inside `herdr`, `tmux`, `Zellij`, or direct shell:
+   - Coding agents (`claude`, `codex`, `herdr`, `agy`, `aider`, `opencode`, `gemini`, `amp`, `goose`) → **`AGENT`**
+   - Bare shells (`bash`, `zsh`, `fish`, `pwsh`, `powershell`, `cmd`) → **`SHELL`** (automatically adapts syntax to PowerShell, `cmd.exe`, or Linux `bash`/`zsh`!)
+3. **Windows App:** Matches configured `.exe` names (including standalone `powershell.exe`, `pwsh.exe`, and `cmd.exe` → **`SHELL`**)
+4. **Fallback:** `Prose` (`PROSE`)
 
-### Supported Terminals & Multiplexers
+Want step-by-step spoken prompts to try out every mode and voice action? See the [Modes & Voice Actions Test Guide](modes-test-guide.md).
+
+### Supported Terminals & WSL2 Bridge
 - **Windows Terminals:** `Rex`, `Ghostty`, `WezTerm`, `Windows Terminal` (`wt.exe`), `Alacritty`, `Kitty`, `Rio`, `Warp`, `Tabby`, `Hyper`, `MinTTY`, `ConEmu`, `Cmder`.
-- **WSL2 / Linux Multiplexers (via `vaak-bridge`):**
-  - **`herdr`:** Native `herdr pane current` detection (`WSL · herdr · agy`, `WSL · herdr · claude`) + live git filename priming.
-  - **`tmux`:** Active pane + leaf process + git filename priming + bracketed `tmux paste-buffer -p`.
-  - **`zellij`:** Active session detection + `zellij action write-chars`.
-  - **Neovim:** Direct MessagePack-RPC injection (`nvim_paste` in Insert mode, atomic single-`u` `nvim_put` in Normal mode).
-  - **Split-Pane Awareness:** If a terminal like Rex has a WSL pane on one side and a Windows PowerShell pane on the other, `vaak` detects the Windows shell title and cleanly switches between `WSL · herdr · agy` and `Win · rex`.
+- **WSL2 Integration (optional `vaak-bridge`):** Copy the static Linux `vaak-bridge` binary into `~/.local/bin/vaak-bridge` inside your WSL2 distro and run `chmod +x ~/.local/bin/vaak-bridge`. This unlocks:
+  - **`herdr`**, **`tmux`**, and **`Zellij`** active pane and running tool detection, plus live git filename priming.
+  - **Neovim** direct MessagePack-RPC insertion (`nvim_paste` in Insert mode, single-undo `nvim_put` in Normal mode).
+  - **Split-pane awareness** when a Windows terminal has a WSL pane next to a Windows PowerShell pane.
 
 ---
 
-## 7. Settings Pages Overview
+## 9. Settings Pages at a Glance
 
 | Page | What You Can Do |
 | :--- | :--- |
-| **Home** | Live dictation test box with sample prompts, active pipeline strip (`Speech · Clean-up · Dictionary`), quick start/pause, and any setup issues. |
-| **History** | Searchable log of recent dictations with app/mode filters, expandable full text, **Copy**, and **Play** (transcribes the saved clip again in its original mode and copies the result, without pasting into Settings itself; the pill says *"Copied — press Ctrl+V where you want it"*). |
-| **Modes** | Inspect and edit built-in modes, create custom modes, configure app/terminal routing, and toggle **Voice actions (Plugins)**. |
-| **Dictionary** | Unified **Your words** list with 1–3 sample voice calibration, inline mishearing chips, and live **Test sentence** verification. |
-| **Input** | Choose microphone with live level meter, adjust the double-tap window, toggle **Dictate and send** — presses Enter after every successful paste, in any app or terminal (never in `SHELL` mode). The hotkeys are shown but can't be changed yet: vaak always uses Right Alt, Shift and Esc. |
-| **Models** | View active stack & GPU memory usage, switch Speech/Clean-up providers, toggle **Also rewrite everyday dictation**, and tune idle GPU unload timeout. |
-| **Privacy & cloud** | Switch between 100% local and opt-in Groq BYOK (API key stored securely in **Windows Credential Manager**, never in `config.toml`), configure history & audio ring-buffer retention, or clear history. |
-| **Appearance** | Preview the live Tally pill, choose top/bottom edge placement, toggle app/mode badges, and switch Light / Dark / Auto theme. |
-| **Diagnostics** | Step-by-step live health sweep (daemon, mic, GPU, speech server, clean-up server, WSL bridge, dictionary), restart speech engine, and open config/log folders. |
+| **Home** | Live test dictation box with sample prompts, active pipeline controls (Microphone, Speech to text, Clean-up), GPU/RAM meter, and quick pause/resume. |
+| **History** | Searchable dictation log with app/mode filters, expandable full text, **Show more / Show less**, **Copy** (with instant confirmation), and **Play** (re-transcribes saved audio and copies the result). |
+| **Modes** | Inspect and edit built-in modes, create custom modes, configure app/terminal rules, and toggle **Voice actions (Plugins)**. |
+| **Dictionary** | Unified **Your words** list with 1–3 voice samples, inline mishearing chips, and live **Test sentence** check. |
+| **Input** | Select microphone with live level meter, tune the double-tap window, toggle **Listening sound cues**, and toggle **Dictate and send** (presses Enter after pasting; never auto-sends in `SHELL` mode). |
+| **Models** | View active stack and memory usage, download/switch/delete local Speech-to-Text models, pick local or cloud Clean-up models, tune idle GPU sleep, and open the **Providers & API keys** sub-page. |
+| **Privacy & cloud** | Manage local-only vs. cloud routing, jump to screen-share-safe API keys, configure history & audio ring-buffer retention, or clear history. |
+| **Appearance** | Preview the live floating pill, choose **Tally Light Ceramic** or **Tally Dark Ceramic** pill independently of Settings Light/Dark/Auto theme, pick top/bottom placement, and toggle badges. |
+| **Diagnostics** | Live health check (daemon, mic, GPU, speech server, clean-up server, WSL bridge, dictionary), restart speech engine, and open config or log folders directly in Explorer. |
+| **Help & guide** | Built-in quick reference for shortcuts, modes, selection editing, and troubleshooting. |
+| **About** | Current version, **Check for updates** & one-click install, and full **Release history**. |
 
 ---
 
-## 8. File Locations & Troubleshooting
+## 10. File Locations & Troubleshooting
 
-### Where `vaak` Stores Files
-- **Windows Config, Models, Plugins & Logs:** `%APPDATA%\vaak\` (`C:\Users\<you>\AppData\Roaming\vaak\`)
-  - `config.toml` — General, hotkey, audio, STT, LLM, and HUD settings (of the `[hotkeys]` keys, only `double_tap_ms` takes effect today; `Right Alt`, `Shift` and `Esc` are fixed and `primary`, `structured_modifier` and `cancel_key` are ignored)
-  - `dictionary.toml` — `[whisper_prime]` terms and `[phonetic_map]` rules
-  - `modes/*.toml` — Mode profiles
-  - `plugins/*.toml` — Declarative voice action packs
-  - `logs\daemon.log` — Live daemon output & latency timings
-- **WSL2 Bridge Binary:** `~/.local/bin/vaak-bridge` (preferred) or `/usr/local/bin/vaak-bridge`
+### Where vaak Stores Files
+- **Config, Models, Plugins & Logs:** `%APPDATA%\vaak\` (`C:\Users\<you>\AppData\Roaming\vaak\`)
+  - `config.toml`: General, audio, speech-to-text, clean-up, provider, and pill settings
+  - `dictionary.toml`: Custom terms (`[whisper_prime]`) and mishearing fixes (`[phonetic_map]`)
+  - `modes/*.toml`: Built-in and custom mode profiles
+  - `plugins/*.toml`: Declarative voice action packs
+  - `logs\daemon.log`: Live daemon log and latency timings
+- **API Keys:** Stored securely in **Windows Credential Manager** (never in plaintext files).
+- **Optional WSL2 Bridge:** `~/.local/bin/vaak-bridge` inside your WSL2 distro.
 
 ### Common Troubleshooting
-- **Pill shows `Not ready` or takes a moment on first dictation after being idle:** `vaak` automatically unloads GPU sidecars after `idle_unload_minutes` (default 15 min) to free VRAM; your next dictation wakes `whisper-server` automatically (~1–2 s), then subsequent dictations return to ~450 ms.
-- **Selection editing (*"make this concise"*, *"explain this"*) pasted the words instead of editing:** Nothing was selected, or a terminal was focused; select the text in a normal app and try again.
-- **A plugin pack stopped working after you edited its file:** the file probably has a TOML error. vaak skips that one file and keeps the other packs; `vaak doctor` and `daemon.log` name it (`[Plugin] skipped: …`).
-- **Pill says *"Window changed — copied to clipboard"*:** You switched to another window while vaak was still listening or transcribing, so it didn't paste into the wrong app. Go back where you meant to type and press `Ctrl+V` (`Ctrl+Shift+V` in a terminal). The text is also in History.
-- **Pill says *"Window changed — nothing edited"*:** You switched windows before vaak read your selection for an edit command such as "make this concise", so it edited nothing and pasted nothing. Go back, select the text and say the command again. The attempt is in History as *Not pasted*.
-- **Pill says *"Couldn't transform — pasted your words"*:** Structured Prompt or Shell Translation output failed vaak's sanity check (e.g. it dropped most of what you said or added things you didn't say), or the model was unavailable, so your words were pasted as spoken. The reason is in History and `daemon.log` (`[LLM] … output rejected (…)`). Shell Translation is marked as needing a strong model (`model_tier = "strong"`); with the bundled local model, check each command before you run it.
-- **Selection editing says clean-up is off:** Enable **Local** or **Groq** under **Settings → Models → Clean-up** (everyday dictation still stays pure Whisper unless you also enable *Also rewrite everyday dictation*).
-- **WSL bridge shows `Not set up`:** Copy the `vaak-bridge` Linux binary to `~/.local/bin/vaak-bridge` inside your default WSL distro and `chmod +x ~/.local/bin/vaak-bridge`, then restart `vaak`.
-- **Voice action didn't fire on YouTube/GitHub:** Check whether your cursor was inside a text box (UI Automation blocks non-editable shortcuts when `focus_editable = true` so you can dictate normally).
-- **UIPI / Elevated Window Warning:** Windows blocks unprivileged apps from sending keystrokes into Administrator windows; when that happens, `vaak` keeps your text safely on the clipboard so you can press `Ctrl+V` manually.
+- **First dictation after being idle takes ~1–2 seconds:** vaak unloads GPU models after `idle_unload_minutes` (default 15 min) to free graphics memory for other apps. Your next dictation wakes the engine automatically, and subsequent dictations return to ~450 ms.
+- **Selection editing (*"make this concise"*, *"explain this"*) pasted the spoken words instead:** Either nothing was selected, or a terminal window was focused. Select text in a normal app and try again.
+- **Selection editing or `SHELL` mode says Clean-up is off:** Enable **This PC** or **Cloud** under **Settings → Models → Clean-up** (everyday dictation remains pure speech-to-text unless you also turn on *Also rewrite everyday dictation*).
+- **Pill says *"Window changed, copied to clipboard"*:** You switched windows while vaak was still transcribing, so it avoided pasting into the wrong place. Return to your window and press `Ctrl+V` (`Ctrl+Shift+V` in a terminal).
+- **Pill says *"Couldn't transform, pasted your words"*:** The AI model was unavailable or returned an invalid output, so vaak fell back to your raw spoken words. Check History or `logs\daemon.log` for the exact reason.
+- **A plugin pack stopped working after editing its `.toml` file:** Check `logs\daemon.log` (`[Plugin] skipped: ...`) or run `vaak doctor` to see the syntax error; all other packs keep running.
+- **Admin / elevated window warning:** Windows blocks standard apps from pasting keystrokes into Administrator windows. When that happens, vaak copies your text to the clipboard so you can press `Ctrl+V` manually.
+- **Need to inspect logs quickly:** Open **Settings → Diagnostics** and click **Open log folder** or **Open config folder**.

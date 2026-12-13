@@ -118,6 +118,53 @@ pub fn is_transform_mode(mode: &ModeProfile) -> bool {
         || matches!(mode.id.as_str(), "agent-structured" | "shell-translate")
 }
 
+/// Identifies the active shell environment from `TargetContext` so `shell-translate` emits
+/// syntax for the exact shell the user has focused (WSL bash/zsh/fish vs Windows PowerShell/cmd).
+pub fn active_shell_hint(ctx: &TargetContext) -> &'static str {
+    if let Some(wsl) = &ctx.wsl {
+        if let Some(leaf) = wsl.leaf_command.as_deref() {
+            match leaf.trim().to_ascii_lowercase().as_str() {
+                "zsh" => return "zsh (Linux / WSL2)",
+                "bash" => return "bash (Linux / WSL2)",
+                "fish" => return "fish (Linux / WSL2)",
+                "nu" => return "nushell (Linux / WSL2)",
+                "sh" => return "POSIX sh (Linux / WSL2)",
+                "pwsh" => return "PowerShell (pwsh)",
+                _ => {}
+            }
+        }
+    }
+    let proc_lower = ctx.process_name.to_ascii_lowercase();
+    let title_lower = ctx.window_title.to_ascii_lowercase();
+    if proc_lower == "cmd.exe"
+        || title_lower.contains("cmd.exe")
+        || title_lower.contains("command prompt")
+    {
+        return "Windows Command Prompt (cmd.exe)";
+    }
+    if proc_lower == "powershell.exe"
+        || proc_lower == "pwsh.exe"
+        || is_windows_shell_title(&ctx.window_title)
+    {
+        return "Windows PowerShell";
+    }
+    "bash (Linux / WSL2) or PowerShell"
+}
+
+/// Returns the final system prompt sent for `mode` in `ctx`. For `shell-translate`, appends
+/// the detected active shell so the LLM never has to guess between bash and PowerShell.
+pub fn effective_mode_system_prompt(mode: &ModeProfile, ctx: &TargetContext) -> String {
+    if mode.id == "shell-translate" {
+        format!(
+            "{}\nActive shell: {}.",
+            mode.prompt.system.trim(),
+            active_shell_hint(ctx)
+        )
+    } else {
+        mode.prompt.system.clone()
+    }
+}
+
 pub fn listening_hud(cfg: &VaakConfig, ctx: &TargetContext, mode: &ModeProfile, rms: f32) -> HudState {
     HudState::Listening {
         target_badge: format_target_badge(ctx),
@@ -292,5 +339,71 @@ mod tests {
         assert!(!is_windows_shell_title("wsl /home/apatt/projects/Research_Project"));
         assert!(!is_windows_shell_title("agy --conversation=123"));
         assert!(!is_windows_shell_title("Rex"));
+    }
+
+    #[test]
+    fn active_shell_hint_and_prompt_adapt_to_wsl_and_windows_shells() {
+        use vaak_bridge_proto::WslContext;
+
+        let shell_mode: ModeProfile =
+            toml::from_str(include_str!("../../../defaults/modes/shell-translate.toml"))
+                .expect("valid shell-translate.toml");
+        assert!(shell_mode.never_auto_execute);
+        assert!(is_transform_mode(&shell_mode));
+
+        let wsl_zsh = TargetContext {
+            process_name: "WindowsTerminal.exe".into(),
+            wsl: Some(WslContext {
+                leaf_command: Some("zsh".into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert_eq!(active_shell_hint(&wsl_zsh), "zsh (Linux / WSL2)");
+        assert!(effective_mode_system_prompt(&shell_mode, &wsl_zsh)
+            .contains("Active shell: zsh (Linux / WSL2)."));
+
+        let win_ps = TargetContext {
+            process_name: "WindowsTerminal.exe".into(),
+            window_title: "Windows PowerShell".into(),
+            ..Default::default()
+        };
+        assert_eq!(active_shell_hint(&win_ps), "Windows PowerShell");
+        assert!(effective_mode_system_prompt(&shell_mode, &win_ps)
+            .contains("Active shell: Windows PowerShell."));
+
+        let win_cmd = TargetContext {
+            process_name: "cmd.exe".into(),
+            window_title: "Command Prompt".into(),
+            ..Default::default()
+        };
+        assert_eq!(active_shell_hint(&win_cmd), "Windows Command Prompt (cmd.exe)");
+
+        // Non-shell modes keep their system prompt untouched.
+        let prose_mode: ModeProfile =
+            toml::from_str(include_str!("../../../defaults/modes/prose.toml"))
+                .expect("valid prose.toml");
+        assert_eq!(
+            effective_mode_system_prompt(&prose_mode, &win_ps),
+            prose_mode.prompt.system
+        );
+    }
+
+    #[test]
+    fn raw_mode_always_skips_llm_while_keeping_tier0_dictionary() {
+        let mut cfg: VaakConfig =
+            toml::from_str(include_str!("../../../defaults/config.toml")).expect("default config");
+        cfg.llm.provider = "local".into();
+        cfg.llm.apply_to_dictation = true;
+        let mut dict = DictionaryConfig::default();
+        dict.phonetic_map.insert("vark".into(), "vaak".into());
+
+        let raw_mode: ModeProfile =
+            toml::from_str(include_str!("../../../defaults/modes/raw.toml")).expect("valid raw.toml");
+        let (text, run_llm) =
+            prepare_cleanup_stage("check vark status right now please", &cfg, &dict, &raw_mode)
+                .unwrap();
+        assert!(!run_llm, "raw mode (model_tier = none) must never invoke LLM");
+        assert!(text.contains("vaak"), "Tier 0 dictionary fixes still apply in raw mode");
     }
 }

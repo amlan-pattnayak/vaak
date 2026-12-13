@@ -1170,6 +1170,58 @@ pub fn resolve_mode<'a>(
     }
 
     let proc_lower = ctx.process_name.to_ascii_lowercase();
+    let is_standalone_win_shell =
+        matches!(proc_lower.as_str(), "powershell.exe" | "pwsh.exe" | "cmd.exe");
+    let is_win_shell_tab = ctx.kind == crate::ports::TargetKind::TerminalWsl
+        && ctx.wsl.is_none()
+        && crate::pipeline::is_windows_shell_title(&ctx.window_title);
+
+    // For a standalone Windows shell (powershell.exe / pwsh.exe / cmd.exe), honour any explicit
+    // process rule first (including user overrides or the updated default shell-translate.toml).
+    if is_standalone_win_shell {
+        if let Some(m) = modes.iter().find(|m| {
+            m.matcher
+                .processes
+                .iter()
+                .any(|p| p.eq_ignore_ascii_case(&proc_lower))
+        }) {
+            return Some(m);
+        }
+    }
+
+    // Native Windows PowerShell / cmd tab inside Windows Terminal, WezTerm, or Rex (or a
+    // standalone Windows shell whose on-disk shell-translate.toml predates Windows process rules):
+    // match shell pane commands before falling back to the terminal emulator's AGENT rule.
+    if is_win_shell_tab || is_standalone_win_shell {
+        let title_lower = ctx.window_title.to_ascii_lowercase();
+        let is_cmd = proc_lower == "cmd.exe"
+            || title_lower.contains("cmd.exe")
+            || title_lower.contains("command prompt");
+        let candidates: &[&str] = if is_cmd {
+            &["cmd"]
+        } else {
+            &["powershell", "pwsh"]
+        };
+        if let Some(m) = modes.iter().find(|m| {
+            m.matcher
+                .tmux_commands
+                .iter()
+                .any(|c| candidates.iter().any(|cand| c.eq_ignore_ascii_case(cand)))
+        }) {
+            return Some(m);
+        }
+        // Backwards compatibility for pre-existing `%APPDATA%\vaak\modes\shell-translate.toml`
+        // files that still have `tmux_commands = ["zsh", "bash", "fish"]`.
+        if let Some(m) = modes.iter().find(|m| {
+            m.id == "shell-translate"
+                && m.matcher.tmux_commands.iter().any(|c| {
+                    matches!(c.to_ascii_lowercase().as_str(), "bash" | "zsh" | "fish")
+                })
+        }) {
+            return Some(m);
+        }
+    }
+
     if let Some(m) = modes.iter().find(|m| {
         m.matcher
             .processes
@@ -1352,5 +1404,141 @@ mod tests {
         assert_eq!(gpu_cfg.stt.effective_local_engine(), LocalSttEngine::Whisper);
 
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn resolve_mode_covers_all_builtin_modes_wsl_and_windows_shells() {
+        use vaak_bridge_proto::WslContext;
+
+        let modes: Vec<ModeProfile> = DEFAULT_MODES
+            .iter()
+            .map(|(name, raw)| {
+                toml::from_str(raw).unwrap_or_else(|e| panic!("invalid {name}: {e}"))
+            })
+            .collect();
+
+        let pick = |ctx: &TargetContext, structured: bool, default_id: &str| -> String {
+            resolve_mode(&modes, default_id, ctx, structured)
+                .expect("should resolve a mode")
+                .id
+                .clone()
+        };
+
+        // 1. Shift+Right Alt override wins everywhere (Chrome, PowerShell, WSL bash).
+        let chrome = TargetContext {
+            process_name: "chrome.exe".into(),
+            window_title: "GitHub".into(),
+            ..Default::default()
+        };
+        assert_eq!(pick(&chrome, false, "prose"), "prose");
+        assert_eq!(pick(&chrome, true, "prose"), "agent-structured");
+
+        // 2. WSL bash / zsh / fish -> shell-translate.
+        for shell in ["zsh", "bash", "fish"] {
+            let wsl_shell = TargetContext {
+                process_name: "WindowsTerminal.exe".into(),
+                window_title: "Ubuntu".into(),
+                wsl: Some(WslContext {
+                    leaf_command: Some(shell.into()),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            assert_eq!(pick(&wsl_shell, false, "prose"), "shell-translate");
+            assert_eq!(pick(&wsl_shell, true, "prose"), "agent-structured");
+        }
+
+        // 3. WSL coding agents inside terminals -> agent-light.
+        for agent in ["claude", "codex", "agy", "herdr", "opencode"] {
+            let wsl_agent = TargetContext {
+                process_name: "wezterm-gui.exe".into(),
+                window_title: "wsl /home/apatt/projects/vaak".into(),
+                wsl: Some(WslContext {
+                    leaf_command: Some(agent.into()),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            assert_eq!(pick(&wsl_agent, false, "prose"), "agent-light");
+        }
+
+        // 4. Standalone Windows PowerShell / pwsh / cmd -> shell-translate.
+        for proc_name in ["powershell.exe", "pwsh.exe", "cmd.exe"] {
+            let win_shell = TargetContext {
+                process_name: proc_name.into(),
+                window_title: "Windows PowerShell".into(),
+                ..Default::default()
+            };
+            assert_eq!(pick(&win_shell, false, "prose"), "shell-translate");
+        }
+
+        // 5. PowerShell / Command Prompt tabs inside WindowsTerminal / Rex -> shell-translate
+        //    (beats the terminal emulator's agent-light process rule).
+        for title in [
+            "Windows PowerShell",
+            "pwsh - C:\\Users\\apatt",
+            "Command Prompt",
+        ] {
+            let wt_ps = TargetContext {
+                kind: crate::ports::TargetKind::TerminalWsl,
+                process_name: "WindowsTerminal.exe".into(),
+                window_title: title.into(),
+                wsl: None,
+                ..Default::default()
+            };
+            assert_eq!(
+                pick(&wt_ps, false, "prose"),
+                "shell-translate",
+                "title {title:?} inside WindowsTerminal should resolve to shell-translate"
+            );
+        }
+
+        // 5b. Non-terminal apps whose title mentions PowerShell or a Windows path must NOT route to shell-translate.
+        for (proc_name, title) in [
+            ("chrome.exe", "PowerShell Documentation - Google Chrome"),
+            ("msedge.exe", "pwsh commands - Microsoft Edge"),
+            ("notepad.exe", "C:\\Users\\apatt\\notes.txt - Notepad"),
+        ] {
+            let browser = TargetContext {
+                kind: crate::ports::TargetKind::WindowsNative,
+                process_name: proc_name.into(),
+                window_title: title.into(),
+                wsl: None,
+                ..Default::default()
+            };
+            assert_eq!(
+                pick(&browser, false, "prose"),
+                "prose",
+                "non-terminal {proc_name:?} titled {title:?} must not route to shell-translate"
+            );
+        }
+
+        // 6. Legacy on-disk shell-translate.toml (processes = [], tmux_commands = [zsh, bash, fish])
+        //    still resolves Windows PowerShell & PowerShell tabs to shell-translate.
+        let mut legacy_modes = modes.clone();
+        if let Some(sh) = legacy_modes.iter_mut().find(|m| m.id == "shell-translate") {
+            sh.matcher.processes.clear();
+            sh.matcher.tmux_commands = vec!["zsh".into(), "bash".into(), "fish".into()];
+        }
+        let legacy_ps = TargetContext {
+            process_name: "powershell.exe".into(),
+            window_title: "Windows PowerShell".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            resolve_mode(&legacy_modes, "prose", &legacy_ps, false)
+                .unwrap()
+                .id,
+            "shell-translate"
+        );
+
+        // 7. Unknown app falls back to default_mode (prose or raw).
+        let notepad = TargetContext {
+            process_name: "notepad.exe".into(),
+            window_title: "Untitled - Notepad".into(),
+            ..Default::default()
+        };
+        assert_eq!(pick(&notepad, false, "prose"), "prose");
+        assert_eq!(pick(&notepad, false, "raw"), "raw");
     }
 }

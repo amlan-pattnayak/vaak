@@ -1,48 +1,176 @@
-# vaak
+<div align="center">
+  <img src="docs/brand/dist/icon-128.png" alt="vaak logo" width="76" height="76" />
+  <h1>vaak</h1>
+  <p><strong>Private, offline speech-to-text, voice editing, and smart terminal commands for Windows 11.</strong></p>
 
-Developer-first, local-first voice dictation, voice editing, and contextual command layer built for **Windows 11 + WSL2** (`Rex`, `Ghostty`, `WezTerm`, `Windows Terminal`, `herdr`, `tmux`, `Zellij`, `Neovim`, CLI coding agents) alongside everyday Windows apps. The core logic (`vaak-core`) is OS-agnostic and tested on Linux, but the daemon that drives it is Windows-only today; Linux and macOS would need new adapters and a port of that orchestration.
+  <p>
+    <a href="https://github.com/amlan-pattnayak/vaak/releases"><img src="https://img.shields.io/badge/Windows%2011-x64-16171a?style=flat-square" alt="Windows 11 x64" /></a>
+    <img src="https://img.shields.io/badge/Local%20First-Offline%20Default-1b9a4e?style=flat-square" alt="Local First" />
+    <img src="https://img.shields.io/badge/License-MIT-4d4f57?style=flat-square" alt="MIT License" />
+  </p>
+
+  <p>
+    <a href="#quick-start">Quick Start</a> ·
+    <a href="#how-it-works">How It Works</a> ·
+    <a href="#speech--ai-models">Models</a> ·
+    <a href="#smart-modes--voice-actions">Modes &amp; Actions</a> ·
+    <a href="docs/HELP.md">User Guide</a>
+  </p>
+</div>
+
+<p align="center">
+  <img src="docs/assets/vaak-home.png" alt="vaak Settings Home screen" width="880" />
+</p>
+
+---
+
+## Why vaak?
+
+- **Private and free by default:** Your voice stays on your PC. Everyday dictation runs 100% locally with zero subscriptions or accounts. Cloud providers are completely optional, and API keys are stored in Windows Credential Manager.
+- **Fast and faithful:** Everyday dictation uses pure speech-to-text plus your personal Dictionary (~450 ms, zero AI drift). AI rewriting only runs when you explicitly ask for it.
+- **Speaks your language:** Download, switch, or remove local speech models in one click, including Whisper, NVIDIA Parakeet v3 (25 European languages), AI4Bharat IndicConformer 600M (all 22 official Indian languages), and SenseVoice Small (Chinese, Japanese, Korean, English).
+- **Built for everyday apps and terminals:** Works across Notepad, Chrome, Slack, Gmail, and VS Code, and automatically adapts inside Windows PowerShell, `cmd.exe`, and WSL2 terminals (`herdr`, `tmux`, `Zellij`, `Neovim`, `Claude Code`).
+
+---
+
+## How It Works
+
+1. **Hold `Right Alt`** in any app or terminal (or double-tap `Right Alt` for hands-free dictation).
+2. **Speak naturally.** A lightweight floating pill shows your live mic level, target window, and active mode without stealing focus.
+3. **Release `Right Alt`.** Your words paste right where your cursor is, with filler words (`um`, `uh`) removed and your custom vocabulary applied.
+4. **Call on AI only when you want it:** Highlight text and say *"make this concise"* or *"explain this"*, hold **`Right Alt + Shift`** to structure a prompt, or speak plain English in a shell to generate a command.
+
+<p align="center">
+  <img src="docs/assets/vaak-pills.png" alt="vaak Tally Light Ceramic and Tally Dark Ceramic floating pills" width="880" />
+</p>
+
+---
+
+## Quick Start
+
+### 1. Install on Windows 11
+
+1. Download **`vaak-setup-x64.exe`** from [GitHub Releases](https://github.com/amlan-pattnayak/vaak/releases).
+2. Run the installer. It installs `vaak`, adds a Start Menu shortcut, and launches a 2-step **First-Run Welcome**.
+3. Let the welcome guide download your starter speech model, pick your microphone, and try your first test dictation.
+
+Once installed, `vaak` checks for updates inside **Settings → About**, so you can upgrade in one click without hunting for downloads.
+
+> **Using WSL2 terminals?** Install the optional static `vaak-bridge` binary in your WSL distro (`~/.local/bin/vaak-bridge`) for live `herdr`, `tmux`, `Zellij`, and `Neovim` awareness. See the [User Guide](docs/HELP.md#8-modes--multi-terminal--wsl2-awareness) for setup details.
+
+### 2. Core Controls
+
+| Shortcut | What It Does |
+| :--- | :--- |
+| Hold **`Right Alt`** | Push-to-talk dictation |
+| Double-tap **`Right Alt`** | Hands-free dictation (tap `Right Alt` again to stop) |
+| Hold **`Right Alt + Shift`** | Structured prompt mode (turns spoken thoughts into a clean AI prompt) |
+| Press **`Esc`** | Cancel the current recording without pasting |
+| **`Ctrl + K`** (in Settings) | Quick Jump to any page or setting |
+
+---
+
+## Speech & AI Models
+
+<p align="center">
+  <img src="docs/assets/vaak-models.png" alt="vaak Models page showing memory usage and one-click speech models" width="880" />
+</p>
+
+### Local Speech-to-Text (Offline, One-Click Download & Delete)
+
+| Model | Runs On | Best For |
+| :--- | :--- | :--- |
+| **Whisper large-v3 turbo** | NVIDIA GPU (or CPU) | Highest overall accuracy across 99+ languages (~0.35–0.88 s on GPU) |
+| **NVIDIA Parakeet v3** | CPU (INT8 ONNX) | Very fast on any PC without using VRAM; 25 European languages |
+| **AI4Bharat IndicConformer 600M** | CPU (INT8 ONNX) | All 22 official Indian languages (Hindi, Bengali, Tamil, Telugu, Marathi, Kannada, Odia, Gujarati, and more) |
+| **FunASR SenseVoice Small** | CPU (INT8 ONNX) | Ultra-fast Chinese, English, Japanese, and Korean |
+
+Prefer cloud transcription? Add your own API key for **Sarvam AI**, **ElevenLabs**, **Groq**, **OpenAI**, **Hugging Face Router**, **Mistral Voxtral**, **Fireworks**, or **Together**.
+
+### Optional AI Clean-up & Transforms
+
+- **Off (default for everyday dictation):** Zero AI rewriting, instant local paste.
+- **This PC:** Bundled local `Qwen3-1.7B` or your own **Ollama** server (`http://localhost:11434`).
+- **Cloud (BYOK):** **OpenRouter**, **Cloudflare AI Gateway**, **Groq**, **OpenAI**, **Google Gemini**, **Anthropic**, **Ollama Cloud**, or any OpenAI-compatible endpoint.
+
+---
+
+## Smart Modes & Voice Actions
+
+<p align="center">
+  <img src="docs/assets/vaak-modes.png" alt="vaak Modes page showing routing rules and voice actions" width="880" />
+</p>
+
+`vaak` automatically picks the right mode based on the app or terminal pane you are typing in:
+
+| Mode | When It Activates | What It Does |
+| :--- | :--- | :--- |
+| **`PROSE`** | Browsers, notes, email, chat (default) | Clean punctuation and natural text with filler words removed |
+| **`AGENT`** | Coding agents (`claude`, `codex`, `herdr`, `agy`, `aider`, `opencode`, `gemini`) | Keeps technical identifiers, file paths, and code terms intact |
+| **`STRUCTURED`** | Hold **`Right Alt + Shift`** anywhere | Turns rambling speech into a clear, structured prompt |
+| **`SHELL`** | PowerShell, `cmd.exe`, or bare WSL shells (`bash`, `zsh`, `fish`) | Translates plain English into a ready-to-review shell command (never auto-executes) |
+| **`RAW`** | Custom assignment | Verbatim speech-to-text with zero modification |
+
+### Selection Voice Editing
+
+Highlight text in any regular app (browser, Notepad, Slack, VS Code), hold **`Right Alt`**, and say:
+
+- *"Fix grammar"* or *"Proofread this"*
+- *"Make this concise"* or *"Make this formal"*
+- *"Rewrite this as bullet points"* or *"Translate this to Hindi"*
+- *"Explain this"* or *"Summarize this"* (opens a floating Explain popup with one-click Copy)
+
+### Contextual Voice Actions
+
+8 customizable plugin packs are built in for **YouTube**, **GitHub**, **Gmail**, **Slack & Discord**, **VS Code**, **Spotify**, and **global launchers/media** (e.g., *"pause video"*, *"search github …"*, *"insert todo …"*). Focus-safety checks keep shortcuts from firing when your cursor is inside a text box.
+
+---
+
+## Thoughtful Details
+
+<p align="center">
+  <img src="docs/assets/vaak-appearance.png" alt="vaak Appearance page with live Tally Dark Ceramic pill preview" width="880" />
+</p>
+
+- **Independent Light & Dark Themes:** Run Light or Dark Settings paired with either the **Tally Light Ceramic** or **Tally Dark Ceramic** floating pill.
+- **Voice-Calibrated Dictionary:** Teach `vaak` local names, jargon, or product terms using 1–3 quick voice samples and verify them live with **Test sentence**.
+- **Searchable History:** Filter past dictations by app or mode, copy with instant confirmation, or replay audio clips.
+- **Screen-Share Safe API Keys:** Keys are hidden on their own sub-page, masked after saving, and stored in Windows Credential Manager (never written to plaintext config files).
+- **Subtle Sound Cues & Idle Sleep:** Optional start/stop chime cues, plus automatic GPU memory unloading when idle so your VRAM stays free for other apps.
+
+---
 
 ## Documentation
 
-- **Agent Handoff & Onboarding:** [`docs/HANDOFF.md`](docs/HANDOFF.md)
-- **Technical Architecture (for engineers & architects):** [`docs/TECHNICAL_ARCHITECTURE.md`](docs/TECHNICAL_ARCHITECTURE.md)
-- **Product Vision & Positioning:** [`docs/PRODUCT_VISION.md`](docs/PRODUCT_VISION.md)
-- **User Help & Feature Reference:** [`docs/HELP.md`](docs/HELP.md)
-- **UI Design Rules (Tally / Gesso):** [`apps/vaak-settings/DESIGN.md`](apps/vaak-settings/DESIGN.md)
+| Guide | Who It's For |
+| :--- | :--- |
+| [**User Guide & Shortcuts (`docs/HELP.md`)**](docs/HELP.md) | Everyday usage, voice commands, dictionary tips, and troubleshooting |
+| [**Modes & Voice Actions Test Guide (`docs/modes-test-guide.md`)**](docs/modes-test-guide.md) | Spoken prompts and expected results for testing every mode |
+| [**Product Vision (`docs/PRODUCT_VISION.md`)**](docs/PRODUCT_VISION.md) | Design principles, roadmap, and positioning |
+| [**Technical Architecture (`docs/TECHNICAL_ARCHITECTURE.md`)**](docs/TECHNICAL_ARCHITECTURE.md) | System architecture, IPC, sidecars, and crate boundaries |
+| [**UI Design Rules (`apps/vaak-settings/DESIGN.md`)**](apps/vaak-settings/DESIGN.md) | Tally / Gesso visual system and component standards |
+| [**Developer Handoff (`docs/HANDOFF.md`)**](docs/HANDOFF.md) | Current implementation status and contributor notes |
 
-## Highlights
+<details>
+<summary><strong>Building from source &amp; workspace layout (for developers)</strong></summary>
 
-- **Decoupled Dictation vs. On-Demand AI:** Everyday dictation (`Right Alt`) stays pure local STT (Whisper GPU, or CPU INT8 ONNX via Parakeet v3 / AI4Bharat IndicConformer 600M / SenseVoice Small) + deterministic single-pass Tier-0 Dictionary (~450 ms, zero LLM drift). Local LLM (`Qwen3-1.7B`), local Ollama, or opt-in cloud providers (OpenRouter, Cloudflare AI Gateway, Groq, OpenAI, Gemini, Anthropic, etc.) run on demand for selection voice editing, `Right Alt + Shift` Structured Prompt, and `shell-translate`.
-- **Multi-Language Speech to Text (Local & Cloud):** One-click download, switch, and delete for Whisper, NVIDIA Parakeet v3 (25 European languages), AI4Bharat IndicConformer 600M (all 22 official Indian languages), and SenseVoice Small (Chinese/English/Japanese/Korean), plus cloud STT adapters for Sarvam AI (`saaras:v4`), ElevenLabs (`scribe_v2`), Groq, OpenAI, Hugging Face Router, Mistral Voxtral, Fireworks, and Together.
-- **Contextual Voice Actions (8 Plugin Packs):** Declarative TOML packs (`youtube`, `github`, `gmail`, `slack-discord`, `vscode`, `spotify`, `zz-global`, `zz-edit`) with UI Automation focus safety and a frameless draggable Tally popup for *"explain this"*.
-- **Voice-Calibrated Dictionary:** Unified expandable **Your words** list with 1–3 VAD voice samples and live **Test sentence** verification.
-- **Multi-Terminal & Cross-OS Bridge:** Native `herdr` (`herdr pane current`), `tmux`, `Zellij`, direct PTY, and Neovim MessagePack-RPC support across any WSL2 distro + split-pane Windows shell detection.
-- **Hardware baseline:** Works on any Windows 11 PC (CPU INT8 ONNX models or cloud STT) and accelerates Whisper/Qwen on NVIDIA GPUs (e.g. RTX 4050 6 GB VRAM) · $0/mo local default (+ opt-in cloud keys stored in Windows Credential Manager).
+`vaak` is a Rust + Tauri v2 workspace producing four binaries plus a custom Windows installer:
 
-## Four-Binary Architecture
+- **`crates/vaak-core/`:** OS-agnostic pipeline, config/mode router, declarative plugin engine, Tier-0 dictionary, persistent history, and local/cloud model clients.
+- **`crates/vaak-win32/`:** Windows adapters (WASAPI audio, global keyboard hook, UI Automation focus safety, `Win+V`-clean clipboard, named-pipe IPC, Windows Credential Manager).
+- **`crates/vaak-hud-rune/`:** CPU-only Rune floating pill overlay (0 VRAM) and system tray.
+- **`crates/vaak-cli/`:** Always-on `vaak.exe` daemon (`vaak run`, `vaak doctor`, `vaak test-record`).
+- **`crates/vaak-stt-onnx/`:** Local ONNX INT8 STT sidecar (`vaak-stt-onnx.exe` for Parakeet v3, IndicConformer 600M, SenseVoice Small).
+- **`crates/vaak-bridge/`** & **`crates/vaak-bridge-proto/`:** Static Linux musl binary (`vaak-bridge`) for WSL2 `herdr` / `tmux` / `Zellij` / `Neovim` integration.
+- **`apps/vaak-settings/`:** Tauri v2 + React 19 settings app (`vaak-settings.exe`) and guided First-Run Welcome.
+- **`apps/vaak-installer/`:** Custom Tally Windows installer (`vaak-setup-x64.exe`).
 
-1. **`vaak.exe` (always-on daemon):** Single-instance kernel mutex, self-healing warm WASAPI → local Whisper / ONNX / cloud STT → single-pass Tier-0 / declarative plugins / on-demand LLM → `Win+V`-clean clipboard, `Win32ActionExecutor`, or WSL2 bridge, CPU-only **Rune** Tally floating pill (0 VRAM), system tray, persistent history, and named-pipe IPC (`\\.\pipe\vaak-ipc`).
-2. **`vaak-settings.exe` (on-demand Tauri v2 window):** React 19 + vendored Gesso settings UI (plus frameless `--answer` Explain popup, one-click model downloader/deleter, and screen-share-safe Providers & API keys sub-page) talking to `vaak.exe` over `%APPDATA%\vaak\` TOML files + named-pipe IPC.
-3. **`vaak-stt-onnx.exe` + `DirectML.dll` (on-demand local ONNX STT sidecar):** Runs NVIDIA Parakeet TDT 0.6B v3, AI4Bharat IndicConformer 600M Multilingual, and FunASR SenseVoice-Small offline on CPU INT8.
-4. **`vaak-bridge` (static Linux musl binary in WSL2):** Spawned over `wsl.exe --stdio` (resolving `~/.local/bin/vaak-bridge` first, distro-agnostic) for `herdr` / `tmux` / `Zellij` / direct PTY context, git repo term priming, and surgical Neovim RPC + multiplexer injection.
+Pushing to GitHub runs [`.github/workflows/build.yml`](.github/workflows/build.yml), which executes unit tests on Linux and Windows, typechecks the React frontend, and packages `vaak-setup-x64.exe` and the portable zip.
 
-## Workspace Layout
+</details>
 
-- `crates/vaak-core/` — OS-agnostic hexagonal traits (`ports.rs`), config/mode router, declarative contextual plugin engine (`plugins.rs`), single-pass Tier-0 dictionary (`tier0.rs`), pipeline policies & badge formatting (`pipeline.rs`), persistent history, IPC protocol, and sidecar + Groq BYOK supervisor.
-- `crates/vaak-bridge-proto/` — Shared JSON-RPC wire types for `vaak-bridge`.
-- `crates/vaak-bridge/` — Static Linux (`x86_64-unknown-linux-musl`) `herdr` / `tmux` / `Zellij` / direct PTY / Neovim bridge.
-- `crates/vaak-hud-rune/` — Windows-only Rune Tally floating pill overlay + system tray.
-- `crates/vaak-win32/` — Windows adapters (single-instance mutex, warm WASAPI, `WH_KEYBOARD_LL`, foreground + UIA focus-safety detector, `Win32ActionExecutor`, `Win+V`-clean clipboard + selection capture, named-pipe IPC server, distro-agnostic WSL bridge client, GDI fallback pill).
-- `crates/vaak-cli/` — `vaak.exe` entrypoint (`vaak doctor`, `vaak test-record`, `vaak run`).
-- `crates/vaak-stt-onnx/` — `vaak-stt-onnx.exe` local ONNX STT sidecar (Parakeet v3, IndicConformer 600M, SenseVoice Small).
-- `apps/vaak-settings/` — Standalone Tauri v2 + React + Gesso settings app (excluded from root workspace so Rune and Tauri never mix).
-- `defaults/` — Starter `config.toml`, `dictionary.toml`, `modes/*.toml`, and 8 `plugins/*.toml` packs.
-- `scripts/` — `fetch-models.ps1` and `fetch-sidecars.ps1` for `%APPDATA%\vaak\`.
+---
 
-## Building (GitHub Actions CI)
-
-Pushing to `main` triggers `.github/workflows/build.yml`, which runs Rust unit tests across `vaak-core`, `vaak-bridge-proto`, `vaak-win32`, `vaak-stt-onnx` (Windows) and `vaak-core`, `vaak-bridge-proto`, `vaak-bridge` (Linux), typechecks the settings app (`tsc -b`), and builds all artifacts:
-- `vaak-windows-x64/vaak.exe`
-- `vaak-stt-onnx-windows-x64/` (`vaak-stt-onnx.exe` + `DirectML.dll`)
-- `vaak-settings-windows-x64/vaak-settings.exe`
-- `vaak-bridge-linux-x64/vaak-bridge`
+<p align="center">
+  Made with ❤️ in Bengaluru, Karnataka, India · MIT License
+</p>

@@ -179,7 +179,7 @@ export function Shell({ page, route = page, onPage, children }: { page: PageId; 
             {!collapsed && <span className="nav-jump-kbd">Ctrl K</span>}
           </button>
         </Tip>
-        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto py-1">
+        <div className="sidebar-nav flex min-h-0 flex-1 flex-col overflow-y-auto py-1">
           {NAV_GROUPS.map((group, gi) => (
             <div key={group} className={cn("flex flex-col gap-0.5", gi > 0 && "mt-2.5")}>
               {!collapsed

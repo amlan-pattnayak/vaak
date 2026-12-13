@@ -439,6 +439,9 @@
 .sidebar-head { justify-content: space-between; gap: 4px; padding-right: 0; }
 .sidebar-wordmark { display: inline-flex; align-items: center; overflow: hidden; white-space: nowrap; transition: opacity 160ms; }
 .sidebar-toggle { flex: none; }
+/* Keep the nav list scrollable without reserving an 8 px scrollbar gutter that shifts icons off-center. */
+.sidebar-nav { scrollbar-width: none; }
+.sidebar-nav::-webkit-scrollbar { display: none; }
 .nav-item { overflow: hidden; white-space: nowrap; }
 .nav-label, .status-text { transition: opacity 160ms; }
 .shell[data-collapsed] .sidebar { padding-left: 12px; padding-right: 12px; }

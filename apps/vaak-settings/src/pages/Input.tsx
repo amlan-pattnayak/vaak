@@ -73,7 +73,7 @@ export function Input() {
         <Row icon={Power} title="Open the microphone only while dictating" sub="The Windows microphone light stays off in between. Starting takes a moment longer."
           control={<Switch checked={s.lazyOpen} onCheckedChange={(v) => save("lazyOpen", v)} aria-label="Open the microphone only while dictating" />} />
         <Row icon={Volume2} title="Sounds" sub="A soft click when listening starts and stops."
-          control={<Switch checked={s.sounds} onCheckedChange={(v) => save("sounds", v)} aria-label="Sounds" />} />
+          control={<Switch checked={s.sounds} onCheckedChange={(v) => { save("sounds", v); if (v) bridge.playSoundPreview().catch(() => {}); }} aria-label="Sounds" />} />
       </Group>
 
       <Group label="After pasting">

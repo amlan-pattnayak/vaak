@@ -7,6 +7,20 @@ processes = ["chrome.exe", "msedge.exe", "brave.exe", "firefox.exe"]
 window_title_contains = ["GitHub"]
 
 [[actions]]
+id = "find_file"
+label = "Find File"
+triggers = ["find file", "open file"]
+safety = "read_only"
+allow_in_editable = false
+require_payload = true
+auto_submit = false
+steps = [
+  { kind = "send_keys", keys = "t" },
+  { kind = "wait_ms", ms = 100 },
+  { kind = "paste_payload" },
+]
+
+[[actions]]
 id = "search"
 label = "Search"
 triggers = ["search", "search github", "find"]
@@ -32,20 +46,6 @@ require_payload = true
 auto_submit = false
 steps = [
   { kind = "send_keys", keys = "Ctrl+K" },
-  { kind = "wait_ms", ms = 100 },
-  { kind = "paste_payload" },
-]
-
-[[actions]]
-id = "find_file"
-label = "Find File"
-triggers = ["find file", "open file"]
-safety = "read_only"
-allow_in_editable = false
-require_payload = true
-auto_submit = false
-steps = [
-  { kind = "send_keys", keys = "t" },
   { kind = "wait_ms", ms = 100 },
   { kind = "paste_payload" },
 ]

@@ -165,6 +165,54 @@ pub fn effective_mode_system_prompt(mode: &ModeProfile, ctx: &TargetContext) -> 
     }
 }
 
+/// Reconstructs the active shell hint from a persisted `DictationRecord`'s `app` and `detail`
+/// fields so replaying a `SHELL` dictation preserves its original PowerShell / cmd / WSL target.
+pub fn shell_hint_from_record(app: Option<&str>, detail: Option<&str>) -> &'static str {
+    if let Some(d) = detail {
+        match d.trim().to_ascii_lowercase().as_str() {
+            "zsh" => return "zsh (Linux / WSL2)",
+            "bash" => return "bash (Linux / WSL2)",
+            "fish" => return "fish (Linux / WSL2)",
+            "nu" => return "nushell (Linux / WSL2)",
+            "sh" => return "POSIX sh (Linux / WSL2)",
+            "pwsh" => return "PowerShell (pwsh)",
+            "powershell" => return "Windows PowerShell",
+            "cmd" => return "Windows Command Prompt (cmd.exe)",
+            _ => {}
+        }
+    }
+    if let Some(a) = app {
+        let lower = a.trim().to_ascii_lowercase();
+        if lower == "cmd" || lower.contains("cmd.exe") || lower.contains("command prompt") {
+            return "Windows Command Prompt (cmd.exe)";
+        }
+        if lower.contains("powershell") || lower.contains("pwsh") {
+            return "Windows PowerShell";
+        }
+        if lower.starts_with("wsl") {
+            return "bash (Linux / WSL2)";
+        }
+    }
+    "bash (Linux / WSL2) or PowerShell"
+}
+
+/// Replay equivalent of `effective_mode_system_prompt` using persisted history metadata.
+pub fn effective_mode_system_prompt_for_replay(
+    mode: &ModeProfile,
+    app: Option<&str>,
+    detail: Option<&str>,
+) -> String {
+    if mode.id == "shell-translate" {
+        format!(
+            "{}\nActive shell: {}.",
+            mode.prompt.system.trim(),
+            shell_hint_from_record(app, detail)
+        )
+    } else {
+        mode.prompt.system.clone()
+    }
+}
+
 pub fn listening_hud(cfg: &VaakConfig, ctx: &TargetContext, mode: &ModeProfile, rms: f32) -> HudState {
     HudState::Listening {
         target_badge: format_target_badge(ctx),
@@ -386,6 +434,20 @@ mod tests {
         assert_eq!(
             effective_mode_system_prompt(&prose_mode, &win_ps),
             prose_mode.prompt.system
+        );
+
+        // Replay preserves shell hint from persisted history app/detail fields.
+        assert!(
+            effective_mode_system_prompt_for_replay(&shell_mode, Some("Windows PowerShell"), None)
+                .contains("Active shell: Windows PowerShell.")
+        );
+        assert!(
+            effective_mode_system_prompt_for_replay(&shell_mode, Some("WezTerm"), Some("zsh"))
+                .contains("Active shell: zsh (Linux / WSL2).")
+        );
+        assert!(
+            effective_mode_system_prompt_for_replay(&shell_mode, Some("cmd.exe"), None)
+                .contains("Active shell: Windows Command Prompt (cmd.exe).")
         );
     }
 

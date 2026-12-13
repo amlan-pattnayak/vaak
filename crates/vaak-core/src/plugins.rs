@@ -499,6 +499,11 @@ impl PluginRegistry {
             }
             let one_word_ok = !(terminal && is_global(plugin));
 
+            // Rank every eligible (action, trigger) pair in this pack by longest prefix
+            // first (most words, then most letters), keeping action declaration order on ties.
+            // That ensures multi-word triggers like GitHub's "find file" always beat shorter
+            // triggers on an earlier action like "find".
+            let mut candidates: Vec<(&PluginAction, &str)> = Vec::new();
             for action in &plugin.actions {
                 if ctx.focus_editable && !action.allow_in_editable {
                     continue;
@@ -511,51 +516,50 @@ impl PluginRegistry {
                 {
                     continue;
                 }
-
-                // Longest-prefix trigger match so "search for" beats "search": most words
-                // first, then the longest words (punctuation in a trigger doesn't count).
-                let mut triggers: Vec<&str> = action
+                for trigger in action
                     .triggers
                     .iter()
                     .map(String::as_str)
                     .filter(|t| !t.trim().is_empty())
                     .filter(|t| one_word_ok || t.split_whitespace().count() > 1)
-                    .collect();
-                triggers.sort_by_cached_key(|t| {
-                    let words = trigger_words(t);
-                    let letters: usize = words.iter().map(String::len).sum();
-                    std::cmp::Reverse((words.len(), letters))
-                });
+                {
+                    candidates.push((action, trigger));
+                }
+            }
+            candidates.sort_by_cached_key(|(_, t)| {
+                let words = trigger_words(t);
+                let letters: usize = words.iter().map(String::len).sum();
+                std::cmp::Reverse((words.len(), letters))
+            });
 
-                for trigger in triggers {
-                    if let Some(rest) = strip_trigger_prefix(trimmed, trigger, allow_alias) {
-                        let mut payload = rest.trim().to_string();
-                        if action.strip_trailing_punctuation {
-                            payload = payload
-                                .trim_end_matches(|c: char| {
-                                    matches!(c, '.' | ',' | '?' | '!' | ';' | ':' | '…')
-                                })
-                                .trim()
-                                .to_string();
-                        }
-                        if action.require_payload && payload.is_empty() {
-                            continue;
-                        }
-
-                        let effective_auto_submit = action.auto_submit
-                            && (action.safety == ActionSafety::ReadOnly
-                                || action.allow_mutating_auto_submit);
-
-                        return Some(ExecutionPlan {
-                            plugin_id: plugin.id.clone(),
-                            plugin_label: plugin.label.clone(),
-                            action_id: action.id.clone(),
-                            action_label: action.label.clone(),
-                            payload,
-                            effective_auto_submit,
-                            steps: action.steps.clone(),
-                        });
+            for (action, trigger) in candidates {
+                if let Some(rest) = strip_trigger_prefix(trimmed, trigger, allow_alias) {
+                    let mut payload = rest.trim().to_string();
+                    if action.strip_trailing_punctuation {
+                        payload = payload
+                            .trim_end_matches(|c: char| {
+                                matches!(c, '.' | ',' | '?' | '!' | ';' | ':' | '…')
+                            })
+                            .trim()
+                            .to_string();
                     }
+                    if action.require_payload && payload.is_empty() {
+                        continue;
+                    }
+
+                    let effective_auto_submit = action.auto_submit
+                        && (action.safety == ActionSafety::ReadOnly
+                            || action.allow_mutating_auto_submit);
+
+                    return Some(ExecutionPlan {
+                        plugin_id: plugin.id.clone(),
+                        plugin_label: plugin.label.clone(),
+                        action_id: action.id.clone(),
+                        action_label: action.label.clone(),
+                        payload,
+                        effective_auto_submit,
+                        steps: action.steps.clone(),
+                    });
                 }
             }
         }
@@ -1394,5 +1398,31 @@ steps = [{ kind = "paste_payload" }]
         assert_eq!(reg.plugins()[0].label, "Renamed");
         assert!(!reg.plugins()[0].enabled);
         assert_eq!(file_names(dir.path()), vec!["notes.toml".to_string()]);
+    }
+
+    #[test]
+    fn longest_trigger_wins_across_actions_in_same_plugin() {
+        let gh: PluginSpec =
+            toml::from_str(include_str!("../../../defaults/plugins/github.toml"))
+                .expect("valid github.toml");
+        let reg = PluginRegistry::from_specs(vec![gh]);
+        let ctx = TargetContext {
+            kind: TargetKind::WindowsNative,
+            process_name: "chrome.exe".into(),
+            window_title: "amlan-pattnayak/vaak - GitHub - Google Chrome".into(),
+            ..Default::default()
+        };
+
+        let find_file = reg
+            .match_intent("find file config.rs", &ctx)
+            .expect("should match find_file");
+        assert_eq!(find_file.action_id, "find_file");
+        assert_eq!(find_file.payload, "config.rs");
+
+        let search = reg
+            .match_intent("find retry logic", &ctx)
+            .expect("should match search");
+        assert_eq!(search.action_id, "search");
+        assert_eq!(search.payload, "retry logic");
     }
 }

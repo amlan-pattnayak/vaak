@@ -2,7 +2,7 @@
 
 **Audience:** Software Architects, Systems Engineers, and Contributors  
 **Repository:** `amlan-pattnayak/vaak`  
-**Primary Runtime Stack:** Rust (Workspace of 6 crates + standalone Tauri v2 Settings app), React 19 + TypeScript + vendored Gesso UI, `whisper.cpp` (CUDA), `llama.cpp` (Vulkan), Windows Win32 APIs, and static Linux (`musl`) WSL2 bridge.
+**Primary Runtime Stack:** Rust (Workspace of 7 crates + 2 standalone Tauri v2 apps for Settings and the Installer), React 19 + TypeScript + vendored Gesso UI, `whisper.cpp` (CUDA), `vaak-stt-onnx` (CPU INT8 ONNX via `transcribe-rs` / `ort`), `llama.cpp` (Vulkan), Windows Win32 APIs, and static Linux (`musl`) WSL2 bridge.
 
 ---
 
@@ -54,12 +54,13 @@ flowchart LR
         end
 
         subgraph Sidecars["Managed Local Sidecars (Lazy Idle Unload)"]
-            WH["whisper-server.exe\nCUDA · Large-v3-Turbo Q5"]
+            WH["whisper-server.exe\nCUDA · Whisper Large-v3-Turbo"]
+            ONNX["vaak-stt-onnx.exe\nCPU INT8 · Parakeet / IndicConformer / SenseVoice"]
             LL["llama-server.exe\nVulkan · Qwen3-1.7B Q4"]
         end
 
         UI["vaak-settings.exe\n(On-Demand Tauri v2 + React + Gesso)"]
-        CRED["Windows Credential Manager\n(Optional Groq BYOK Key)"]
+        CRED["Windows Credential Manager\n(Opt-in Cloud LLM & STT Keys)"]
     end
 
     subgraph Linux["WSL2 / Linux"]
@@ -71,6 +72,7 @@ flowchart LR
     AUD --> CORE
     CTX --> CORE
     CORE <--> WH
+    CORE <--> ONNX
     CORE <--> LL
     CORE --> HUD
     CORE --> INJ
@@ -78,23 +80,26 @@ flowchart LR
     BR <--> MUX
     UI <-->|"Named Pipe + TOML"| IPC
     UI <--> CRED
+    CORE <--> CRED
 ```
 
 ---
 
 ## 3. Workspace & Crate Map
 
-The root Cargo workspace (`vaak/Cargo.toml`) contains 6 crates. `apps/vaak-settings/src-tauri` is intentionally excluded from the root workspace so Tauri's WebView2 dependencies and Rune's Win32 overlay loop never share a dependency graph.
+The root Cargo workspace (`vaak/Cargo.toml`) contains 7 crates. `apps/vaak-settings/src-tauri` and `apps/vaak-installer/src-tauri` are intentionally excluded from the root workspace so Tauri's WebView2 dependencies and Rune's Win32 overlay loop never share a dependency graph.
 
 | Crate / App | Target | Responsibility |
 | :--- | :--- | :--- |
-| `crates/vaak-core` | OS-agnostic | Hexagonal traits (`ports.rs`), atomic TOML config & mode router (`config.rs`), single-pass Tier-0 engine (`tier0.rs`), declarative TOML plugin engine (`plugins.rs`), pipeline policies & badge formatting (`pipeline.rs`), WAV encoding + RMS silence trimmer (`wav.rs`), persisted history + WAV ring buffer (`history.rs`), IPC protocol (`ipc.rs`), local sidecar & Groq BYOK supervisor (`sidecar.rs`). |
+| `crates/vaak-core` | OS-agnostic | Hexagonal traits (`ports.rs`), atomic TOML config & mode router (`config.rs`), single-pass Tier-0 engine (`tier0.rs`), declarative TOML plugin engine (`plugins.rs`), pipeline policies, shell-hint & badge formatting (`pipeline.rs`), WAV encoding + RMS silence trimmer (`wav.rs`), persisted history + WAV ring buffer (`history.rs`), IPC protocol (`ipc.rs`), local sidecar & multi-provider cloud STT/LLM supervisor (`sidecar.rs`). |
 | `crates/vaak-bridge-proto` | OS-agnostic | Shared JSON-RPC wire structs (`BridgeRequest`, `BridgeResponse`, `WslContext`, `InjectParams`, `NvimNormalPolicy`) shared between `vaak-win32` and `vaak-bridge`. |
 | `crates/vaak-bridge` | Linux (`x86_64-unknown-linux-musl`) | Static Linux/WSL2 context & injection bridge: native `herdr pane current` JSON API, `tmux` pane + `paste-buffer -p`, `zellij` session + `write-chars`, direct `/proc` PTY scanner, git branch & modified-file term harvester, and MessagePack-RPC Neovim integration. |
-| `crates/vaak-win32` | Windows | Win32 adapters: `SingleInstanceGuard` kernel mutex, `WH_KEYBOARD_LL` hotkey hook + key-capture tap, self-healing warm WASAPI capture with anti-aliased 48 kHz→16 kHz resampler, foreground + UIA `focus_editable` detector, `Win+V`-clean staged clipboard + `capture_selection_text`, `Win32ActionExecutor`, named-pipe IPC server, distro-agnostic `WslBridgeClient`, and GDI fallback pill. |
-| `crates/vaak-hud-rune` | Windows | CPU-only Tally floating pill overlay (sRGB→linear color space, broadcast-ballistics 12 ms rise / 300 ms fall peak meter) and Windows system tray menu. |
-| `crates/vaak-cli` | Windows | `vaak.exe` entrypoint (`vaak run`, `vaak doctor`, `vaak test-record`), orchestrating the Rune main thread, async Tokio worker, background `nvidia-smi` telemetry cache, and idle sidecar unloading. |
-| `apps/vaak-settings` | Windows (Tauri v2) | Standalone React 19 + TypeScript + vendored Gesso settings window (`960×620`) and frameless always-on-top Explain popup (`vaak-settings.exe --answer`, `500×290`). |
+| `crates/vaak-win32` | Windows | Win32 adapters: `SingleInstanceGuard` kernel mutex, `WH_KEYBOARD_LL` hotkey hook + key-capture tap, self-healing warm WASAPI capture with anti-aliased 48 kHz→16 kHz resampler, synthesized listening sound cues (`sound.rs`), foreground + UIA `focus_editable` detector, `Win+V`-clean staged clipboard + `capture_selection_text`, `Win32ActionExecutor`, named-pipe IPC server, distro-agnostic `WslBridgeClient`, and GDI fallback pill. |
+| `crates/vaak-hud-rune` | Windows | CPU-only Tally Light Ceramic & Dark Ceramic floating pill overlay (sRGB→linear color space, exact Phosphor bold icons, broadcast-ballistics 12 ms rise / 300 ms fall peak meter) and Windows system tray menu. |
+| `crates/vaak-cli` | Windows | `vaak.exe` entrypoint (`vaak run`, `vaak doctor`, `vaak test-record`), orchestrating the Rune main thread, async Tokio worker, `tracing-subscriber` logging, background GPU/RAM telemetry cache, and idle sidecar unloading. |
+| `crates/vaak-stt-onnx` | Windows | Standalone local CPU INT8 ONNX STT HTTP sidecar (`vaak-stt-onnx.exe`, `transcribe-rs` + `ort`) running NVIDIA Parakeet v3, AI4Bharat IndicConformer 600M, and FunASR SenseVoice-Small over the same `/health` + `/inference` API as `whisper-server.exe`. |
+| `apps/vaak-settings` | Windows (Tauri v2) | Standalone React 19 + TypeScript + vendored Gesso settings window, 2-step First-Run Welcome, one-click model downloader/deleter, in-app GitHub Releases updater (`updater.rs`), screen-share-safe Providers & API keys sub-page, and frameless always-on-top Explain popup (`vaak-settings.exe --answer`). |
+| `apps/vaak-installer` | Windows (Tauri v2) | Custom Tally Windows installer (`vaak-setup-x64.exe`) embedding `vaak-win-x64.zip`, Start Menu shortcuts, Add/Remove Programs uninstall registration, and optional WSL2 `vaak-bridge` installation. |
 
 ---
 
@@ -118,7 +123,7 @@ The root Cargo workspace (`vaak/Cargo.toml`) contains 6 crates. `apps/vaak-setti
 - Warm WASAPI captures system microphone input and resamples to **16 kHz mono f32 PCM**.
 - On stop, `trim_silence()` strips leading/trailing silence and `encode_wav_16khz()` builds an in-memory WAV buffer.
 - `DictionaryConfig::build_whisper_prompt(dynamic_terms)` constructs a concise priming prompt combining user dictionary terms and up to 15 live modified filenames from the active git repository (`repo_terms`).
-- Audio is sent to local `whisper-server.exe` (CUDA `ggml-large-v3-turbo-q5_0.bin`, ~350–650 ms) or opt-in Groq Whisper (`whisper-large-v3-turbo`).
+- Audio is sent to local `whisper-server.exe` (CUDA `ggml-large-v3-turbo-q5_0.bin`, ~350–650 ms), local `vaak-stt-onnx.exe` (CPU INT8 Parakeet v3, IndicConformer 600M, or SenseVoice Small), or opt-in cloud STT providers (Sarvam AI, ElevenLabs, Groq, OpenAI, Hugging Face Router, Mistral Voxtral, Fireworks, Together, or Custom).
 
 ### 4.3 Declarative Plugin Matching vs. Dictation
 Before pasting text, `PluginRegistry::match_intent()` evaluates enabled TOML packs in `%APPDATA%\vaak\plugins\`:
@@ -142,15 +147,11 @@ Before pasting text, `PluginRegistry::match_intent()` evaluates enabled TOML pac
    - Uses smart word boundaries (only adds `\b` on alphanumeric edges so `C++`, `.env`, and `$1` match safely).
    - Single-pass replacement guarantees zero cascading overwrites.
 
-### 4.5 Local LLM Guardrails (`vaak-core/src/sidecar.rs`)
-When an on-demand AI transform (or opt-in dictation cleanup) invokes local `llama-server.exe` (`Qwen3-1.7B-Q4_K_M`, Vulkan):
-- Launched with `-np 1 --cache-reuse 0 --slot-prompt-similarity 0.0 --no-context-shift --flash-attn off` to eliminate KV-cache bleed across independent requests on small models.
-- Output guards validate every response and automatically fall back to Tier-0 text on:
-  - `<think>` / prompt-template leaks
-  - Severe truncation (< 65% word retention on cleanup)
-  - Repetition loops
-  - Unexpected non-Latin script glitches (Thai, Cyrillic, Arabic, CJK on Latin input)
-  - Excessive novel-word hallucination (> 35% novel tokens on cleanup)
+### 4.5 Local & Cloud LLM Guardrails (`vaak-core/src/sidecar.rs`)
+When an on-demand AI transform (or opt-in dictation cleanup) invokes local `llama-server.exe` (`Qwen3-1.7B-Q4_K_M`, Vulkan), local Ollama, or an external provider (OpenRouter, Cloudflare AI Gateway, Groq, OpenAI, Google Gemini, Anthropic, Ollama Cloud, LM Studio, or Custom):
+- Local `llama-server.exe` launches with `-np 1 --cache-reuse 0 --slot-prompt-similarity 0.0 --no-context-shift --flash-attn off` to eliminate KV-cache bleed across independent requests on small models.
+- Cleanup outputs (`judge_cleanup`) reject `<think>` / prompt-template leaks, severe truncation (< 65% word retention), repetition loops, unexpected non-Latin script glitches, and excessive novel-word hallucination (> 35% novel tokens), falling back to Tier-0 text.
+- Transform outputs (`SHELL`, `STRUCTURED`) run through `judge_transform` (unwrapping code fences + shell prompt prefixes for `SHELL`, preserving embedded fenced code blocks for `STRUCTURED`, skipping length/novel-word ratio checks while keeping empty/echo/loop/script guards), and `shell-translate` appends an `Active shell: <hint>.` instruction matching PowerShell, `cmd.exe`, or WSL `bash`/`zsh`/`fish`.
 
 ### 4.6 Surgical Text Injection
 1. **Neovim RPC (via `vaak-bridge`):** Connects to `$XDG_RUNTIME_DIR/nvim.<pid>.0` over MessagePack-RPC; calls `nvim_paste` in Insert/Replace/Terminal mode, or atomic `nvim_put` (single `u` undo block) in Normal mode.
@@ -183,8 +184,10 @@ Context discovery runs in 4 tiers:
 
 ## 7. Build, Verification & CI
 
-GitHub Actions (`.github/workflows/build.yml`) runs on every push to `main`:
-- **Windows Daemon Job:** Runs `cargo test -p vaak-core -p vaak-bridge-proto -p vaak-win32` (unit tests for Tier-0, pipeline, plugins, modes, config, history, WAV, plus `vaak-win32`'s process-classification, resampler and chord-parser tests) and builds `vaak.exe` (`release-small`).
-- **Linux Bridge Job:** Runs `cargo test -p vaak-core -p vaak-bridge-proto -p vaak-bridge` and builds the static `x86_64-unknown-linux-musl` `vaak-bridge` binary.
-- **Windows Settings Job:** Runs `tsc -b && vite build` (typecheck + bundle) and compiles the Tauri v2 `vaak-settings.exe` with embedded frontend assets.
-- **Not covered by tests:** CI never runs `cargo test --workspace`. `vaak-cli` and `vaak-hud-rune` have no tests and are only compiled (as part of `vaak.exe`); `apps/vaak-settings/src-tauri` has no tests; the TypeScript/React app has no test suite.
+GitHub Actions (`.github/workflows/build.yml`) runs 5 jobs on every push to `main` (and `.github/workflows/release.yml` publishes tagged GitHub Releases with `SHA256SUMS.txt`):
+- **Windows Daemon Job (`vaak.exe`):** Runs `cargo test -p vaak-core -p vaak-bridge-proto -p vaak-win32` (unit tests for Tier-0, pipeline, plugins, modes, config, history, WAV, plus `vaak-win32`'s process-classification, resampler and chord-parser tests) and builds `vaak.exe` (`release-small`).
+- **Windows ONNX STT Sidecar Job (`vaak-stt-onnx.exe`):** Runs `cargo test -p vaak-stt-onnx` and stages `vaak-stt-onnx.exe` + `DirectML.dll` / runtime DLLs.
+- **Linux Bridge Job (`vaak-bridge`):** Runs `cargo test -p vaak-core -p vaak-bridge-proto -p vaak-bridge` and builds the static `x86_64-unknown-linux-musl` `vaak-bridge` binary.
+- **Windows Settings Job (`vaak-settings.exe`):** Runs `tsc -b && vite build` (both Settings and Installer bundles) and compiles the Tauri v2 `vaak-settings.exe`.
+- **Windows Installer Job (`vaak-setup-x64.exe` + `vaak-win-x64.zip`):** Packages all binaries into the portable zip and embeds it into the custom Tally installer (`apps/vaak-installer`).
+- **Not covered by tests:** CI never runs `cargo test --workspace`. `vaak-cli` and `vaak-hud-rune` have no tests and are only compiled (as part of `vaak.exe`); `apps/vaak-settings/src-tauri` and `apps/vaak-installer/src-tauri` have no tests; the TypeScript/React app has no test suite.

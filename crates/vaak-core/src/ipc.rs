@@ -16,6 +16,8 @@ pub enum IpcRequest {
     RestartSpeech,
     /// Stops the local speech sidecar (e.g. before deleting the active model file on Windows).
     StopSpeech,
+    /// Stops the local LLM sidecar (e.g. before deleting Qwen3 1.7B on Windows).
+    StopLlm,
     SetPaused { paused: bool },
     /// Gracefully stops the `vaak` daemon and its local sidecars.
     Quit,

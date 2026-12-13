@@ -18,6 +18,7 @@ import { PageSkeleton } from "@/components/skeleton";
 import { KeyChips } from "@/components/hotkey";
 import { DictationRow } from "@/components/dictation-row";
 import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
 import type { PageId } from "@/components/shell";
 
 const ICON: Record<Issue["id"], typeof Gauge> = {
@@ -48,6 +49,7 @@ export function Home({ go }: { go: (p: PageId, sub?: string) => void }) {
   const [models, setModels] = useLoad((b) => b.models());
   const [devices] = useLoad((b) => b.devices());
   const [privacy] = useLoad((b) => b.privacy());
+  const [autostart, setAutostartState] = useLoad((b) => b.getAutostart());
   const [openId, setOpenId] = useState<string | null>(null);
   const [stopping, setStopping] = useState(false);
   const saveModels = (next: ModelSettings) => { setModels(next); b.setModels(next); };
@@ -188,6 +190,10 @@ export function Home({ go }: { go: (p: PageId, sub?: string) => void }) {
               : loading ? <Button variant="outline" size="sm" disabled>Loading…</Button> : undefined} />
           <Row icon={Power} title="vaak" sub={`Listening for ${hotkey}. Stopping quits vaak and its tray icon, and frees all its memory.`}
             control={<Button variant="outline" size="sm" disabled={stopping} onClick={handleStop}>{stopping ? "Stopping…" : "Stop vaak"}</Button>} />
+          {autostart !== undefined && (
+            <Row icon={RotateCw} title="Start with Windows" sub="Runs vaak quietly in the system tray when you sign in."
+              control={<Switch checked={autostart} onCheckedChange={(v) => { setAutostartState(v); b.setAutostart(v); }} aria-label="Start with Windows" />} />
+          )}
         </Group>
       )}
 

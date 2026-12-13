@@ -146,6 +146,7 @@ export type ModelDownloadProgress = {
   pct: number;
   doneMb: number;
   totalMb: number;
+  stage?: string;
   error?: string;
 };
 
@@ -546,6 +547,10 @@ export interface Bridge {
   downloadModel(): Promise<void>;
   downloadSpeechModel(id: string): Promise<void>;
   deleteSpeechModel(id: string): Promise<void>;
+  downloadCleanupModel(): Promise<void>;
+  deleteCleanupModel(): Promise<void>;
+  getAutostart(): Promise<boolean>;
+  setAutostart(enabled: boolean): Promise<void>;
   onModelDownload(cb: (ev: ModelDownloadProgress) => void): () => void;
   restartSpeech(): Promise<void>;
 

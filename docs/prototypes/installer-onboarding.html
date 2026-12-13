@@ -1,0 +1,2262 @@
+<!doctype html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>vaak — Installer & First-Run Welcome Prototype (Option C · Gesso/Tally)</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Inter:wght@400;500;600&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --spring: linear(0, 0.054 5%, 0.170 10%, 0.305 15%, 0.435 20%, 0.552 25%, 0.650 30%, 0.731 35%, 0.795 40%, 0.845 45%, 0.884 50%, 0.913 55%, 0.936 60%, 0.953 65%, 0.965 70%, 0.975 75%, 0.981 80%, 0.986 85%, 0.990 90%, 0.993 95%, 1);
+      --gesso-radius-container: 12px;
+      --gesso-radius-control: 8px;
+
+      --gesso-ground: #f3f4f6;
+      --gesso-surface: #fbfbfc;
+      --gesso-panel: #fbfbfc;
+      --gesso-raised: #e8e9ec;
+      --gesso-ink: #16171a;
+      --gesso-text-1: #16171a;
+      --gesso-text-2: #4d4f57;
+      --gesso-text-3: #686a72;
+      --gesso-edge: #8a8c93;
+      --gesso-edge-strong: #6f7178;
+      --gesso-line: color-mix(in srgb, var(--gesso-ink) 9%, transparent);
+      --gesso-accent: #16171a;
+      --gesso-accent-hover: #2b2d32;
+      --gesso-on-accent: #fbfbfc;
+      --gesso-danger: #c42f25;
+
+      --vaak-live: #d9342a;
+      --vaak-level: #1b9a4e;
+      --vaak-cloud: #a86200;
+      --vaak-select: color-mix(in srgb, var(--gesso-ink) 7%, transparent);
+
+      --pill-ground: #141518;
+      --pill-ink: #eeeff1;
+      --pill-muted: #9a9ca3;
+      --pill-edge: rgb(255 255 255 / 0.10);
+      --pill-live: #f2463a;
+      --pill-level: #3ccb6b;
+      --pill-cloud: #f0a531;
+
+      --shadow: 0 24px 64px rgba(0, 0, 0, 0.16), 0 0 0 1px color-mix(in srgb, var(--gesso-ink) 10%, transparent);
+      --backdrop: radial-gradient(1200px 700px at 50% -10%, #ffffff 0%, #e7e9ee 100%);
+    }
+    html.dark {
+      --gesso-ground: #111214;
+      --gesso-surface: #18191c;
+      --gesso-panel: #1d1e22;
+      --gesso-raised: #222327;
+      --gesso-ink: #ecedef;
+      --gesso-text-1: #ecedef;
+      --gesso-text-2: #a8aab1;
+      --gesso-text-3: #8a8c93;
+      --gesso-edge: #63656c;
+      --gesso-edge-strong: #7c7e85;
+      --gesso-line: color-mix(in srgb, var(--gesso-ink) 9%, transparent);
+      --gesso-accent: #ecedef;
+      --gesso-accent-hover: #ffffff;
+      --gesso-on-accent: #111214;
+      --gesso-danger: #f0574c;
+
+      --vaak-live: #f2463a;
+      --vaak-level: #3ccb6b;
+      --vaak-cloud: #f0a531;
+      --vaak-select: color-mix(in srgb, var(--gesso-ink) 8%, transparent);
+
+      --shadow: 0 30px 84px rgba(0, 0, 0, 0.68), 0 0 0 1px rgba(255, 255, 255, 0.08);
+      --backdrop: radial-gradient(1100px 650px at 50% -10%, #1c1e24 0%, #0b0c0e 100%);
+    }
+
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; }
+    body {
+      font-family: "Inter", system-ui, -apple-system, sans-serif;
+      font-feature-settings: "cv11", "ss01";
+      font-size: 14px;
+      color: var(--gesso-text-1);
+      background: var(--backdrop);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      min-height: 100vh;
+      padding: 18px 20px 44px;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* ── Prototype control strip (outside the app windows) ─────────────────────────── */
+    .proto-bar {
+      width: 100%;
+      max-width: 960px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 9px 14px;
+      margin-bottom: 24px;
+      border-radius: var(--gesso-radius-container);
+      background: var(--gesso-panel);
+      border: 1px solid var(--gesso-line);
+      font-size: 12.5px;
+    }
+    .proto-bar-group { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .proto-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--gesso-text-3); font-weight: 500; margin-right: 2px; }
+
+    /* Exact Tally Segmented control (radius matches .segmented-pill: var(--gesso-radius-control)) */
+    .segmented {
+      display: inline-flex;
+      padding: 2px;
+      border-radius: calc(var(--gesso-radius-control) + 2px);
+      background: var(--gesso-raised);
+    }
+    .segmented button {
+      border: 0;
+      background: transparent;
+      color: var(--gesso-text-2);
+      font: inherit;
+      font-size: 12px;
+      font-weight: 500;
+      height: 28px;
+      padding: 0 11px;
+      border-radius: var(--gesso-radius-control);
+      cursor: pointer;
+      transition: background 140ms, color 140ms;
+    }
+    .segmented button.active {
+      background: var(--gesso-accent);
+      color: var(--gesso-on-accent);
+      box-shadow: 0 1px 3px rgb(0 0 0 / 0.18);
+    }
+    .segmented button:not(.active):hover { color: var(--gesso-text-1); }
+
+    /* ── Exact Gesso Buttons (button.tsx) ──────────────────────────────────────────── */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      height: 36px;
+      padding: 0 16px;
+      border-radius: var(--gesso-radius-control);
+      font: inherit;
+      font-size: 13.5px;
+      font-weight: 500;
+      cursor: pointer;
+      border: 1px solid transparent;
+      user-select: none;
+      transition: background-color 120ms, border-color 120ms, color 120ms, opacity 120ms;
+    }
+    .btn-sm { height: 32px; padding: 0 12px; font-size: 12px; gap: 6px; }
+    .btn-primary { background: var(--gesso-accent); color: var(--gesso-on-accent); }
+    .btn-primary:hover { background: var(--gesso-accent-hover); }
+    .btn-primary:active { opacity: 0.86; }
+    .btn-primary:disabled { opacity: 0.45; pointer-events: none; }
+    .btn-outline {
+      background: transparent;
+      color: var(--gesso-text-1);
+      box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--gesso-edge-strong) 45%, transparent);
+    }
+    .btn-outline:hover { background: var(--vaak-select); }
+    .btn-ghost { background: transparent; color: var(--gesso-text-2); padding: 0 10px; }
+    .btn-ghost:hover { background: var(--vaak-select); color: var(--gesso-text-1); }
+    .btn-danger {
+      background: transparent;
+      color: var(--gesso-danger);
+      box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--gesso-danger) 45%, transparent);
+    }
+    .btn-danger:hover { background: color-mix(in srgb, var(--gesso-danger) 10%, transparent); }
+
+    /* ── Exact Gesso Switch: Rail fader variant (switch.tsx) ───────────────────────── */
+    .gesso-switch {
+      display: inline-flex;
+      width: 36px;
+      height: 20px;
+      flex: none;
+      padding: 0;
+      border: 0;
+      background: transparent;
+      cursor: pointer;
+    }
+    .gesso-switch svg { display: block; overflow: visible; }
+    .gesso-switch .sw-rail {
+      fill: color-mix(in srgb, var(--gesso-text-3) 55%, transparent);
+      transition: fill 140ms ease;
+    }
+    .gesso-switch .sw-knob {
+      fill: var(--gesso-ground);
+      stroke: var(--gesso-text-3);
+      stroke-width: 1;
+      transition: transform 220ms var(--spring), fill 140ms ease, stroke 140ms ease;
+    }
+    .gesso-switch[aria-checked="true"] .sw-rail { fill: var(--gesso-accent); }
+    .gesso-switch[aria-checked="true"] .sw-knob {
+      transform: translateX(20px);
+      fill: var(--gesso-accent);
+      stroke: var(--gesso-accent);
+    }
+
+    /* ── Exact Gesso RadioGroupItem: filled variant (radio-group.tsx) ──────────────── */
+    .gesso-radio {
+      display: inline-flex;
+      width: 16px;
+      height: 16px;
+      flex: none;
+      border-radius: 999px;
+      box-sizing: border-box;
+      background: transparent;
+      box-shadow: inset 0 0 0 1.25px var(--gesso-edge);
+      transition: box-shadow 140ms ease, background-color 140ms ease;
+    }
+    .radio-row.selected .gesso-radio {
+      background: var(--gesso-on-accent);
+      box-shadow: inset 0 0 0 5px var(--gesso-accent);
+    }
+
+    /* ── Exact Tally chips, dots, KeyChips, meters (index.css) ─────────────────────── */
+    .hw-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 20px;
+      padding: 0 7px;
+      border-radius: max(3px, calc(var(--gesso-radius-control) - 3px));
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--gesso-text-2);
+      background: var(--gesso-raised);
+    }
+    .hw-chip.text-cloud { color: var(--vaak-cloud); }
+    .hw-chip.rec { color: var(--vaak-level); }
+    .ready-tag { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--gesso-text-2); }
+    .status-dot-ok { width: 7px; height: 7px; border-radius: 50%; background: var(--vaak-level); display: inline-block; flex: none; }
+    .status-dot-cloud { width: 7px; height: 7px; border-radius: 50%; background: var(--vaak-cloud); display: inline-block; flex: none; }
+    .mono { font-family: "IBM Plex Mono", ui-monospace, monospace; }
+
+    .key-chip {
+      display: inline-flex; align-items: center;
+      height: 22px; padding: 0 7px; border-radius: max(3px, calc(var(--gesso-radius-control) - 3px));
+      background: var(--gesso-raised);
+      font-size: 12px; font-weight: 500; color: var(--gesso-text-1);
+      white-space: nowrap;
+      transition: background-color 90ms, color 90ms;
+    }
+    .key-chip[data-pressed] { background: var(--gesso-text-1); color: var(--gesso-ground); }
+    .key-gesture { font-size: 12px; color: var(--gesso-text-3); white-space: nowrap; }
+
+    .mini-level { display: inline-block; width: 72px; height: 4px; border-radius: 2px; background: var(--gesso-raised); overflow: hidden; }
+    .mini-level > span { display: block; height: 100%; background: var(--vaak-level); transform-origin: left; transition: transform 60ms linear; }
+
+    .progress { width: 100%; height: 6px; border-radius: 3px; background: var(--gesso-raised); overflow: hidden; }
+    .progress-fill {
+      position: relative;
+      height: 100%;
+      border-radius: 3px;
+      background: var(--gesso-accent);
+      width: 0%;
+      overflow: hidden;
+      transition: width 220ms var(--spring), background-color 220ms ease;
+    }
+    .progress-fill.sweeping::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(90deg, transparent 0%, color-mix(in srgb, var(--gesso-on-accent) 45%, transparent) 50%, transparent 100%);
+      transform: translateX(-100%);
+      animation: barSweep 1.5s var(--spring) infinite;
+    }
+    @keyframes barSweep {
+      from { transform: translateX(-100%); }
+      to { transform: translateX(180%); }
+    }
+
+    /* Exact Tally warming lamp from vaak-settings/src/index.css */
+    .tally-lamp-warm {
+      display: inline-block;
+      width: 8px;
+      height: 8px;
+      flex: none;
+      border-radius: 50%;
+      background: var(--gesso-text-2);
+      animation: lampWarm 0.95s ease-in-out infinite alternate;
+    }
+    @keyframes lampWarm {
+      from { opacity: 0.28; transform: scale(0.88); }
+      to { opacity: 1; transform: scale(1); }
+    }
+
+    /* ── Exact Tally Floating Pill (index.css) ─────────────────────────────────────── */
+    .pill {
+      display: inline-flex; height: 44px; align-items: center;
+      border: 1px solid var(--pill-edge); border-radius: 22px;
+      background: var(--pill-ground); color: var(--pill-ink);
+      box-shadow: 0 8px 22px rgb(0 0 0 / 0.26), 0 1px 3px rgb(0 0 0 / 0.30);
+      padding: 0 8px 0 16px; gap: 10px; white-space: nowrap;
+    }
+    .pill[data-phase="ready"] { padding-right: 18px; }
+    .pill .lamp {
+      width: 10px; height: 10px; border-radius: 50%; flex: none; box-sizing: border-box;
+      border: 1.5px solid var(--pill-muted);
+    }
+    .pill .lamp[data-phase="ready"] { border-color: var(--pill-level); background: var(--pill-level); }
+    .pill .lamp[data-phase="listening"] { border-color: var(--pill-live); background: var(--pill-live); box-shadow: 0 0 0 3px color-mix(in srgb, var(--pill-live) 28%, transparent); }
+    .pill .lamp[data-phase="processing"] { border-color: var(--pill-ink); background: var(--pill-ink); }
+    .t-meter { position: relative; display: block; width: 56px; height: 6px; flex: none; overflow: hidden; border-radius: 3px; background: rgb(255 255 255 / 0.12); }
+    .t-meter-fill { position: absolute; inset: 0; background: var(--pill-level); transform-origin: left; transition: transform 60ms linear; border-radius: 3px; }
+    .pill-text { font-size: 13.5px; font-weight: 500; }
+    .pill-badge {
+      display: inline-flex; height: 28px; align-items: center; padding: 0 10px; border-radius: 14px;
+      background: rgb(255 255 255 / 0.08);
+      font-family: "IBM Plex Mono", monospace; font-size: 11.5px; letter-spacing: 0.06em; color: var(--pill-ink);
+    }
+
+    /* ── Stage & Windows ───────────────────────────────────────────────────────────── */
+    .stage-wrap { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 14px; }
+    .win-caption { font-size: 12px; color: var(--gesso-text-3); display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: center; }
+
+    .titlebar {
+      height: 36px; padding: 0 10px 0 14px;
+      display: flex; align-items: center; justify-content: space-between;
+      border-bottom: 1px solid var(--gesso-line);
+      background: var(--gesso-ground); user-select: none;
+    }
+    .titlebar-left { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--gesso-text-2); }
+    .titlebar-btns { display: flex; align-items: center; gap: 2px; }
+    .tb-btn {
+      width: 28px; height: 24px; border: 0; background: transparent; color: var(--gesso-text-3);
+      border-radius: max(3px, calc(var(--gesso-radius-control) - 3px)); display: grid; place-items: center; cursor: pointer; font-size: 12px;
+    }
+    .tb-btn:hover { background: var(--vaak-select); color: var(--gesso-text-1); }
+
+    /* Brand lockup: exact व. mark + exact vaak. wordmark */
+    .brand-lockup { display: flex; align-items: center; gap: 14px; }
+    .brand-mark {
+      width: 44px; height: 44px; border-radius: 10px; flex: none;
+      box-shadow: 0 2px 10px rgb(0 0 0 / 0.25), 0 0 0 1px rgb(255 255 255 / 0.08);
+      display: block;
+    }
+    .brand-mark-sm { width: 18px; height: 18px; border-radius: 4px; flex: none; display: block; }
+
+    /* ── PART 1: Custom Tally Windows Installer Window (492px) ─────────────────────── */
+    .installer-win {
+      width: 492px; max-width: 100%;
+      border-radius: var(--gesso-radius-container);
+      background: var(--gesso-surface);
+      box-shadow: var(--shadow);
+      overflow: hidden;
+      display: flex; flex-direction: column;
+    }
+    .inst-body { padding: 24px 26px 20px; display: flex; flex-direction: column; gap: 18px; }
+    .inst-hero { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; }
+    .inst-tagline { margin: 6px 0 0; font-size: 13px; color: var(--gesso-text-2); line-height: 1.45; }
+
+    .rows { border-top: 1px solid var(--gesso-line); }
+    .row {
+      display: flex; align-items: center; justify-content: space-between; gap: 14px;
+      padding: 12px 0; border-bottom: 1px solid var(--gesso-line);
+    }
+    .row-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+    .row-title { font-size: 13.5px; font-weight: 500; color: var(--gesso-text-1); display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+    .row-sub { font-size: 12px; color: var(--gesso-text-3); line-height: 1.45; }
+
+    .path-disclosure {
+      font-size: 12px; color: var(--gesso-text-3); background: none; border: 0; padding: 0;
+      cursor: pointer; display: inline-flex; align-items: center; gap: 5px; align-self: flex-start;
+    }
+    .path-disclosure:hover { color: var(--gesso-text-2); }
+    .path-box {
+      display: flex; align-items: center; gap: 8px; padding: 6px 10px;
+      border-radius: var(--gesso-radius-control); background: var(--gesso-ground);
+      border: 1px solid var(--gesso-line); font-size: 12px; color: var(--gesso-text-2);
+    }
+    .path-box span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+    .inst-foot {
+      padding: 14px 26px 16px;
+      border-top: 1px solid var(--gesso-line);
+      background: var(--gesso-ground);
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    }
+    .inst-meta { font-size: 11.5px; color: var(--gesso-text-3); }
+
+    .step-list { display: flex; flex-direction: column; gap: 10px; }
+    .step-item { display: flex; align-items: center; gap: 10px; font-size: 12.5px; color: var(--gesso-text-3); }
+    .step-item.done { color: var(--gesso-text-2); }
+    .step-item.active { color: var(--gesso-text-1); font-weight: 500; }
+    .step-icon { width: 16px; height: 16px; display: grid; place-items: center; flex: none; }
+    .ph-spin {
+      width: 14px;
+      height: 14px;
+      flex: none;
+      color: var(--gesso-text-1);
+      animation: rot 850ms linear infinite;
+    }
+    @keyframes rot { to { transform: rotate(360deg); } }
+
+    .done-banner {
+      display: flex; align-items: center; gap: 13px;
+      padding: 14px 16px; border-radius: var(--gesso-radius-container);
+      background: var(--gesso-ground); border: 1px solid var(--gesso-line);
+    }
+    .done-check {
+      width: 28px; height: 28px; border-radius: 50%;
+      background: color-mix(in srgb, var(--vaak-level) 16%, transparent);
+      color: var(--vaak-level); display: grid; place-items: center; font-weight: 600; flex: none;
+    }
+
+    /* ── PART 2: First-Run Welcome inside vaak-settings.exe (locked 900×620) ───────── */
+    .settings-win {
+      width: 900px; max-width: 100%; height: 620px;
+      border-radius: var(--gesso-radius-container);
+      background: var(--gesso-surface);
+      box-shadow: var(--shadow);
+      overflow: hidden;
+      display: flex; flex-direction: column;
+    }
+    .onboard-wrap {
+      flex: 1; min-height: 0; max-width: 680px; width: 100%; margin: 0 auto;
+      padding: 28px 36px 24px;
+      display: flex; flex-direction: column;
+      overflow: hidden;
+    }
+    .onboard-top {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      margin-bottom: 20px;
+      flex: none;
+    }
+    .step-pill {
+      display: inline-flex; align-items: center; gap: 6px;
+      height: 24px; padding: 0 9px; border-radius: max(3px, calc(var(--gesso-radius-control) - 3px));
+      background: var(--gesso-raised); color: var(--gesso-text-2);
+      font-size: 11.5px; font-weight: 500;
+    }
+    .onboard-title { font-size: 22px; font-weight: 600; letter-spacing: -0.015em; margin: 0 0 6px; }
+    .onboard-sub { font-size: 13.5px; color: var(--gesso-text-2); margin: 0 0 18px; line-height: 1.5; }
+
+    .radio-list { border-top: 1px solid var(--gesso-line); }
+    .radio-row {
+      display: flex; align-items: center; gap: 14px;
+      padding: 13px 10px; border-bottom: 1px solid var(--gesso-line);
+      cursor: pointer; transition: background-color 120ms;
+    }
+    .radio-row:hover { background: var(--vaak-select); }
+    .radio-row.selected { background: var(--vaak-select); }
+    .radio-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+    .radio-size { font-size: 12.5px; color: var(--gesso-text-3); font-variant-numeric: tabular-nums; flex: none; }
+
+    /* ── While-Downloading Split Tour (Step 1b — Figma/Linear inspired, fixed 900×620) */
+    .tour-shell {
+      flex: 1;
+      min-height: 0;
+      display: grid;
+      grid-template-columns: 256px 1fr;
+      overflow: hidden;
+    }
+    .tour-rail {
+      background: var(--gesso-ground);
+      border-right: 1px solid var(--gesso-line);
+      padding: 24px 18px 20px;
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }
+    .tour-rail-head {
+      padding: 0 6px 18px;
+      border-bottom: 1px solid var(--gesso-line);
+      margin-bottom: 12px;
+    }
+    .tour-rail-title {
+      font-size: 15px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      margin: 0 0 3px;
+      color: var(--gesso-text-1);
+    }
+    .tour-rail-sub {
+      font-size: 12px;
+      color: var(--gesso-text-3);
+      margin: 0;
+      line-height: 1.45;
+    }
+
+    .chapter-list {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      flex: 1;
+    }
+    .chapter-btn {
+      position: relative;
+      display: flex;
+      align-items: flex-start;
+      gap: 11px;
+      width: 100%;
+      text-align: left;
+      padding: 10px 10px 11px;
+      border: 0;
+      border-radius: var(--gesso-radius-control);
+      background: transparent;
+      color: var(--gesso-text-3);
+      cursor: pointer;
+      overflow: hidden;
+      transition: background-color 140ms, color 140ms;
+    }
+    .chapter-btn:hover { background: var(--vaak-select); color: var(--gesso-text-2); }
+    .chapter-btn.active {
+      background: var(--gesso-surface);
+      color: var(--gesso-text-1);
+      box-shadow: inset 0 0 0 1px var(--gesso-line);
+    }
+    .chapter-icon {
+      width: 18px;
+      height: 18px;
+      margin-top: 1px;
+      color: var(--gesso-text-3);
+      flex: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      transition: color 140ms;
+    }
+    .chapter-btn.active .chapter-icon { color: var(--gesso-text-1); }
+    .chapter-copy { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+    .chapter-name { font-size: 13px; font-weight: 500; line-height: 1.3; }
+    .chapter-cue { font-size: 11.5px; color: var(--gesso-text-3); line-height: 1.35; }
+    .chapter-timer {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: 2px;
+      background: transparent;
+      overflow: hidden;
+    }
+    .chapter-btn.active .chapter-timer::after {
+      content: "";
+      display: block;
+      height: 100%;
+      width: 100%;
+      background: var(--gesso-accent);
+      opacity: 0.45;
+      transform-origin: left;
+      animation: chapterFill 7s linear infinite;
+    }
+    .tour-shell.paused-tour .chapter-btn.active .chapter-timer::after {
+      animation: none;
+      transform: scaleX(0);
+    }
+    @keyframes chapterFill {
+      from { transform: scaleX(0); }
+      to { transform: scaleX(1); }
+    }
+
+    /* Pinned download card in rail bottom */
+    .rail-dl {
+      margin-top: auto;
+      padding: 13px 13px 12px;
+      border-radius: var(--gesso-radius-container);
+      background: var(--gesso-surface);
+      border: 1px solid var(--gesso-line);
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .rail-dl-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--gesso-text-3);
+    }
+    .rail-dl-state {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .rail-dl-name {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--gesso-text-1);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .rail-dl-meta {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      font-size: 11px;
+      color: var(--gesso-text-3);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    .rail-dl-link {
+      border: 0;
+      background: none;
+      padding: 0;
+      font: inherit;
+      font-size: 11px;
+      color: var(--gesso-text-3);
+      cursor: pointer;
+      white-space: nowrap;
+      text-decoration: underline;
+      text-underline-offset: 2px;
+    }
+    .rail-dl-link:hover { color: var(--gesso-text-1); }
+
+    /* Right Showcase Stage (fixed geometry, zero shift) */
+    .tour-main {
+      padding: 26px 32px 22px;
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      overflow: hidden;
+    }
+    .tour-header {
+      height: 82px;
+      flex: none;
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-start;
+    }
+    .tour-eyebrow {
+      font-family: "IBM Plex Mono", monospace;
+      font-size: 11px;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      color: var(--gesso-text-3);
+      margin-bottom: 6px;
+    }
+    .tour-h {
+      font-size: 20px;
+      font-weight: 600;
+      letter-spacing: -0.015em;
+      margin: 0 0 5px;
+      line-height: 1.25;
+    }
+    .tour-p {
+      font-size: 13px;
+      color: var(--gesso-text-2);
+      margin: 0;
+      line-height: 1.45;
+    }
+
+    /* Tactile Studio Canvas — exact fixed height across all 4 chapters */
+    .studio-canvas {
+      position: relative;
+      height: 364px;
+      flex: none;
+      margin-top: 12px;
+      border-radius: var(--gesso-radius-container);
+      border: 1px solid var(--gesso-line);
+      background-color: var(--gesso-ground);
+      background-image: radial-gradient(color-mix(in srgb, var(--gesso-ink) 9%, transparent) 1px, transparent 1px);
+      background-size: 16px 16px;
+      overflow: hidden;
+    }
+    .slide-scene {
+      position: absolute;
+      inset: 0;
+      padding: 20px 22px 16px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      opacity: 0;
+      transform: translateY(6px);
+      pointer-events: none;
+      transition: opacity 220ms var(--spring), transform 240ms var(--spring);
+    }
+    .slide-scene.active {
+      opacity: 1;
+      transform: translateY(0);
+      pointer-events: auto;
+    }
+
+    /* Mini desktop window chrome inside studio canvas */
+    .mini-win {
+      border-radius: var(--gesso-radius-container);
+      background: var(--gesso-surface);
+      border: 1px solid var(--gesso-line);
+      box-shadow: 0 12px 32px rgb(0 0 0 / 0.14);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+    html.dark .mini-win {
+      box-shadow: 0 14px 36px rgb(0 0 0 / 0.45);
+    }
+    .mini-bar {
+      height: 30px;
+      padding: 0 12px;
+      border-bottom: 1px solid var(--gesso-line);
+      background: color-mix(in srgb, var(--gesso-ground) 72%, var(--gesso-surface));
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11.5px;
+      color: var(--gesso-text-3);
+    }
+    .mini-dots { display: flex; gap: 5px; }
+    .mini-dots span {
+      width: 7px; height: 7px; border-radius: 50%;
+      background: color-mix(in srgb, var(--gesso-ink) 16%, transparent);
+    }
+    .mini-body {
+      padding: 15px 16px;
+      font-size: 13.5px;
+      line-height: 1.55;
+      color: var(--gesso-text-1);
+      min-height: 104px;
+    }
+    .caret {
+      display: inline-block;
+      width: 1.5px;
+      height: 16px;
+      background: var(--gesso-accent);
+      vertical-align: -2.5px;
+      animation: blink 1s steps(2, end) infinite;
+    }
+    .s0-input-line {
+      position: relative;
+      display: flex;
+      align-items: center;
+      min-height: 24px;
+      font-size: 14px;
+      color: var(--gesso-text-1);
+    }
+    .s0-placeholder {
+      color: color-mix(in srgb, var(--gesso-text-3) 68%, transparent);
+      margin-left: 2px;
+      user-select: none;
+    }
+    @keyframes blink { 0%, 49% { opacity: 1; } 50%, 100% { opacity: 0; } }
+
+    .canvas-dock {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+    }
+    .canvas-legend {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 16px;
+      flex-wrap: wrap;
+      padding-top: 10px;
+      border-top: 1px solid var(--gesso-line);
+      font-size: 11.5px;
+      color: var(--gesso-text-2);
+    }
+    .legend-pair { display: inline-flex; align-items: center; gap: 6px; }
+
+    /* Interactive switcher pills inside slides 2 & 4 */
+    .scene-switcher {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .scene-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 28px;
+      padding: 0 11px;
+      border-radius: var(--gesso-radius-control);
+      border: 1px solid var(--gesso-line);
+      background: var(--gesso-surface);
+      color: var(--gesso-text-2);
+      font: inherit;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background-color 140ms, color 140ms, border-color 140ms;
+    }
+    .scene-pill:hover { color: var(--gesso-text-1); border-color: var(--gesso-edge); }
+    .scene-pill.active {
+      background: var(--gesso-accent);
+      color: var(--gesso-on-accent);
+      border-color: var(--gesso-accent);
+    }
+
+    /* Slide 2 mode transformation preview */
+    .mode-io {
+      display: grid;
+      grid-template-rows: auto 1fr;
+      gap: 10px;
+    }
+    .mode-heard {
+      font-size: 12px;
+      color: var(--gesso-text-3);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .mode-written {
+      padding: 12px 14px;
+      border-radius: var(--gesso-radius-control);
+      background: var(--gesso-ground);
+      border: 1px solid var(--gesso-line);
+      font-size: 13px;
+      line-height: 1.5;
+      color: var(--gesso-text-1);
+      min-height: 76px;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 6px;
+    }
+    .mode-written.code-out {
+      font-family: "IBM Plex Mono", monospace;
+      font-size: 12.5px;
+    }
+
+    /* Slide 3 Loom-style tactile calibration diff */
+    .calib-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .calib-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 11px 14px;
+      border-radius: var(--gesso-radius-container);
+      background: var(--gesso-surface);
+      border: 1px solid var(--gesso-line);
+      font-size: 13px;
+      transition: border-color 180ms, background-color 180ms;
+    }
+    .calib-row.hl {
+      border-color: var(--gesso-edge-strong);
+      box-shadow: 0 4px 14px rgb(0 0 0 / 0.10);
+    }
+    .strike-word {
+      color: var(--gesso-text-3);
+      text-decoration: line-through;
+      text-decoration-thickness: 1.5px;
+      padding: 1px 4px;
+      border-radius: max(3px, calc(var(--gesso-radius-control) - 3px));
+      background: color-mix(in srgb, var(--gesso-ink) 5%, transparent);
+    }
+    .fixed-word {
+      color: var(--gesso-text-1);
+      font-weight: 600;
+      padding: 1px 6px;
+      border-radius: max(3px, calc(var(--gesso-radius-control) - 3px));
+      background: color-mix(in srgb, var(--vaak-level) 14%, transparent);
+    }
+    .calib-strip {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 14px;
+      border-radius: var(--gesso-radius-container);
+      background: var(--gesso-surface);
+      border: 1px solid var(--gesso-line);
+      font-size: 12px;
+      color: var(--gesso-text-2);
+    }
+    .wave-bars {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      height: 16px;
+    }
+    .wave-bars span {
+      width: 2.5px;
+      border-radius: 2px;
+      background: var(--vaak-level);
+      animation: wavePulse 900ms ease-in-out infinite alternate;
+    }
+    .wave-bars span:nth-child(1) { height: 6px; animation-delay: 0ms; }
+    .wave-bars span:nth-child(2) { height: 14px; animation-delay: 140ms; }
+    .wave-bars span:nth-child(3) { height: 10px; animation-delay: 280ms; }
+    .wave-bars span:nth-child(4) { height: 16px; animation-delay: 90ms; }
+    .wave-bars span:nth-child(5) { height: 8px; animation-delay: 210ms; }
+    @keyframes wavePulse {
+      from { transform: scaleY(0.35); opacity: 0.65; }
+      to { transform: scaleY(1); opacity: 1; }
+    }
+
+    /* Slide 4 Voice editing & floating explain card */
+    .edit-selection {
+      padding: 2px 5px;
+      border-radius: 4px;
+      background: color-mix(in srgb, var(--gesso-accent) 14%, transparent);
+      color: var(--gesso-text-1);
+    }
+    .edit-replaced {
+      padding: 2px 6px;
+      border-radius: 4px;
+      background: color-mix(in srgb, var(--vaak-level) 15%, transparent);
+      color: var(--gesso-text-1);
+      font-weight: 500;
+    }
+    .explain-popup {
+      margin-top: 10px;
+      padding: 11px 14px;
+      border-radius: var(--gesso-radius-container);
+      background: var(--pill-ground);
+      color: var(--pill-ink);
+      border: 1px solid var(--pill-edge);
+      box-shadow: 0 12px 28px rgb(0 0 0 / 0.32);
+      font-size: 12px;
+      line-height: 1.5;
+    }
+    .explain-popup-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11px;
+      color: var(--pill-muted);
+      margin-bottom: 5px;
+    }
+
+    .tour-foot {
+      margin-top: auto;
+      padding-top: 18px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex: none;
+    }
+    .tour-foot-right { display: flex; align-items: center; gap: 8px; }
+    .btn-icon { width: 32px; padding: 0; }
+
+    /* Step 2: Live dictation test stage (matches Home.tsx .stage + .landing) */
+    .home-stage {
+      border-radius: var(--gesso-radius-container);
+      border: 1px solid var(--gesso-line);
+      background: var(--gesso-ground);
+      padding: 18px 22px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .mic-strip {
+      display: flex; align-items: center; justify-content: space-between; gap: 14px;
+      padding-bottom: 14px; border-bottom: 1px solid var(--gesso-line);
+    }
+    /* Gesso Select trigger + popup (exact --gesso-radius-control / --gesso-radius-container) */
+    .gesso-select-wrap { position: relative; }
+    .gesso-select-trigger {
+      display: inline-flex; align-items: center; justify-content: space-between; gap: 10px;
+      height: 32px; min-width: 210px; max-width: 240px; padding: 0 10px 0 11px;
+      border-radius: var(--gesso-radius-control);
+      border: 0;
+      background: var(--gesso-surface);
+      color: var(--gesso-text-1);
+      box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--gesso-edge-strong) 45%, transparent);
+      font: inherit; font-size: 12.5px; font-weight: 500;
+      cursor: pointer; transition: background-color 120ms;
+    }
+    .gesso-select-trigger:hover { background: var(--vaak-select); }
+    .gesso-select-trigger span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .gesso-select-menu {
+      position: absolute; top: -6px; right: -6px; z-index: 30;
+      min-width: 256px; padding: 5px;
+      border-radius: var(--gesso-radius-container);
+      background: var(--gesso-panel);
+      border: 1px solid var(--gesso-line);
+      box-shadow: 0 14px 36px rgb(0 0 0 / 0.28);
+      display: flex; flex-direction: column; gap: 2px;
+    }
+    .gesso-select-item {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      width: 100%; border: 0; background: transparent; color: var(--gesso-text-1);
+      padding: 7px 9px; border-radius: var(--gesso-radius-control);
+      text-align: left; font: inherit; cursor: pointer;
+      transition: background-color 100ms;
+    }
+    .gesso-select-item:hover { background: var(--vaak-select); }
+    .gesso-select-item-copy { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+    .gesso-select-item-name { font-size: 12.5px; font-weight: 500; color: var(--gesso-text-1); }
+    .gesso-select-item-sub { font-size: 11px; color: var(--gesso-text-3); }
+    .gesso-select-check { width: 14px; height: 14px; color: var(--gesso-text-1); flex: none; opacity: 0; }
+    .gesso-select-item.selected .gesso-select-check { opacity: 1; }
+    .landing-box {
+      width: 100%; min-height: 54px; padding: 10px 2px;
+      border: 0; border-bottom: 1.5px solid var(--gesso-line);
+      background: transparent; color: var(--gesso-text-1);
+      font: inherit; font-size: 14.5px; line-height: 1.55;
+      outline: none; resize: none;
+      transition: border-color 150ms;
+    }
+    .landing-box:focus { border-bottom-color: var(--gesso-accent); }
+    .pill-floor { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 4px; }
+
+    .ready-callout {
+      margin-top: 14px;
+      padding: 12px 15px;
+      border-radius: var(--gesso-radius-container);
+      background: var(--gesso-ground);
+      border: 1px solid var(--gesso-line);
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      opacity: 0;
+      transform: translateY(4px);
+      pointer-events: none;
+      transition: opacity 220ms var(--spring), transform 240ms var(--spring);
+    }
+    .ready-callout.visible {
+      opacity: 1;
+      transform: translateY(0);
+      pointer-events: auto;
+    }
+    .ready-callout-check {
+      width: 26px; height: 26px; border-radius: 50%; flex: none;
+      background: color-mix(in srgb, var(--vaak-level) 16%, transparent);
+      color: var(--vaak-level);
+      display: grid; place-items: center;
+    }
+
+    .onboard-foot {
+      margin-top: auto;
+      padding-top: 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+
+  <!-- Prototype Controls -->
+  <div class="proto-bar">
+    <div class="proto-bar-group">
+      <span class="proto-label">View</span>
+      <div class="segmented" role="tablist">
+        <button id="tab-installer" class="active" onclick="setView('installer')">1. Installer (vaak-setup-x64.exe)</button>
+        <button id="tab-welcome" onclick="setView('welcome')">2. First-Run Welcome (vaak-settings.exe)</button>
+        <button id="tab-tour" onclick="setView('tour')">2b. While-Downloading Tour</button>
+      </div>
+    </div>
+    <div class="proto-bar-group">
+      <span class="proto-label">PC</span>
+      <div class="segmented">
+        <button id="hw-gpu" class="active" onclick="setHardware('gpu')">NVIDIA RTX 4050</button>
+        <button id="hw-cpu" onclick="setHardware('cpu')">CPU-only</button>
+      </div>
+      <div class="segmented">
+        <button id="th-dark" class="active" onclick="setTheme('dark')">Dark</button>
+        <button id="th-light" onclick="setTheme('light')">Light</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ══════════════════════════════════════════════════════════════════════════════ -->
+  <!-- PART 1: CUSTOM TALLY WINDOWS INSTALLER                                         -->
+  <!-- ══════════════════════════════════════════════════════════════════════════════ -->
+  <div id="view-installer" class="stage-wrap">
+    <div class="win-caption">
+      <span>Custom Tauri / WebView2 setup window using exact Gesso/Tally components + व. brand mark (~492 px · ~38 MB offline single .exe)</span>
+      <button class="btn btn-ghost btn-sm" onclick="toggleUninstallPreview()">Preview Uninstall dialog</button>
+    </div>
+
+    <div class="installer-win">
+      <div class="titlebar">
+        <div class="titlebar-left">
+          <!-- Exact व. mark (docs/brand/dist/vaak-mark.svg) -->
+          <svg class="brand-mark-sm" viewBox="0 0 1024 1024" aria-hidden="true">
+            <rect width="1024" height="1024" rx="228" fill="#16171a"/>
+            <path d="M601.29 334.62H508.81V722.81H601.29ZM485.36 358.32H664.57L659.58 289.19H480.37ZM216.98 358.32H630.5L625.36 289.19H212ZM256.23 547.65Q256.23 614.98 292.52 648.06Q328.82 681.14 394.35 681.14Q426.8 681.14 449.04 673.72Q471.28 666.29 484.91 652.04Q498.54 637.78 504.74 617.63H514.74L510.22 554Q504.04 578.63 483.05 591.26Q462.05 603.89 425.49 603.89Q387.47 603.89 369.55 589.87Q351.62 575.85 351.62 544.54V541.33Q351.62 511.02 369.12 496.74Q386.61 482.45 422.52 482.45Q436.7 482.45 449.21 483.68Q461.72 484.9 473.06 487.53L466.85 414.65Q451.88 410.76 435.09 408.74Q418.3 406.72 398.89 406.72Q328.75 406.72 292.49 439.97Q256.23 473.22 256.23 540.5Z" fill="#fbfbfc"/>
+            <circle cx="753.5" cy="664.3" r="58.5" fill="#d9342a"/>
+          </svg>
+          <span>vaak Setup · v0.1.0-alpha.1</span>
+        </div>
+        <div class="titlebar-btns">
+          <button class="tb-btn" title="Minimize">—</button>
+          <button class="tb-btn" title="Close" onclick="resetInstaller()">✕</button>
+        </div>
+      </div>
+
+      <!-- Installer State A: Ready -->
+      <div id="inst-ready">
+        <div class="inst-body">
+          <div class="inst-hero">
+            <div class="brand-lockup">
+              <!-- Exact व. emblem -->
+              <svg class="brand-mark" viewBox="0 0 1024 1024" aria-label="vaak emblem">
+                <rect width="1024" height="1024" rx="228" fill="#16171a"/>
+                <path d="M601.29 334.62H508.81V722.81H601.29ZM485.36 358.32H664.57L659.58 289.19H480.37ZM216.98 358.32H630.5L625.36 289.19H212ZM256.23 547.65Q256.23 614.98 292.52 648.06Q328.82 681.14 394.35 681.14Q426.8 681.14 449.04 673.72Q471.28 666.29 484.91 652.04Q498.54 637.78 504.74 617.63H514.74L510.22 554Q504.04 578.63 483.05 591.26Q462.05 603.89 425.49 603.89Q387.47 603.89 369.55 589.87Q351.62 575.85 351.62 544.54V541.33Q351.62 511.02 369.12 496.74Q386.61 482.45 422.52 482.45Q436.7 482.45 449.21 483.68Q461.72 484.9 473.06 487.53L466.85 414.65Q451.88 410.76 435.09 408.74Q418.3 406.72 398.89 406.72Q328.75 406.72 292.49 439.97Q256.23 473.22 256.23 540.5Z" fill="#fbfbfc"/>
+                <circle cx="753.5" cy="664.3" r="58.5" fill="#d9342a"/>
+              </svg>
+              <div>
+                <div style="display:flex;align-items:center;gap:10px">
+                  <svg role="img" aria-label="vaak" viewBox="0.0 -66.1 222.6 67.2" height="19" width="63">
+                    <path fill="currentColor" d="M26.37 -8.48 L36.90 -49.03 L50.10 -49.03 L36.09 -0.00 L15.42 -0.00 L1.35 -49.03 L14.63 -49.03 L25.20 -8.48 L26.37 -8.48 Z M82.51 -0.00 L82.95 -11.98 L82.60 -13.08 L82.60 -28.44 L82.57 -30.64 Q82.57 -35.45 79.95 -37.71 Q77.32 -39.96 71.35 -39.96 Q66.32 -39.96 61.89 -38.63 Q57.46 -37.29 53.70 -35.55 L54.81 -45.76 Q57.00 -46.89 59.84 -47.92 Q62.67 -48.96 66.15 -49.60 Q69.63 -50.24 73.68 -50.24 Q79.72 -50.24 83.85 -48.82 Q87.98 -47.40 90.46 -44.76 Q92.95 -42.11 94.06 -38.44 Q95.17 -34.77 95.17 -30.29 L95.17 -0.00 L82.51 -0.00 Z M66.46 1.14 Q59.15 1.14 55.33 -2.51 Q51.51 -6.17 51.51 -12.90 L51.51 -14.30 Q51.51 -21.46 55.91 -24.88 Q60.31 -28.30 69.86 -29.58 L83.74 -31.49 L84.48 -23.24 L71.70 -21.41 Q67.48 -20.83 65.72 -19.39 Q63.96 -17.95 63.96 -15.16 L63.96 -14.65 Q63.96 -11.92 65.69 -10.38 Q67.42 -8.85 71.10 -8.85 Q74.38 -8.85 76.75 -9.89 Q79.12 -10.93 80.63 -12.68 Q82.14 -14.42 82.79 -16.53 L84.58 -10.20 L82.38 -10.20 Q81.60 -7.06 79.84 -4.49 Q78.07 -1.92 74.85 -0.39 Q71.63 1.14 66.46 1.14 Z M132.86 -0.00 L133.30 -11.98 L132.95 -13.08 L132.95 -28.44 L132.92 -30.64 Q132.92 -35.45 130.30 -37.71 Q127.67 -39.96 121.70 -39.96 Q116.67 -39.96 112.24 -38.63 Q107.81 -37.29 104.05 -35.55 L105.16 -45.76 Q107.35 -46.89 110.19 -47.92 Q113.02 -48.96 116.50 -49.60 Q119.98 -50.24 124.03 -50.24 Q130.07 -50.24 134.20 -48.82 Q138.33 -47.40 140.81 -44.76 Q143.30 -42.11 144.41 -38.44 Q145.52 -34.77 145.52 -30.29 L145.52 -0.00 L132.86 -0.00 Z M116.81 1.14 Q109.50 1.14 105.68 -2.51 Q101.86 -6.17 101.86 -12.90 L101.86 -14.30 Q101.86 -21.46 106.26 -24.88 Q110.66 -28.30 120.21 -29.58 L134.09 -31.49 L134.83 -23.24 L122.05 -21.41 Q117.83 -20.83 116.07 -19.39 Q114.31 -17.95 114.31 -15.16 L114.31 -14.65 Q114.31 -11.92 116.04 -10.38 Q117.77 -8.85 121.45 -8.85 Q124.73 -8.85 127.10 -9.89 Q129.47 -10.93 130.98 -12.68 Q132.49 -14.42 133.14 -16.53 L134.93 -10.20 L132.73 -10.20 Q131.95 -7.06 130.19 -4.49 Q128.42 -1.92 125.20 -0.39 Q121.98 1.14 116.81 1.14 Z M186.28 -0.00 L170.22 -21.59 L165.85 -21.59 L165.85 -29.96 L170.25 -29.96 L185.75 -49.03 L200.53 -49.03 L180.63 -24.92 L180.63 -27.49 L201.31 -0.00 L186.28 -0.00 Z M154.79 -0.00 L154.79 -66.10 L167.55 -66.10 L167.55 -0.00 L154.79 -0.00 Z"/>
+                    <circle cx="215.1" cy="-7.5" r="7.5" style="fill: var(--vaak-live)"/>
+                  </svg>
+                  <span class="hw-chip mono">0.1.0-alpha.1</span>
+                </div>
+                <p class="inst-tagline">Private voice dictation and editing for Windows 11. Runs on this PC by default.</p>
+              </div>
+            </div>
+          </div>
+
+          <div class="rows">
+            <div class="row">
+              <div class="row-copy">
+                <span class="row-title">Start with Windows</span>
+                <span class="row-sub">Keep vaak ready in the system tray when you sign in.</span>
+              </div>
+              <!-- Exact Gesso Rail Switch -->
+              <button class="gesso-switch" role="switch" aria-checked="true" aria-label="Start with Windows" onclick="toggleSwitch(this)">
+                <svg viewBox="0 0 36 20" width="36" height="20" aria-hidden="true">
+                  <rect x="0" y="8" width="36" height="4" rx="2" class="sw-rail"/>
+                  <rect x="0.5" y="2.5" width="15" height="15" rx="6" class="sw-knob"/>
+                </svg>
+              </button>
+            </div>
+            <div class="row">
+              <div class="row-copy">
+                <span class="row-title">Install WSL2 terminal bridge <span class="hw-chip">WSL2 detected</span></span>
+                <span class="row-sub">Native paste into herdr, tmux, Zellij, and Neovim.</span>
+              </div>
+              <button class="gesso-switch" role="switch" aria-checked="true" aria-label="Install WSL2 bridge" onclick="toggleSwitch(this)">
+                <svg viewBox="0 0 36 20" width="36" height="20" aria-hidden="true">
+                  <rect x="0" y="8" width="36" height="4" rx="2" class="sw-rail"/>
+                  <rect x="0.5" y="2.5" width="15" height="15" rx="6" class="sw-knob"/>
+                </svg>
+              </button>
+            </div>
+            <div class="row">
+              <div class="row-copy">
+                <span class="row-title">Install folder</span>
+                <span class="row-sub mono" id="inst-dir-display" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">C:\Users\apatt\AppData\Local\vaak</span>
+              </div>
+              <button class="btn btn-outline btn-sm" onclick="pickInstallDir()">Change…</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="inst-foot">
+          <span class="inst-meta">Per-user install · ~90 MB · No admin required</span>
+          <button class="btn btn-primary btn-sm" onclick="runInstall()">Install vaak</button>
+        </div>
+      </div>
+
+      <!-- Installer State B: Installing -->
+      <div id="inst-progress" class="hidden">
+        <div class="inst-body">
+          <div class="brand-lockup" style="gap:11px">
+            <svg class="brand-mark" style="width:34px;height:34px;border-radius:8px" viewBox="0 0 1024 1024" aria-hidden="true">
+              <rect width="1024" height="1024" rx="228" fill="#16171a"/>
+              <path d="M601.29 334.62H508.81V722.81H601.29ZM485.36 358.32H664.57L659.58 289.19H480.37ZM216.98 358.32H630.5L625.36 289.19H212ZM256.23 547.65Q256.23 614.98 292.52 648.06Q328.82 681.14 394.35 681.14Q426.8 681.14 449.04 673.72Q471.28 666.29 484.91 652.04Q498.54 637.78 504.74 617.63H514.74L510.22 554Q504.04 578.63 483.05 591.26Q462.05 603.89 425.49 603.89Q387.47 603.89 369.55 589.87Q351.62 575.85 351.62 544.54V541.33Q351.62 511.02 369.12 496.74Q386.61 482.45 422.52 482.45Q436.7 482.45 449.21 483.68Q461.72 484.9 473.06 487.53L466.85 414.65Q451.88 410.76 435.09 408.74Q418.3 406.72 398.89 406.72Q328.75 406.72 292.49 439.97Q256.23 473.22 256.23 540.5Z" fill="#fbfbfc"/>
+              <circle cx="753.5" cy="664.3" r="58.5" fill="#d9342a"/>
+            </svg>
+            <div style="flex:1">
+              <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:7px">
+                <strong style="font-size:14px">Installing vaak…</strong>
+                <span id="inst-pct" class="mono" style="font-size:12px;color:var(--gesso-text-2)">0%</span>
+              </div>
+              <div class="progress"><div id="inst-fill" class="progress-fill"></div></div>
+            </div>
+          </div>
+
+          <div class="step-list" id="inst-steps">
+            <div class="step-item" data-s="0"><span class="step-icon">○</span>Stopping any running vaak processes</div>
+            <div class="step-item" data-s="1"><span class="step-icon">○</span>Extracting daemon, Settings &amp; ONNX runtime</div>
+            <div class="step-item" data-s="2"><span class="step-icon">○</span>Creating Start Menu shortcut &amp; uninstaller</div>
+            <div class="step-item" data-s="3"><span class="step-icon">○</span>Installing WSL2 bridge (~/.local/bin/vaak-bridge)</div>
+          </div>
+        </div>
+        <div class="inst-foot">
+          <span class="inst-meta mono">%LOCALAPPDATA%\vaak</span>
+          <button class="btn btn-outline btn-sm" disabled>Installing…</button>
+        </div>
+      </div>
+
+      <!-- Installer State C: Done -->
+      <div id="inst-done" class="hidden">
+        <div class="inst-body">
+          <div class="done-banner">
+            <div class="done-check">✓</div>
+            <div>
+              <div style="font-weight:600;font-size:14.5px">vaak is installed</div>
+              <div style="font-size:12.5px;color:var(--gesso-text-2);margin-top:2px">Next, pick your speech model and test your microphone.</div>
+            </div>
+          </div>
+          <div class="rows">
+            <div class="row">
+              <div class="row-copy">
+                <span class="row-title">Start Menu &amp; Uninstaller</span>
+                <span class="row-sub">Available under Windows Installed Apps anytime.</span>
+              </div>
+              <span class="ready-tag"><span class="status-dot-ok"></span>Ready</span>
+            </div>
+            <div class="row">
+              <div class="row-copy">
+                <span class="row-title">WSL2 bridge</span>
+                <span class="row-sub mono">~/.local/bin/vaak-bridge</span>
+              </div>
+              <span class="ready-tag"><span class="status-dot-ok"></span>Installed</span>
+            </div>
+          </div>
+        </div>
+        <div class="inst-foot">
+          <button class="btn btn-ghost btn-sm" onclick="resetInstaller()">Replay installer</button>
+          <button class="btn btn-primary btn-sm" onclick="setView('welcome')">Open vaak →</button>
+        </div>
+      </div>
+
+      <!-- Installer State D: Uninstall preview -->
+      <div id="inst-uninstall" class="hidden">
+        <div class="inst-body">
+          <div class="brand-lockup" style="gap:12px">
+            <svg class="brand-mark" style="width:38px;height:38px;border-radius:9px" viewBox="0 0 1024 1024" aria-hidden="true">
+              <rect width="1024" height="1024" rx="228" fill="#16171a"/>
+              <path d="M601.29 334.62H508.81V722.81H601.29ZM485.36 358.32H664.57L659.58 289.19H480.37ZM216.98 358.32H630.5L625.36 289.19H212ZM256.23 547.65Q256.23 614.98 292.52 648.06Q328.82 681.14 394.35 681.14Q426.8 681.14 449.04 673.72Q471.28 666.29 484.91 652.04Q498.54 637.78 504.74 617.63H514.74L510.22 554Q504.04 578.63 483.05 591.26Q462.05 603.89 425.49 603.89Q387.47 603.89 369.55 589.87Q351.62 575.85 351.62 544.54V541.33Q351.62 511.02 369.12 496.74Q386.61 482.45 422.52 482.45Q436.7 482.45 449.21 483.68Q461.72 484.9 473.06 487.53L466.85 414.65Q451.88 410.76 435.09 408.74Q418.3 406.72 398.89 406.72Q328.75 406.72 292.49 439.97Q256.23 473.22 256.23 540.5Z" fill="#fbfbfc"/>
+              <circle cx="753.5" cy="664.3" r="58.5" fill="#d9342a"/>
+            </svg>
+            <div>
+              <div style="font-weight:600;font-size:15.5px">Uninstall vaak?</div>
+              <p class="inst-tagline" style="margin-top:3px">Removes the app, Start Menu shortcut, and Windows startup entry.</p>
+            </div>
+          </div>
+          <div class="rows">
+            <div class="row">
+              <div class="row-copy">
+                <span class="row-title">Also delete settings, dictionary &amp; models</span>
+                <span class="row-sub">Removes %APPDATA%\vaak (~670 MB). Leave off if reinstalling.</span>
+              </div>
+              <button class="gesso-switch" role="switch" aria-checked="false" aria-label="Delete user data" onclick="toggleSwitch(this)">
+                <svg viewBox="0 0 36 20" width="36" height="20" aria-hidden="true">
+                  <rect x="0" y="8" width="36" height="4" rx="2" class="sw-rail"/>
+                  <rect x="0.5" y="2.5" width="15" height="15" rx="6" class="sw-knob"/>
+                </svg>
+              </button>
+            </div>
+          </div>
+        </div>
+        <div class="inst-foot">
+          <button class="btn btn-ghost btn-sm" onclick="resetInstaller()">Back to Install</button>
+          <button class="btn btn-danger btn-sm" onclick="resetInstaller()">Uninstall</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ══════════════════════════════════════════════════════════════════════════════ -->
+  <!-- PART 2: FIRST-RUN WELCOME + WHILE-DOWNLOADING TOUR (inside vaak-settings.exe)  -->
+  <!-- ══════════════════════════════════════════════════════════════════════════════ -->
+  <div id="view-welcome" class="stage-wrap hidden">
+    <div class="win-caption">
+      <span>Shown once inside vaak-settings.exe until a speech model or cloud STT is configured · includes an interactive mini-tour during download</span>
+    </div>
+
+    <div class="settings-win">
+      <div class="titlebar">
+        <div class="titlebar-left">
+          <svg class="brand-mark-sm" viewBox="0 0 1024 1024" aria-hidden="true">
+            <rect width="1024" height="1024" rx="228" fill="#16171a"/>
+            <path d="M601.29 334.62H508.81V722.81H601.29ZM485.36 358.32H664.57L659.58 289.19H480.37ZM216.98 358.32H630.5L625.36 289.19H212ZM256.23 547.65Q256.23 614.98 292.52 648.06Q328.82 681.14 394.35 681.14Q426.8 681.14 449.04 673.72Q471.28 666.29 484.91 652.04Q498.54 637.78 504.74 617.63H514.74L510.22 554Q504.04 578.63 483.05 591.26Q462.05 603.89 425.49 603.89Q387.47 603.89 369.55 589.87Q351.62 575.85 351.62 544.54V541.33Q351.62 511.02 369.12 496.74Q386.61 482.45 422.52 482.45Q436.7 482.45 449.21 483.68Q461.72 484.9 473.06 487.53L466.85 414.65Q451.88 410.76 435.09 408.74Q418.3 406.72 398.89 406.72Q328.75 406.72 292.49 439.97Q256.23 473.22 256.23 540.5Z" fill="#fbfbfc"/>
+            <circle cx="753.5" cy="664.3" r="58.5" fill="#d9342a"/>
+          </svg>
+          <svg role="img" aria-label="vaak" viewBox="0.0 -66.1 222.6 67.2" height="13" width="43">
+            <path fill="currentColor" d="M26.37 -8.48 L36.90 -49.03 L50.10 -49.03 L36.09 -0.00 L15.42 -0.00 L1.35 -49.03 L14.63 -49.03 L25.20 -8.48 L26.37 -8.48 Z M82.51 -0.00 L82.95 -11.98 L82.60 -13.08 L82.60 -28.44 L82.57 -30.64 Q82.57 -35.45 79.95 -37.71 Q77.32 -39.96 71.35 -39.96 Q66.32 -39.96 61.89 -38.63 Q57.46 -37.29 53.70 -35.55 L54.81 -45.76 Q57.00 -46.89 59.84 -47.92 Q62.67 -48.96 66.15 -49.60 Q69.63 -50.24 73.68 -50.24 Q79.72 -50.24 83.85 -48.82 Q87.98 -47.40 90.46 -44.76 Q92.95 -42.11 94.06 -38.44 Q95.17 -34.77 95.17 -30.29 L95.17 -0.00 L82.51 -0.00 Z M66.46 1.14 Q59.15 1.14 55.33 -2.51 Q51.51 -6.17 51.51 -12.90 L51.51 -14.30 Q51.51 -21.46 55.91 -24.88 Q60.31 -28.30 69.86 -29.58 L83.74 -31.49 L84.48 -23.24 L71.70 -21.41 Q67.48 -20.83 65.72 -19.39 Q63.96 -17.95 63.96 -15.16 L63.96 -14.65 Q63.96 -11.92 65.69 -10.38 Q67.42 -8.85 71.10 -8.85 Q74.38 -8.85 76.75 -9.89 Q79.12 -10.93 80.63 -12.68 Q82.14 -14.42 82.79 -16.53 L84.58 -10.20 L82.38 -10.20 Q81.60 -7.06 79.84 -4.49 Q78.07 -1.92 74.85 -0.39 Q71.63 1.14 66.46 1.14 Z M132.86 -0.00 L133.30 -11.98 L132.95 -13.08 L132.95 -28.44 L132.92 -30.64 Q132.92 -35.45 130.30 -37.71 Q127.67 -39.96 121.70 -39.96 Q116.67 -39.96 112.24 -38.63 Q107.81 -37.29 104.05 -35.55 L105.16 -45.76 Q107.35 -46.89 110.19 -47.92 Q113.02 -48.96 116.50 -49.60 Q119.98 -50.24 124.03 -50.24 Q130.07 -50.24 134.20 -48.82 Q138.33 -47.40 140.81 -44.76 Q143.30 -42.11 144.41 -38.44 Q145.52 -34.77 145.52 -30.29 L145.52 -0.00 L132.86 -0.00 Z M116.81 1.14 Q109.50 1.14 105.68 -2.51 Q101.86 -6.17 101.86 -12.90 L101.86 -14.30 Q101.86 -21.46 106.26 -24.88 Q110.66 -28.30 120.21 -29.58 L134.09 -31.49 L134.83 -23.24 L122.05 -21.41 Q117.83 -20.83 116.07 -19.39 Q114.31 -17.95 114.31 -15.16 L114.31 -14.65 Q114.31 -11.92 116.04 -10.38 Q117.77 -8.85 121.45 -8.85 Q124.73 -8.85 127.10 -9.89 Q129.47 -10.93 130.98 -12.68 Q132.49 -14.42 133.14 -16.53 L134.93 -10.20 L132.73 -10.20 Q131.95 -7.06 130.19 -4.49 Q128.42 -1.92 125.20 -0.39 Q121.98 1.14 116.81 1.14 Z M186.28 -0.00 L170.22 -21.59 L165.85 -21.59 L165.85 -29.96 L170.25 -29.96 L185.75 -49.03 L200.53 -49.03 L180.63 -24.92 L180.63 -27.49 L201.31 -0.00 L186.28 -0.00 Z M154.79 -0.00 L154.79 -66.10 L167.55 -66.10 L167.55 -0.00 L154.79 -0.00 Z"/>
+            <circle cx="215.1" cy="-7.5" r="7.5" style="fill: var(--vaak-live)"/>
+          </svg>
+        </div>
+        <div class="titlebar-btns">
+          <button class="tb-btn">—</button>
+          <button class="tb-btn">□</button>
+          <button class="tb-btn">✕</button>
+        </div>
+      </div>
+
+      <!-- STEP 1a: Choose Speech Model -->
+      <div id="w-step1" class="onboard-wrap">
+        <div class="onboard-top">
+          <span class="step-pill">Step 1 of 2 · Speech model</span>
+          <span id="hw-badge" class="ready-tag"><span class="status-dot-ok"></span>NVIDIA GeForce RTX 4050 detected</span>
+        </div>
+
+        <h1 class="onboard-title">Choose how vaak listens</h1>
+        <p class="onboard-sub">
+          Everything runs privately on this PC by default. You can switch, add, or delete any model later on the Models page.
+        </p>
+
+        <div class="radio-list" id="model-choices">
+          <div class="radio-row selected" data-choice="whisper" onclick="pickModel('whisper')">
+            <span class="gesso-radio"></span>
+            <div class="radio-main">
+              <span class="row-title">
+                Whisper large-v3 turbo
+                <span class="hw-chip" id="chip-whisper-hw">GPU</span>
+                <span class="hw-chip rec" id="rec-whisper">Recommended</span>
+              </span>
+              <span class="row-sub">Best all-round accuracy across 99 languages. Fast on NVIDIA graphics cards.</span>
+            </div>
+            <span class="radio-size">574 MB</span>
+          </div>
+
+          <div class="radio-row" data-choice="parakeet" onclick="pickModel('parakeet')">
+            <span class="gesso-radio"></span>
+            <div class="radio-main">
+              <span class="row-title">
+                NVIDIA Parakeet v3
+                <span class="hw-chip">CPU · ONNX</span>
+                <span class="hw-chip rec hidden" id="rec-parakeet">Recommended</span>
+              </span>
+              <span class="row-sub">Very fast on any processor (keeps graphics memory free). Auto-detects 25 European languages.</span>
+            </div>
+            <span class="radio-size">670 MB</span>
+          </div>
+
+          <div class="radio-row" data-choice="indic" onclick="pickModel('indic')">
+            <span class="gesso-radio"></span>
+            <div class="radio-main">
+              <span class="row-title">
+                AI4Bharat IndicConformer 600M
+                <span class="hw-chip">CPU · ONNX</span>
+              </span>
+              <span class="row-sub">Offline recognition for all 22 official Indian languages (Hindi, Gujarati, Odia, Tamil &amp; more).</span>
+            </div>
+            <span class="radio-size">676 MB</span>
+          </div>
+
+          <div class="radio-row" data-choice="cloud" onclick="pickModel('cloud')">
+            <span class="gesso-radio"></span>
+            <div class="radio-main">
+              <span class="row-title">
+                Use a cloud API key instead
+                <span class="hw-chip text-cloud">Cloud</span>
+              </span>
+              <span class="row-sub">No model download. Connect Sarvam AI, Groq, ElevenLabs, or OpenAI in Providers &amp; API keys.</span>
+            </div>
+            <span class="radio-size">0 MB</span>
+          </div>
+        </div>
+
+        <div class="onboard-foot">
+          <button class="btn btn-ghost btn-sm" onclick="setView('installer')">Skip to Settings</button>
+          <button id="w-next-btn" class="btn btn-primary btn-sm" onclick="startStep1Action()">Download &amp; continue</button>
+        </div>
+      </div>
+
+      <!-- STEP 1b: While-Downloading Split Studio Tour (locked 900×620, zero shift) -->
+      <div id="w-tour" class="tour-shell hidden">
+        <!-- Left Rail: Numbered Chapters + Pinned Download Dock -->
+        <aside class="tour-rail">
+          <div class="tour-rail-head">
+            <h2 class="tour-rail-title">While it downloads</h2>
+            <p class="tour-rail-sub">Four quick essentials to get the most out of vaak.</p>
+          </div>
+
+          <div class="chapter-list" role="tablist" aria-label="Tour chapters">
+            <button class="chapter-btn active" data-slide="0" onclick="showSlide(0, true)">
+              <span class="chapter-icon" aria-hidden="true">
+                <!-- Phosphor: MicrophoneIcon (regular) -->
+                <svg viewBox="0 0 256 256" width="18" height="18" fill="currentColor">
+                  <path d="M128,176a48.05,48.05,0,0,0,48-48V64a48,48,0,0,0-96,0v64A48.05,48.05,0,0,0,128,176ZM96,64a32,32,0,0,1,64,0v64a32,32,0,0,1-64,0Zm40,143.6V240a8,8,0,0,1-16,0V207.6A80.11,80.11,0,0,1,48,128a8,8,0,0,1,16,0,64,64,0,0,0,128,0,8,8,0,0,1,16,0A80.11,80.11,0,0,1,136,207.6Z"/>
+                </svg>
+              </span>
+              <span class="chapter-copy">
+                <span class="chapter-name">Talk anywhere</span>
+                <span class="chapter-cue">Hold or double-tap</span>
+              </span>
+              <span class="chapter-timer"></span>
+            </button>
+            <button class="chapter-btn" data-slide="1" onclick="showSlide(1, true)">
+              <span class="chapter-icon" aria-hidden="true">
+                <!-- Phosphor: MagicWandIcon (regular) -->
+                <svg viewBox="0 0 256 256" width="18" height="18" fill="currentColor">
+                  <path d="M48,64a8,8,0,0,1,8-8H72V40a8,8,0,0,1,16,0V56h16a8,8,0,0,1,0,16H88V88a8,8,0,0,1-16,0V72H56A8,8,0,0,1,48,64ZM184,192h-8v-8a8,8,0,0,0-16,0v8h-8a8,8,0,0,0,0,16h8v8a8,8,0,0,0,16,0v-8h8a8,8,0,0,0,0-16Zm56-48H224V128a8,8,0,0,0-16,0v16H192a8,8,0,0,0,0,16h16v16a8,8,0,0,0,16,0V160h16a8,8,0,0,0,0-16ZM219.31,80,80,219.31a16,16,0,0,1-22.62,0L36.68,198.63a16,16,0,0,1,0-22.63L176,36.69a16,16,0,0,1,22.63,0l20.68,20.68A16,16,0,0,1,219.31,80Zm-54.63,32L144,91.31l-96,96L68.68,208ZM208,68.69,187.31,48l-32,32L176,100.69Z"/>
+                </svg>
+              </span>
+              <span class="chapter-copy">
+                <span class="chapter-name">Smart modes</span>
+                <span class="chapter-cue">Adapts to your app</span>
+              </span>
+              <span class="chapter-timer"></span>
+            </button>
+            <button class="chapter-btn" data-slide="2" onclick="showSlide(2, true)">
+              <span class="chapter-icon" aria-hidden="true">
+                <!-- Phosphor: BookOpenTextIcon (regular) -->
+                <svg viewBox="0 0 256 256" width="18" height="18" fill="currentColor">
+                  <path d="M232,48H160a40,40,0,0,0-32,16A40,40,0,0,0,96,48H24a8,8,0,0,0-8,8V200a8,8,0,0,0,8,8H96a24,24,0,0,1,24,24,8,8,0,0,0,16,0,24,24,0,0,1,24-24h72a8,8,0,0,0,8-8V56A8,8,0,0,0,232,48ZM96,192H32V64H96a24,24,0,0,1,24,24V200A39.81,39.81,0,0,0,96,192Zm128,0H160a39.81,39.81,0,0,0-24,8V88a24,24,0,0,1,24-24h64ZM160,88h40a8,8,0,0,1,0,16H160a8,8,0,0,1,0-16Zm48,40a8,8,0,0,1-8,8H160a8,8,0,0,1,0-16h40A8,8,0,0,1,208,128Zm0,32a8,8,0,0,1-8,8H160a8,8,0,0,1,0-16h40A8,8,0,0,1,208,160Z"/>
+                </svg>
+              </span>
+              <span class="chapter-copy">
+                <span class="chapter-name">Your dictionary</span>
+                <span class="chapter-cue">Voice-calibrated words</span>
+              </span>
+              <span class="chapter-timer"></span>
+            </button>
+            <button class="chapter-btn" data-slide="3" onclick="showSlide(3, true)">
+              <span class="chapter-icon" aria-hidden="true">
+                <!-- Phosphor: NotePencilIcon (regular) -->
+                <svg viewBox="0 0 256 256" width="18" height="18" fill="currentColor">
+                  <path d="M229.66,58.34l-32-32a8,8,0,0,0-11.32,0l-96,96A8,8,0,0,0,88,128v32a8,8,0,0,0,8,8h32a8,8,0,0,0,5.66-2.34l96-96A8,8,0,0,0,229.66,58.34ZM124.69,152H104V131.31l64-64L188.69,88ZM200,76.69,179.31,56,192,43.31,212.69,64ZM224,128v80a16,16,0,0,1-16,16H48a16,16,0,0,1-16-16V48A16,16,0,0,1,48,32h80a8,8,0,0,1,0,16H48V208H208V128a8,8,0,0,1,16,0Z"/>
+                </svg>
+              </span>
+              <span class="chapter-copy">
+                <span class="chapter-name">Voice editing</span>
+                <span class="chapter-cue">Select &amp; speak commands</span>
+              </span>
+              <span class="chapter-timer"></span>
+            </button>
+          </div>
+
+          <div class="rail-dl">
+            <div class="rail-dl-head">
+              <span class="rail-dl-state" id="tour-dl-state">
+                <span class="tally-lamp-warm"></span>
+                <span>Downloading</span>
+              </span>
+              <button class="rail-dl-link" id="dl-sim-toggle" onclick="toggleDownloadSpeed()">Pause</button>
+            </div>
+            <div class="rail-dl-name" id="tour-dl-stage">Whisper CUDA engine</div>
+            <div class="progress"><div id="tour-dl-fill" class="progress-fill sweeping"></div></div>
+            <div class="rail-dl-meta">
+              <span id="tour-dl-meta" class="mono">0% · 0/574 MB</span>
+            </div>
+          </div>
+        </aside>
+
+        <!-- Right Showcase Stage -->
+        <section class="tour-main">
+          <div class="tour-header">
+            <div class="tour-eyebrow" id="tour-eyebrow">One key, every app</div>
+            <h1 class="tour-h" id="tour-h">Hold Right Alt to talk. Let go to paste.</h1>
+            <p class="tour-p" id="tour-p">Works in browsers, Slack, VS Code, Word, and WSL2. Your text lands right at the cursor.</p>
+          </div>
+
+          <!-- Fixed-height 364px Studio Canvas -->
+          <div class="studio-canvas">
+            <!-- SCENE 0: Talk anywhere (Animated real-time mini-dictation loop) -->
+            <div class="slide-scene active" data-slide-panel="0">
+              <div class="mini-win">
+                <div class="mini-bar">
+                  <div class="mini-dots"><span></span><span></span><span></span></div>
+                  <span>Notes · Product update</span>
+                  <span class="mono" style="font-size:10.5px">PROSE</span>
+                </div>
+                <div class="mini-body" style="min-height:118px;display:flex;flex-direction:column;justify-content:center">
+                  <div style="color:var(--gesso-text-3);font-size:12px;margin-bottom:6px">Release checklist</div>
+                  <div id="s0-text" class="s0-input-line">
+                    <span class="caret" id="s0-caret-start"></span>
+                    <span id="s0-placeholder" class="s0-placeholder">Click anywhere and hold Right Alt…</span>
+                    <span id="s0-typed" class="hidden"></span>
+                    <span class="caret hidden" id="s0-caret-end" style="margin-left:2px"></span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="canvas-dock">
+                <span class="key-chip" id="s0-key" style="height:30px;padding:0 12px;font-size:12.5px">Right Alt</span>
+                <div class="pill" id="s0-pill" data-phase="ready" style="height:40px">
+                  <span class="lamp" id="s0-lamp" data-phase="ready"></span>
+                  <span class="t-meter hidden" id="s0-meter"><span class="t-meter-fill" id="s0-meter-fill" style="transform:scaleX(0.3)"></span></span>
+                  <span class="pill-text" id="s0-pill-text" style="font-size:13px">Ready</span>
+                  <span class="pill-badge hidden" id="s0-pill-badge" style="height:24px;font-size:11px">PROSE</span>
+                </div>
+              </div>
+
+              <div class="canvas-legend">
+                <span class="legend-pair"><span class="key-chip">Right Alt</span> <span class="key-gesture">hold to talk</span></span>
+                <span class="legend-pair"><span class="key-chip">Right Alt ×2</span> <span class="key-gesture">hands-free</span></span>
+                <span class="legend-pair"><span class="key-chip">Esc</span> <span class="key-gesture">cancel</span></span>
+              </div>
+            </div>
+
+            <!-- SCENE 1: Smart modes (Interactive app-to-mode preview) -->
+            <div class="slide-scene" data-slide-panel="1">
+              <div class="scene-switcher" id="mode-switcher">
+                <button class="scene-pill active" data-mode="prose" onclick="selectTourMode('prose', true)">Email · Prose</button>
+                <button class="scene-pill" data-mode="agent" onclick="selectTourMode('agent', true)">Claude Code · Agent</button>
+                <button class="scene-pill" data-mode="shell" onclick="selectTourMode('shell', true)">Terminal · Shell</button>
+                <button class="scene-pill" data-mode="structured" onclick="selectTourMode('structured', true)">Right Alt + Shift</button>
+              </div>
+
+              <div class="mini-win">
+                <div class="mini-bar">
+                  <div class="mini-dots"><span></span><span></span><span></span></div>
+                  <span id="s1-app-title">Gmail · Compose</span>
+                  <span class="hw-chip" id="s1-safety" style="height:18px;font-size:10.5px">Auto-detected</span>
+                </div>
+                <div class="mini-body" style="min-height:142px;padding:13px 15px">
+                  <div class="mode-io">
+                    <div class="mode-heard">
+                      <span class="hw-chip" style="height:18px;font-size:10.5px">You say</span>
+                      <span id="s1-heard" style="font-style:italic">“um let’s push the alpha build to friday morning”</span>
+                    </div>
+                    <div class="mode-written" id="s1-written">
+                      Let’s push the alpha build to Friday morning.
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="canvas-dock">
+                <div class="pill" data-phase="ready" style="height:38px;padding-right:8px">
+                  <span class="lamp" data-phase="ready"></span>
+                  <span class="pill-text" style="font-size:12.5px">Active</span>
+                  <span class="pill-badge" id="s1-pill-app" style="height:24px;font-size:10.5px">EMAIL</span>
+                  <span class="pill-badge" id="s1-pill-mode" style="height:24px;font-size:10.5px">PROSE</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- SCENE 2: Your dictionary (Loom-inspired tactile word calibration) -->
+            <div class="slide-scene" data-slide-panel="2">
+              <div class="calib-list" id="calib-list">
+                <div class="calib-row hl" data-calib="0">
+                  <span>“meet me in <span class="strike-word">Kora Mangala</span>”</span>
+                  <span style="color:var(--gesso-text-3)">→</span>
+                  <span>“meet me in <span class="fixed-word">Koramangala</span>”</span>
+                </div>
+                <div class="calib-row" data-calib="1">
+                  <span>“check <span class="strike-word">herder</span> in <span class="strike-word">tea mux</span>”</span>
+                  <span style="color:var(--gesso-text-3)">→</span>
+                  <span>“check <span class="fixed-word">herdr</span> in <span class="fixed-word">tmux</span>”</span>
+                </div>
+                <div class="calib-row" data-calib="2">
+                  <span>“open <span class="strike-word">varc</span> settings”</span>
+                  <span style="color:var(--gesso-text-3)">→</span>
+                  <span>“open <span class="fixed-word">vaak</span> settings”</span>
+                </div>
+              </div>
+
+              <div class="calib-strip">
+                <div style="display:flex;align-items:center;gap:10px">
+                  <span class="wave-bars" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></span>
+                  <span><strong>Voice-Calibrated Dictionary</strong> · record a 2s sample once</span>
+                </div>
+                <span class="hw-chip" style="color:var(--vaak-level)">Runs before clean-up</span>
+              </div>
+            </div>
+
+            <!-- SCENE 3: Voice editing (Interactive rewrite vs explain card) -->
+            <div class="slide-scene" data-slide-panel="3">
+              <div class="scene-switcher" id="edit-switcher">
+                <button class="scene-pill active" data-edit="concise" onclick="selectTourEdit('concise', true)">“make this concise”</button>
+                <button class="scene-pill" data-edit="explain" onclick="selectTourEdit('explain', true)">“explain this”</button>
+              </div>
+
+              <div class="mini-win">
+                <div class="mini-bar">
+                  <div class="mini-dots"><span></span><span></span><span></span></div>
+                  <span id="s3-win-title">Pull Request #13 · Comment</span>
+                  <span class="hw-chip" id="s3-status-chip" style="height:18px;font-size:10.5px;color:var(--vaak-level)">Replaced in place</span>
+                </div>
+                <div class="mini-body" style="min-height:178px;padding:14px 16px;display:flex;flex-direction:column;justify-content:center">
+                  <div id="s3-concise-view">
+                    <div style="font-size:11.5px;color:var(--gesso-text-3);margin-bottom:6px">Selected text:</div>
+                    <div style="margin-bottom:12px">
+                      <span class="edit-selection">I just wanted to follow up to see if you had a chance to look at the PR yet.</span>
+                    </div>
+                    <div style="font-size:11.5px;color:var(--gesso-text-3);margin-bottom:6px">After holding Right Alt &amp; saying “make this concise”:</div>
+                    <div>
+                      <span class="edit-replaced">Have you had a chance to review the PR?</span>
+                    </div>
+                  </div>
+
+                  <div id="s3-explain-view" class="hidden">
+                    <div style="font-size:11.5px;color:var(--gesso-text-3);margin-bottom:6px">Highlighted in VS Code:</div>
+                    <div class="mono" style="font-size:12.5px">
+                      <span class="edit-selection">Arc::new(RwLock::new(state))</span>
+                    </div>
+                    <div class="explain-popup">
+                      <div class="explain-popup-head">
+                        <span>vaak · Explain</span>
+                        <span class="mono">Esc to close</span>
+                      </div>
+                      Shares mutable state safely across threads: multiple readers can read at once, while writers get exclusive access.
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="canvas-legend" style="padding-top:8px">
+                <span class="legend-pair"><span class="status-dot-ok"></span>This PC (local model or Ollama)</span>
+                <span class="legend-pair"><span class="status-dot-cloud"></span><span style="color:var(--vaak-cloud)">Cloud</span> (OpenRouter, Groq, OpenAI &amp; more)</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="tour-foot">
+            <button class="btn btn-ghost btn-sm" onclick="goStep1()">← Pick another model</button>
+            <div class="tour-foot-right">
+              <button class="btn btn-outline btn-sm btn-icon" onclick="stepSlide(-1)" aria-label="Previous chapter">
+                <svg viewBox="0 0 256 256" width="15" height="15" fill="currentColor" aria-hidden="true">
+                  <path d="M224,128a8,8,0,0,1-8,8H59.31l58.35,58.34a8,8,0,0,1-11.32,11.32l-72-72a8,8,0,0,1,0-11.32l72-72a8,8,0,0,1,11.32,11.32L59.31,120H216A8,8,0,0,1,224,128Z"/>
+                </svg>
+              </button>
+              <button class="btn btn-outline btn-sm btn-icon" onclick="stepSlide(1)" aria-label="Next chapter">
+                <svg viewBox="0 0 256 256" width="15" height="15" fill="currentColor" aria-hidden="true">
+                  <path d="M221.66,133.66l-72,72a8,8,0,0,1-11.32-11.32L196.69,136H40a8,8,0,0,1,0-16H196.69L138.34,61.66a8,8,0,0,1,11.32-11.32l72,72A8,8,0,0,1,221.66,133.66Z"/>
+                </svg>
+              </button>
+              <button id="tour-continue-btn" class="btn btn-primary btn-sm" disabled onclick="goStep2()">Waiting for download…</button>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- STEP 2: Mic check & Live First Dictation -->
+      <div id="w-step2" class="onboard-wrap hidden">
+        <div class="onboard-top">
+          <span class="step-pill">Step 2 of 2 · Try your first dictation</span>
+          <span class="ready-tag"><span class="status-dot-ok"></span><span id="w2-model-label">Whisper large-v3 turbo ready</span></span>
+        </div>
+
+        <h1 class="onboard-title">Say your first sentence</h1>
+        <p class="onboard-sub">
+          Click the line below, hold <span class="key-chip" id="s2-key">Right Alt</span>, speak, and let go.
+        </p>
+
+        <div class="home-stage">
+          <div class="mic-strip">
+            <div class="row-copy">
+              <span class="row-title">
+                <span class="status-dot-ok"></span>
+                Microphone
+                <span class="mini-level" style="margin-left:4px"><span id="mic-level" style="transform:scaleX(0.2)"></span></span>
+              </span>
+              <span class="row-sub">Speak normally to confirm the green bar moves. Switch devices if needed.</span>
+            </div>
+            <div class="gesso-select-wrap" id="mic-select-wrap">
+              <button class="gesso-select-trigger" type="button" onclick="toggleMicMenu()" aria-haspopup="listbox" aria-expanded="false" id="mic-trigger">
+                <span id="mic-selected-label">System default</span>
+                <svg viewBox="0 0 256 256" width="13" height="13" fill="currentColor" style="color:var(--gesso-text-3);flex:none" aria-hidden="true">
+                  <path d="M216.49,104.49l-80,80a12,12,0,0,1-17,0l-80-80a12,12,0,0,1,17-17L128,159l71.51-71.52a12,12,0,0,1,17,17Z"/>
+                </svg>
+              </button>
+              <div class="gesso-select-menu hidden" id="mic-menu" role="listbox">
+                <button class="gesso-select-item selected" type="button" data-mic="System default" onclick="pickMic('System default', this)">
+                  <span class="gesso-select-item-copy">
+                    <span class="gesso-select-item-name">System default</span>
+                    <span class="gesso-select-item-sub">Follows Windows input setting</span>
+                  </span>
+                  <svg class="gesso-select-check" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M232.49,80.49l-128,128a12,12,0,0,1-17,0l-56-56a12,12,0,1,1,17-17L96,183,215.51,63.51a12,12,0,0,1,17,17Z"/></svg>
+                </button>
+                <button class="gesso-select-item" type="button" data-mic="Microphone Array (Realtek)" onclick="pickMic('Microphone Array (Realtek)', this)">
+                  <span class="gesso-select-item-copy">
+                    <span class="gesso-select-item-name">Microphone Array (Realtek)</span>
+                    <span class="gesso-select-item-sub">Built-in laptop microphone</span>
+                  </span>
+                  <svg class="gesso-select-check" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M232.49,80.49l-128,128a12,12,0,0,1-17,0l-56-56a12,12,0,1,1,17-17L96,183,215.51,63.51a12,12,0,0,1,17,17Z"/></svg>
+                </button>
+                <button class="gesso-select-item" type="button" data-mic="Shure MV7 (USB)" onclick="pickMic('Shure MV7 (USB)', this)">
+                  <span class="gesso-select-item-copy">
+                    <span class="gesso-select-item-name">Shure MV7 (USB)</span>
+                    <span class="gesso-select-item-sub">USB audio device</span>
+                  </span>
+                  <svg class="gesso-select-check" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M232.49,80.49l-128,128a12,12,0,0,1-17,0l-56-56a12,12,0,1,1,17-17L96,183,215.51,63.51a12,12,0,0,1,17,17Z"/></svg>
+                </button>
+                <button class="gesso-select-item" type="button" data-mic="AirPods Pro Hands-Free" onclick="pickMic('AirPods Pro Hands-Free', this)">
+                  <span class="gesso-select-item-copy">
+                    <span class="gesso-select-item-name">AirPods Pro Hands-Free</span>
+                    <span class="gesso-select-item-sub">Bluetooth headset</span>
+                  </span>
+                  <svg class="gesso-select-check" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M232.49,80.49l-128,128a12,12,0,0,1-17,0l-56-56a12,12,0,1,1,17-17L96,183,215.51,63.51a12,12,0,0,1,17,17Z"/></svg>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <textarea id="try-box" class="landing-box" placeholder="Your real dictation lands right here…" oninput="if (this.value.trim()) markDictationSucceeded()"></textarea>
+
+          <div class="pill-floor">
+            <span style="width:128px"></span>
+            <div class="pill" id="live-pill" data-phase="ready">
+              <span class="lamp" id="pill-lamp" data-phase="ready"></span>
+              <span class="t-meter hidden" id="pill-meter"><span class="t-meter-fill" id="pill-meter-fill" style="transform:scaleX(0.3)"></span></span>
+              <span class="pill-text" id="pill-text">Ready</span>
+              <span class="pill-badge hidden" id="pill-badge">PROSE</span>
+            </div>
+            <button class="btn btn-ghost btn-sm" id="sim-btn" onclick="simulateDictation()" style="width:128px;justify-content:flex-end">Simulate demo</button>
+          </div>
+        </div>
+
+        <div id="w2-ready-callout" class="ready-callout" aria-live="polite">
+          <span class="ready-callout-check" aria-hidden="true">
+            <svg viewBox="0 0 256 256" width="14" height="14" fill="currentColor"><path d="M232.49,80.49l-128,128a12,12,0,0,1-17,0l-56-56a12,12,0,1,1,17-17L96,183,215.51,63.51a12,12,0,0,1,17,17Z"/></svg>
+          </span>
+          <div class="row-copy">
+            <span class="row-title" style="font-size:13px">You’re all set. vaak is running in your system tray.</span>
+            <span class="row-sub">Hold Right Alt in any app to dictate, or explore Settings to customize modes, dictionary, and clean-up.</span>
+          </div>
+        </div>
+
+        <div class="onboard-foot">
+          <button class="btn btn-ghost btn-sm" onclick="goStep1()">← Back</button>
+          <div style="display:flex;align-items:center;gap:8px">
+            <button class="btn btn-outline btn-sm hidden" id="explore-btn" onclick="exploreSettings()">Explore Settings</button>
+            <button class="btn btn-primary btn-sm" id="finish-btn" onclick="finishWelcome()">Skip to Settings</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let hardware = "gpu";
+    let chosenModel = "whisper";
+    let activeSlide = 0;
+    let slideAutoTimer = null;
+    let dlTimer = null;
+    let dlPaused = false;
+    let dlPct = 0;
+    let micTimer = null;
+
+    const MODEL_META = {
+      whisper: { name: "Whisper large-v3 turbo", mb: 574 },
+      parakeet: { name: "NVIDIA Parakeet v3", mb: 670 },
+      indic: { name: "AI4Bharat IndicConformer 600M", mb: 676 },
+      cloud: { name: "Cloud STT", mb: 0 },
+    };
+
+    function setView(v) {
+      document.getElementById("tab-installer").classList.toggle("active", v === "installer");
+      document.getElementById("tab-welcome").classList.toggle("active", v === "welcome");
+      document.getElementById("tab-tour").classList.toggle("active", v === "tour");
+      document.getElementById("view-installer").classList.toggle("hidden", v !== "installer");
+      document.getElementById("view-welcome").classList.toggle("hidden", v === "installer");
+      if (v === "welcome") goStep1();
+      if (v === "tour") {
+        if (chosenModel === "cloud") pickModel(hardware === "gpu" ? "whisper" : "parakeet");
+        startDownloadTour();
+      }
+    }
+
+    function setTheme(t) {
+      document.documentElement.classList.toggle("dark", t === "dark");
+      document.getElementById("th-dark").classList.toggle("active", t === "dark");
+      document.getElementById("th-light").classList.toggle("active", t === "light");
+    }
+
+    function setHardware(h) {
+      hardware = h;
+      document.getElementById("hw-gpu").classList.toggle("active", h === "gpu");
+      document.getElementById("hw-cpu").classList.toggle("active", h === "cpu");
+      const badge = document.getElementById("hw-badge");
+      if (h === "gpu") {
+        badge.innerHTML = '<span class="status-dot-ok"></span>NVIDIA GeForce RTX 4050 detected';
+        document.getElementById("chip-whisper-hw").textContent = "GPU";
+        document.getElementById("rec-whisper").classList.remove("hidden");
+        document.getElementById("rec-parakeet").classList.add("hidden");
+        pickModel("whisper");
+      } else {
+        badge.innerHTML = '<span class="status-dot-ok"></span>Processor mode (no NVIDIA GPU)';
+        document.getElementById("chip-whisper-hw").textContent = "CPU · slower";
+        document.getElementById("rec-whisper").classList.add("hidden");
+        document.getElementById("rec-parakeet").classList.remove("hidden");
+        pickModel("parakeet");
+      }
+    }
+
+    function toggleSwitch(el) {
+      const next = el.getAttribute("aria-checked") !== "true";
+      el.setAttribute("aria-checked", String(next));
+    }
+
+    function pickInstallDir() {
+      const el = document.getElementById("inst-dir-display");
+      const alt = el.textContent.includes("AppData")
+        ? "D:\\Apps\\vaak"
+        : "C:\\Users\\apatt\\AppData\\Local\\vaak";
+      el.textContent = alt;
+    }
+
+    function resetInstaller() {
+      ["inst-ready", "inst-progress", "inst-done", "inst-uninstall"].forEach((id) =>
+        document.getElementById(id).classList.toggle("hidden", id !== "inst-ready")
+      );
+    }
+
+    function toggleUninstallPreview() {
+      ["inst-ready", "inst-progress", "inst-done", "inst-uninstall"].forEach((id) =>
+        document.getElementById(id).classList.toggle("hidden", id !== "inst-uninstall")
+      );
+    }
+
+    function runInstall() {
+      document.getElementById("inst-ready").classList.add("hidden");
+      document.getElementById("inst-progress").classList.remove("hidden");
+      const steps = [...document.querySelectorAll("#inst-steps .step-item")];
+      const fill = document.getElementById("inst-fill");
+      const pct = document.getElementById("inst-pct");
+
+      steps.forEach((s) => { s.className = "step-item"; s.querySelector(".step-icon").innerHTML = "○"; });
+      let i = 0;
+      const targets = [18, 62, 86, 100];
+      function advance() {
+        if (i > 0) {
+          steps[i - 1].className = "step-item done";
+          steps[i - 1].querySelector(".step-icon").innerHTML = '<svg viewBox="0 0 256 256" width="14" height="14" fill="currentColor" style="color:var(--vaak-level);flex:none"><path d="M232.49,80.49l-128,128a12,12,0,0,1-17,0l-56-56a12,12,0,1,1,17-17L96,183,215.51,63.51a12,12,0,0,1,17,17Z"/></svg>';
+        }
+        if (i >= steps.length) {
+          setTimeout(() => {
+            document.getElementById("inst-progress").classList.add("hidden");
+            document.getElementById("inst-done").classList.remove("hidden");
+          }, 350);
+          return;
+        }
+        steps[i].className = "step-item active";
+        steps[i].querySelector(".step-icon").innerHTML = '<svg class="ph-spin" viewBox="0 0 256 256" fill="currentColor"><path d="M236,128a108,108,0,0,1-216,0c0-42.52,24.73-81.34,63-98.9A12,12,0,1,1,93,50.91C63.24,64.57,44,94.83,44,128a84,84,0,0,0,168,0c0-33.17-19.24-63.43-49-77.09A12,12,0,1,1,173,29.1C211.27,46.66,236,85.48,236,128Z"/></svg>';
+        fill.style.width = targets[i] + "%";
+        pct.textContent = targets[i] + "%";
+        i++;
+        setTimeout(advance, 650);
+      }
+      advance();
+    }
+
+    function pickModel(id) {
+      chosenModel = id;
+      document.querySelectorAll("#model-choices .radio-row").forEach((r) => {
+        r.classList.toggle("selected", r.dataset.choice === id);
+      });
+      document.getElementById("w-next-btn").textContent =
+        id === "cloud" ? "Open Providers & API keys →" : "Download & continue";
+    }
+
+    function goStep1() {
+      clearInterval(micTimer);
+      clearInterval(dlTimer);
+      clearInterval(slideAutoTimer);
+      clearSceneTimers();
+      document.getElementById("w-step1").classList.remove("hidden");
+      document.getElementById("w-tour").classList.add("hidden");
+      document.getElementById("w-step2").classList.add("hidden");
+      pickModel(chosenModel);
+    }
+
+    function startStep1Action() {
+      if (chosenModel === "cloud") {
+        goStep2("Cloud STT configured");
+        return;
+      }
+      startDownloadTour();
+    }
+
+    const TOUR_COPY = [
+      {
+        eyebrow: "One key, every app",
+        h: "Hold Right Alt to talk. Let go to paste.",
+        p: "Works in browsers, Slack, VS Code, Word, and WSL2. Your text lands right at the cursor.",
+      },
+      {
+        eyebrow: "Automatic context",
+        h: "Modes adapt to the app you’re typing in",
+        p: "vaak reads your active window and WSL2 terminal pane to pick formatting automatically.",
+      },
+      {
+        eyebrow: "Your words, spelled right",
+        h: "Teach vaak your names, cities, and jargon",
+        p: "Record a 2-second sample in Dictionary so vaak fixes mishearings automatically.",
+      },
+      {
+        eyebrow: "On-demand AI edits",
+        h: "Highlight text and edit it with your voice",
+        p: "Select any sentence or snippet, hold Right Alt, and say what you want changed or explained.",
+      },
+    ];
+
+    const TOUR_MODES = {
+      prose: {
+        title: "Gmail · Compose",
+        safety: "Clean punctuation",
+        heard: "“um let’s push the alpha build to friday morning”",
+        written: "Let’s push the alpha build to Friday morning.",
+        code: false,
+        pillApp: "EMAIL",
+        pillMode: "PROSE",
+      },
+      agent: {
+        title: "Windows Terminal · Claude Code",
+        safety: "WSL2 pane detected",
+        heard: "“fix the retry loop in sidecar dot rs and add a unit test”",
+        written: "Fix the retry loop in sidecar.rs and add a unit test.",
+        code: false,
+        pillApp: "CLAUDE",
+        pillMode: "AGENT",
+      },
+      shell: {
+        title: "PowerShell · Terminal",
+        safety: "Never auto-runs · press Enter",
+        heard: "“show the last five git commits one per line”",
+        written: "$ git log --oneline -n 5",
+        code: true,
+        pillApp: "SHELL",
+        pillMode: "SHELL",
+      },
+      structured: {
+        title: "VS Code · Chat prompt",
+        safety: "Right Alt + Shift",
+        heard: "“refactor the cache to expire entries and log misses”",
+        written: "Goal: Add TTL expiration to the cache.\n• Evict stale entries on read\n• Log cache misses at debug level",
+        code: false,
+        pillApp: "VSCODE",
+        pillMode: "STRUCTURED",
+      },
+    };
+
+    let sceneTimers = [];
+    function clearSceneTimers() {
+      sceneTimers.forEach((t) => { clearTimeout(t); clearInterval(t); });
+      sceneTimers = [];
+    }
+
+    function runScene0Anim() {
+      clearSceneTimers();
+      const key = document.getElementById("s0-key");
+      const pill = document.getElementById("s0-pill");
+      const lamp = document.getElementById("s0-lamp");
+      const meter = document.getElementById("s0-meter");
+      const meterFill = document.getElementById("s0-meter-fill");
+      const pillText = document.getElementById("s0-pill-text");
+      const badge = document.getElementById("s0-pill-badge");
+      const placeholder = document.getElementById("s0-placeholder");
+      const typed = document.getElementById("s0-typed");
+      const caretStart = document.getElementById("s0-caret-start");
+      const caretEnd = document.getElementById("s0-caret-end");
+
+      function cycle() {
+        key.removeAttribute("data-pressed");
+        pill.dataset.phase = "ready";
+        lamp.dataset.phase = "ready";
+        meter.classList.add("hidden");
+        badge.classList.add("hidden");
+        pillText.textContent = "Ready";
+        caretStart.classList.remove("hidden");
+        placeholder.classList.remove("hidden");
+        typed.classList.add("hidden");
+        caretEnd.classList.add("hidden");
+        typed.textContent = "";
+
+        sceneTimers.push(setTimeout(() => {
+          key.setAttribute("data-pressed", "");
+          pill.dataset.phase = "listening";
+          lamp.dataset.phase = "listening";
+          meter.classList.remove("hidden");
+          badge.classList.remove("hidden");
+          pillText.textContent = "Listening";
+          const mInt = setInterval(() => {
+            meterFill.style.transform = `scaleX(${(0.18 + Math.random() * 0.78).toFixed(2)})`;
+          }, 95);
+          sceneTimers.push(mInt);
+
+          sceneTimers.push(setTimeout(() => {
+            clearInterval(mInt);
+            key.removeAttribute("data-pressed");
+            meter.classList.add("hidden");
+            pill.dataset.phase = "processing";
+            lamp.dataset.phase = "processing";
+            pillText.textContent = "Writing…";
+          }, 1600));
+
+          sceneTimers.push(setTimeout(() => {
+            pill.dataset.phase = "ready";
+            lamp.dataset.phase = "ready";
+            badge.classList.add("hidden");
+            pillText.textContent = "Pasted";
+            caretStart.classList.add("hidden");
+            placeholder.classList.add("hidden");
+            typed.classList.remove("hidden");
+            caretEnd.classList.remove("hidden");
+            typed.textContent = "Let’s ship the alpha installer right after lunch today.";
+          }, 2300));
+        }, 700));
+      }
+      cycle();
+      sceneTimers.push(setInterval(cycle, 5000));
+    }
+
+    const MODE_ORDER = ["prose", "agent", "shell", "structured"];
+    let modeIdx = 0;
+    function selectTourMode(key, userClicked) {
+      const m = TOUR_MODES[key] || TOUR_MODES.prose;
+      modeIdx = MODE_ORDER.indexOf(key);
+      document.querySelectorAll("#mode-switcher .scene-pill").forEach((b) =>
+        b.classList.toggle("active", b.dataset.mode === key)
+      );
+      document.getElementById("s1-app-title").textContent = m.title;
+      document.getElementById("s1-safety").textContent = m.safety;
+      document.getElementById("s1-heard").textContent = m.heard;
+      const out = document.getElementById("s1-written");
+      out.classList.toggle("code-out", m.code);
+      out.style.whiteSpace = "pre-line";
+      out.textContent = m.written;
+      document.getElementById("s1-pill-app").textContent = m.pillApp;
+      document.getElementById("s1-pill-mode").textContent = m.pillMode;
+      if (userClicked) {
+        clearSceneTimers();
+        pauseAutoTour();
+      }
+    }
+
+    function runScene1Anim() {
+      clearSceneTimers();
+      selectTourMode("prose", false);
+      sceneTimers.push(setInterval(() => {
+        modeIdx = (modeIdx + 1) % MODE_ORDER.length;
+        selectTourMode(MODE_ORDER[modeIdx], false);
+      }, 2400));
+    }
+
+    function runScene2Anim() {
+      clearSceneTimers();
+      let idx = 0;
+      const rows = [...document.querySelectorAll("#calib-list .calib-row")];
+      function hl() {
+        rows.forEach((r, i) => r.classList.toggle("hl", i === idx));
+        idx = (idx + 1) % rows.length;
+      }
+      hl();
+      sceneTimers.push(setInterval(hl, 1900));
+    }
+
+    function selectTourEdit(mode, userClicked) {
+      document.querySelectorAll("#edit-switcher .scene-pill").forEach((b) =>
+        b.classList.toggle("active", b.dataset.edit === mode)
+      );
+      document.getElementById("s3-concise-view").classList.toggle("hidden", mode !== "concise");
+      document.getElementById("s3-explain-view").classList.toggle("hidden", mode !== "explain");
+      document.getElementById("s3-win-title").textContent =
+        mode === "concise" ? "Pull Request #13 · Comment" : "VS Code · daemon.rs";
+      document.getElementById("s3-status-chip").textContent =
+        mode === "concise" ? "Replaced in place" : "Floating answer card";
+      if (userClicked) {
+        clearSceneTimers();
+        pauseAutoTour();
+      }
+    }
+
+    function runScene3Anim() {
+      clearSceneTimers();
+      let eIdx = 0;
+      selectTourEdit("concise", false);
+      sceneTimers.push(setInterval(() => {
+        eIdx = 1 - eIdx;
+        selectTourEdit(eIdx === 0 ? "concise" : "explain", false);
+      }, 3200));
+    }
+
+    function pauseAutoTour() {
+      clearInterval(slideAutoTimer);
+      slideAutoTimer = null;
+      document.getElementById("w-tour").classList.add("paused-tour");
+    }
+
+    function showSlide(idx, userClicked) {
+      activeSlide = (idx + 4) % 4;
+      const copy = TOUR_COPY[activeSlide];
+      document.getElementById("tour-eyebrow").textContent = copy.eyebrow;
+      document.getElementById("tour-h").textContent = copy.h;
+      document.getElementById("tour-p").textContent = copy.p;
+
+      document.querySelectorAll(".chapter-btn").forEach((t) =>
+        t.classList.toggle("active", Number(t.dataset.slide) === activeSlide)
+      );
+      document.querySelectorAll("[data-slide-panel]").forEach((p) =>
+        p.classList.toggle("active", Number(p.dataset.slidePanel) === activeSlide)
+      );
+
+      if (activeSlide === 0) runScene0Anim();
+      else if (activeSlide === 1) runScene1Anim();
+      else if (activeSlide === 2) runScene2Anim();
+      else if (activeSlide === 3) runScene3Anim();
+
+      if (userClicked) {
+        pauseAutoTour();
+      }
+    }
+
+    function stepSlide(delta) {
+      showSlide(activeSlide + delta, true);
+    }
+
+    function startDownloadTour() {
+      clearInterval(dlTimer);
+      clearInterval(slideAutoTimer);
+      clearSceneTimers();
+      dlPaused = false;
+      dlPct = 0;
+      document.getElementById("dl-sim-toggle").textContent = "Pause";
+      document.getElementById("w-step1").classList.add("hidden");
+      document.getElementById("w-step2").classList.add("hidden");
+      const tourEl = document.getElementById("w-tour");
+      tourEl.classList.remove("hidden", "paused-tour");
+
+      const meta = MODEL_META[chosenModel] || MODEL_META.whisper;
+      const stateEl = document.getElementById("tour-dl-state");
+      const stageEl = document.getElementById("tour-dl-stage");
+      const metaEl = document.getElementById("tour-dl-meta");
+      const fillEl = document.getElementById("tour-dl-fill");
+      const contBtn = document.getElementById("tour-continue-btn");
+
+      contBtn.disabled = true;
+      contBtn.textContent = "Waiting for download…";
+      fillEl.style.width = "0%";
+      fillEl.style.background = "var(--gesso-accent)";
+      fillEl.classList.add("sweeping");
+      stateEl.innerHTML = '<span class="tally-lamp-warm"></span><span>Downloading</span>';
+      stageEl.textContent = chosenModel === "whisper"
+        ? (hardware === "gpu" ? "Whisper CUDA engine" : "Whisper CPU engine")
+        : meta.name;
+
+      showSlide(0, false);
+      slideAutoTimer = setInterval(() => showSlide(activeSlide + 1, false), 7000);
+
+      dlTimer = setInterval(() => {
+        if (dlPaused) return;
+        dlPct = Math.min(100, dlPct + 2);
+        const doneMb = Math.round((meta.mb * dlPct) / 100);
+        if (chosenModel === "whisper" && dlPct < 18) {
+          stageEl.textContent = hardware === "gpu" ? "Whisper CUDA engine" : "Whisper CPU engine";
+        } else if (dlPct < 100) {
+          stageEl.textContent = meta.name;
+        } else {
+          stateEl.innerHTML = '<span class="status-dot-ok"></span><span style="color:var(--gesso-text-1)">Ready</span>';
+          stageEl.textContent = meta.name;
+          fillEl.classList.remove("sweeping");
+          fillEl.style.background = "var(--vaak-level)";
+          contBtn.disabled = false;
+          contBtn.textContent = "Continue to mic check →";
+          clearInterval(dlTimer);
+        }
+        metaEl.textContent = `${dlPct}% · ${doneMb}/${meta.mb} MB`;
+        fillEl.style.width = dlPct + "%";
+      }, 360);
+    }
+
+    function toggleDownloadSpeed() {
+      dlPaused = !dlPaused;
+      document.getElementById("dl-sim-toggle").textContent = dlPaused ? "Resume" : "Pause";
+      const fillEl = document.getElementById("tour-dl-fill");
+      if (dlPct < 100) {
+        fillEl.classList.toggle("sweeping", !dlPaused);
+      }
+    }
+
+    function goStep2(customLabel) {
+      clearInterval(dlTimer);
+      clearInterval(slideAutoTimer);
+      clearSceneTimers();
+      const meta = MODEL_META[chosenModel] || MODEL_META.whisper;
+      document.getElementById("w-step1").classList.add("hidden");
+      document.getElementById("w-tour").classList.add("hidden");
+      document.getElementById("w-step2").classList.remove("hidden");
+      document.getElementById("w2-model-label").textContent = customLabel || `${meta.name} ready`;
+      document.getElementById("try-box").value = "";
+      document.getElementById("w2-ready-callout").classList.remove("visible");
+      document.getElementById("explore-btn").classList.add("hidden");
+      document.getElementById("finish-btn").textContent = "Skip to Settings";
+
+      const lvl = document.getElementById("mic-level");
+      clearInterval(micTimer);
+      micTimer = setInterval(() => {
+        const v = 0.10 + Math.random() * 0.55;
+        lvl.style.transform = `scaleX(${v.toFixed(2)})`;
+      }, 130);
+    }
+
+    function simulateDictation() {
+      const btn = document.getElementById("sim-btn");
+      const key = document.getElementById("s2-key");
+      const pill = document.getElementById("live-pill");
+      const lamp = document.getElementById("pill-lamp");
+      const meter = document.getElementById("pill-meter");
+      const meterFill = document.getElementById("pill-meter-fill");
+      const text = document.getElementById("pill-text");
+      const badge = document.getElementById("pill-badge");
+      const box = document.getElementById("try-box");
+
+      btn.disabled = true;
+      key.setAttribute("data-pressed", "");
+      pill.dataset.phase = "listening";
+      lamp.dataset.phase = "listening";
+      meter.classList.remove("hidden");
+      badge.classList.remove("hidden");
+      text.textContent = "Listening";
+
+      const barAnim = setInterval(() => {
+        meterFill.style.transform = `scaleX(${(0.18 + Math.random() * 0.78).toFixed(2)})`;
+      }, 85);
+
+      setTimeout(() => {
+        clearInterval(barAnim);
+        key.removeAttribute("data-pressed");
+        meter.classList.add("hidden");
+        pill.dataset.phase = "processing";
+        lamp.dataset.phase = "processing";
+        text.textContent = "Writing…";
+      }, 1500);
+
+      setTimeout(() => {
+        pill.dataset.phase = "ready";
+        lamp.dataset.phase = "ready";
+        badge.classList.add("hidden");
+        text.textContent = "Pasted";
+        box.value = chosenModel === "indic"
+          ? "नमस्ते, यह मेरी पहली वॉक डिक्टेशन है।"
+          : "Hey, this is my first dictation with vaak. Fast, private, and right at my cursor.";
+        btn.disabled = false;
+        markDictationSucceeded();
+      }, 2200);
+    }
+
+    function markDictationSucceeded() {
+      document.getElementById("w2-ready-callout").classList.add("visible");
+      document.getElementById("explore-btn").classList.remove("hidden");
+      document.getElementById("finish-btn").textContent = "Done, start using vaak";
+    }
+
+    function toggleMicMenu() {
+      const menu = document.getElementById("mic-menu");
+      const trig = document.getElementById("mic-trigger");
+      const open = menu.classList.toggle("hidden") === false;
+      trig.setAttribute("aria-expanded", String(open));
+    }
+
+    function pickMic(label, btn) {
+      document.getElementById("mic-selected-label").textContent = label;
+      document.querySelectorAll("#mic-menu .gesso-select-item").forEach((el) =>
+        el.classList.toggle("selected", el === btn)
+      );
+      document.getElementById("mic-menu").classList.add("hidden");
+      document.getElementById("mic-trigger").setAttribute("aria-expanded", "false");
+    }
+
+    document.addEventListener("click", (e) => {
+      const wrap = document.getElementById("mic-select-wrap");
+      if (wrap && !wrap.contains(e.target)) {
+        document.getElementById("mic-menu")?.classList.add("hidden");
+        document.getElementById("mic-trigger")?.setAttribute("aria-expanded", "false");
+      }
+    });
+
+    function exploreSettings() {
+      alert("Dismisses First-Run Welcome and opens Settings Home so you can explore Modes, Dictionary, Models, and Clean-up.");
+    }
+
+    function finishWelcome() {
+      const done = document.getElementById("w2-ready-callout").classList.contains("visible");
+      if (done) {
+        alert("Dismisses First-Run Welcome and closes the Settings window while vaak stays running quietly in your system tray.");
+      } else {
+        exploreSettings();
+      }
+    }
+  </script>
+</body>
+</html>

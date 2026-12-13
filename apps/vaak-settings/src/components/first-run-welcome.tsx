@@ -792,10 +792,10 @@ export function FirstRunWelcome({
                 </div>
 
                 <div className="canvas-legend pt-2">
-                  <span className="legend-pair"><span className="status-dot-ok" aria-hidden />This PC (Qwen3 1.7B)</span>
+                  <span className="legend-pair"><span className="status-dot-ok" aria-hidden />This PC (local model or Ollama)</span>
                   <span className="legend-pair">
                     <span className="status-dot-cloud" aria-hidden />
-                    <span className="text-cloud">Cloud</span> (OpenRouter, Ollama, Groq, OpenAI)
+                    <span className="text-cloud">Cloud</span> (OpenRouter, Groq, OpenAI &amp; more)
                   </span>
                 </div>
               </div>

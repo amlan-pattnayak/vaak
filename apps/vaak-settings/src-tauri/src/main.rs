@@ -1131,11 +1131,43 @@ async fn ensure_whisper_server(
     download_and_extract_zip(client, &url, &whisper_dir).await?;
     if let Some(found) = resolve_whisper_bin(root, &cfg.stt.local_bin) {
         if let Ok(rel_path) = found.strip_prefix(root) {
-            cfg.stt.local_bin = rel_path.to_path_buf();
-            let _ = cfg.save(&root.join("config.toml"));
+            let rel = rel_path.to_path_buf();
+            cfg.stt.local_bin = rel.clone();
+            let mut fresh = load_cfg(root).unwrap_or_else(|_| cfg.clone());
+            fresh.stt.local_bin = rel;
+            let _ = fresh.save(&root.join("config.toml"));
         }
     }
     Ok(())
+}
+
+fn llama_runtime_complete(bin_path: &Path, llama_dir: &Path) -> bool {
+    if !bin_path.starts_with(llama_dir) {
+        return true;
+    }
+    if llama_dir.join(".install-in-progress").exists() {
+        return false;
+    }
+    if llama_dir.join(".install-complete").is_file() {
+        return true;
+    }
+    let Some(dir) = bin_path.parent() else {
+        return false;
+    };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    let mut has_ggml_cuda = false;
+    let mut has_cudart = false;
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+        if name == "ggml-cuda.dll" {
+            has_ggml_cuda = true;
+        } else if name.starts_with("cudart64_") && name.ends_with(".dll") {
+            has_cudart = true;
+        }
+    }
+    !has_ggml_cuda || has_cudart
 }
 
 async fn ensure_llama_server(
@@ -1144,8 +1176,11 @@ async fn ensure_llama_server(
     cfg: &mut VaakConfig,
     client: &reqwest::Client,
 ) -> Result<(), String> {
-    if resolve_llama_bin(root, &cfg.llm.local_bin).is_some() {
-        return Ok(());
+    let llama_dir = root.join("bin/llama");
+    if let Some(bin) = resolve_llama_bin(root, &cfg.llm.local_bin) {
+        if llama_runtime_complete(&bin, &llama_dir) {
+            return Ok(());
+        }
     }
     let _ = app.emit(
         "vaak:model-download",
@@ -1215,14 +1250,24 @@ async fn ensure_llama_server(
     if urls.is_empty() {
         return Err("No compatible llama.cpp Windows x64 release found.".to_string());
     }
-    let llama_dir = root.join("bin/llama");
+    std::fs::create_dir_all(&llama_dir)
+        .map_err(|e| format!("failed creating AI engine folder: {e}"))?;
+    let marker = llama_dir.join(".install-complete");
+    let in_progress = llama_dir.join(".install-in-progress");
+    let _ = std::fs::remove_file(&marker);
+    let _ = std::fs::write(&in_progress, b"1\n");
     for url in &urls {
         download_and_extract_zip(client, url, &llama_dir).await?;
     }
+    let _ = std::fs::remove_file(&in_progress);
+    let _ = std::fs::write(&marker, b"ok\n");
     if let Some(found) = resolve_llama_bin(root, &cfg.llm.local_bin) {
         if let Ok(rel_path) = found.strip_prefix(root) {
-            cfg.llm.local_bin = rel_path.to_path_buf();
-            let _ = cfg.save(&root.join("config.toml"));
+            let rel = rel_path.to_path_buf();
+            cfg.llm.local_bin = rel.clone();
+            let mut fresh = load_cfg(root).unwrap_or_else(|_| cfg.clone());
+            fresh.llm.local_bin = rel;
+            let _ = fresh.save(&root.join("config.toml"));
         }
     }
     Ok(())

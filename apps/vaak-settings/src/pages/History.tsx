@@ -34,6 +34,7 @@ export function History({ go, initialOpen = "d8" }: { go: (p: PageId) => void; i
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<HistoryFilter>("all");
   const [shown, setShown] = useState(PAGE_SIZE);
+  const [revealInitial, setRevealInitial] = useState(true);
 
   const filtered = useMemo(() => {
     if (!items) return [];
@@ -53,8 +54,10 @@ export function History({ go, initialOpen = "d8" }: { go: (p: PageId) => void; i
   }, [items, query, filter]);
 
   if (!items || !limits) return <PageSkeleton title="History" groups={[5]} />;
-  // a dictation opened from elsewhere (Home) is always within what shows
-  const limit = Math.max(shown, filtered.findIndex((d) => d.id === initialOpen) + 1);
+  // a dictation opened from elsewhere (Home) is always within what shows until the user collapses
+  const initialMin = revealInitial ? filtered.findIndex((d) => d.id === initialOpen) + 1 : 0;
+  const limit = Math.max(shown, initialMin);
+  const visibleCount = Math.min(limit, filtered.length);
   const days = new Map<string, Dictation[]>();
   filtered.slice(0, limit).forEach((d) => { const k = dayLabel(d.at); days.set(k, [...(days.get(k) ?? []), d]); });
 
@@ -128,7 +131,15 @@ export function History({ go, initialOpen = "d8" }: { go: (p: PageId) => void; i
           </div>
         </section>
       ))}
-      <ShowMore left={filtered.length - limit} onMore={() => setShown(limit + PAGE_SIZE)} />
+      <ShowMore
+        left={filtered.length - limit}
+        onMore={() => setShown(limit + PAGE_SIZE)}
+        canShowLess={visibleCount > PAGE_SIZE}
+        onLess={() => {
+          setRevealInitial(false);
+          setShown(PAGE_SIZE);
+        }}
+      />
     </>
   );
 }

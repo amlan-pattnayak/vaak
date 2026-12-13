@@ -1,4 +1,4 @@
-// About & Software Update (Option A): brand identity ("Made with ♥ in Bangalore, India"),
+// About & Software Update (Option A): brand identity ("Made with ♥ in Bengaluru, Karnataka, India"),
 // in-app GitHub Releases updater with SHA-256 verification, and `About / Release history` sub-page.
 import { useEffect } from "react";
 import {
@@ -229,7 +229,7 @@ export function About({
                 className="size-3.5 text-[var(--vaak-live)] shrink-0 translate-y-[0.5px]"
                 aria-label="love"
               />
-              <span>in Bangalore, India</span>
+              <span>in Bengaluru, Karnataka, India</span>
             </div>
           </div>
         </div>

@@ -431,7 +431,7 @@ fn get_modes() -> Result<Vec<ModeWithDefault>, String> {
 async fn reset_settings() -> Result<(), String> {
     let root = config_root();
     let mut cfg = load_cfg(&root)?;
-    let defaults = VaakConfig::default();
+    let defaults = VaakConfig::from_embedded_defaults().map_err(|e| e.to_string())?;
     cfg.hotkeys = defaults.hotkeys;
     cfg.audio.device = defaults.audio.device;
     cfg.audio.lazy_open = defaults.audio.lazy_open;
@@ -446,10 +446,35 @@ async fn reset_settings() -> Result<(), String> {
     Ok(())
 }
 
-/// Returns up to `max_lines` trailing lines from `logs/daemon.log` with dictation text lines
-/// stripped so diagnostic reports never leak what the user dictated.
+/// Returns up to `max_lines` trailing diagnostic lines from `logs/daemon.log`.
+/// Uses a strict prefix allowlist so multiline dictation/LLM continuation lines can never leak
+/// into a diagnostic report ("Never your dictations or audio").
 #[tauri::command]
 fn get_log_tail(max_lines: Option<usize>) -> Vec<String> {
+    const SAFE_PREFIXES: &[&str] = &[
+        "[GPU]",
+        "[Config]",
+        "[Dict]",
+        "[Modes]",
+        "[Plugin]",
+        "[PLUG]",
+        "[REC]",
+        "[DONE]",
+        "[LLM]",
+        "[EDIT]",
+        "[IPC]",
+        "[TRAY]",
+        "[CFG]",
+        "[IDLE]",
+        "[VAD]",
+        "[SKIP]",
+        "[WARN]",
+        "[ERR]",
+        "Booting ",
+        "vaak is LIVE",
+        "vaak daemon ",
+        "vaak is already",
+    ];
     let limit = max_lines.unwrap_or(200).clamp(1, 500);
     let log_path = config_root().join("logs").join("daemon.log");
     let Ok(raw) = std::fs::read_to_string(&log_path) else {
@@ -458,22 +483,30 @@ fn get_log_tail(max_lines: Option<usize>) -> Vec<String> {
     let filtered: Vec<String> = raw
         .lines()
         .filter_map(|line| {
-            let trimmed = line.trim_start();
-            // Never include dictated or rewritten text lines in diagnostic reports.
-            if trimmed.starts_with("-> ") {
-                return None;
-            }
-            if let Some(rest) = trimmed.strip_prefix("[RAW]") {
-                // Keep only the latency prefix e.g. "[RAW]  (420ms) [redacted]".
+            // Continuation lines of multiline transcripts/outputs never start with a daemon tag
+            // or ISO tracing timestamp, so requiring an explicit prefix drops them by construction.
+            if let Some(rest) = line.strip_prefix("[RAW]") {
                 if let Some(close) = rest.find(')') {
                     return Some(format!("[RAW]{} [redacted]", &rest[..=close]));
                 }
                 return Some("[RAW] [redacted]".to_string());
             }
-            if let Some(idx) = line.find(" -> ") {
-                return Some(format!("{} -> [redacted]", &line[..idx]));
+            let is_tracing_ts = line.len() >= 20
+                && line.as_bytes()[0].is_ascii_digit()
+                && line.as_bytes()[4] == b'-'
+                && line.as_bytes()[7] == b'-'
+                && line.as_bytes()[10] == b'T';
+            if !is_tracing_ts && !SAFE_PREFIXES.iter().any(|p| line.starts_with(p)) {
+                return None;
             }
-            Some(line.to_string())
+            let sanitized = if let Some(idx) = line.find(" -> ") {
+                format!("{} -> [redacted]", &line[..idx])
+            } else if let Some(idx) = line.find("payload=") {
+                format!("{}payload=[redacted]", &line[..idx])
+            } else {
+                line.to_string()
+            };
+            Some(sanitized)
         })
         .collect();
     let start = filtered.len().saturating_sub(limit);

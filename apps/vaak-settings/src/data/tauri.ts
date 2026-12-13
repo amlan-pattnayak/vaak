@@ -754,6 +754,14 @@ export function createTauriBridge(): Bridge {
       };
     },
 
+    async openFolder(path: string) {
+      await invoke("open_folder", { path });
+    },
+
+    async playSoundPreview() {
+      await invoke("play_sound_preview");
+    },
+
     async clearHistory() {
       await invoke("clear_history");
       notify();

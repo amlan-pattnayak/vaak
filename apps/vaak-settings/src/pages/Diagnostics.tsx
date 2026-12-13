@@ -79,13 +79,13 @@ export function Diagnostics() {
           control={<Button variant="outline" size="sm" onClick={() => { navigator.clipboard?.writeText(report(checks, about)); setCopied(true); setTimeout(() => setCopied(false), 1600); }}>
             {copied ? <CheckIcon className="size-3.5" weight="bold" /> : <Copy className="size-3.5" weight="bold" />}{copied ? "Copied" : "Copy"}</Button>} />
         <Row title="Log files" sub={<span className="font-mono text-xs">{about.logDir}</span>}
-          control={<Button variant="ghost" size="sm"><FolderOpen className="size-3.5" weight="bold" />Open</Button>} />
+          control={<Button variant="ghost" size="sm" onClick={() => b.openFolder(about.logDir)}><FolderOpen className="size-3.5" weight="bold" />Open</Button>} />
       </Group>
 
       <Group label="About">
         <Row title="vaak" sub="Dictation that stays on your PC." value={<span className="tabular-nums">{about.version} · {about.build}</span>} />
         <Row title="Settings folder" sub={<span className="font-mono text-xs">{about.configDir}</span>}
-          control={<Button variant="ghost" size="sm"><FolderOpen className="size-3.5" weight="bold" />Open</Button>} />
+          control={<Button variant="ghost" size="sm" onClick={() => b.openFolder(about.configDir)}><FolderOpen className="size-3.5" weight="bold" />Open</Button>} />
       </Group>
 
       <Group label="Start over" className="group-apart">

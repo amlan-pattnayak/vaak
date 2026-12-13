@@ -1843,6 +1843,43 @@ fn get_about() -> AboutInfo {
     }
 }
 
+#[tauri::command]
+fn open_folder(path: String) -> Result<(), String> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return Err("Folder path is empty.".to_string());
+    }
+    let root = config_root();
+    let target = PathBuf::from(trimmed);
+
+    // Ensure vaak's own config/logs directory exists before opening so Explorer lands inside it.
+    if target == root || target == root.join("logs") || target.starts_with(&root) {
+        let _ = std::fs::create_dir_all(&target);
+    }
+    if !target.exists() {
+        return Err(format!("Folder does not exist: {}", target.display()));
+    }
+
+    #[cfg(windows)]
+    {
+        Command::new("explorer.exe")
+            .arg(&target)
+            .spawn()
+            .map_err(|e| format!("Failed opening Explorer: {e}"))?;
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = target;
+        Ok(())
+    }
+}
+
+#[tauri::command]
+fn play_sound_preview() {
+    vaak_win32::sound::play(vaak_win32::sound::SoundCue::Start);
+}
+
 #[derive(Serialize)]
 struct CheckRow {
     id: String,
@@ -2136,6 +2173,8 @@ fn main() {
             record_pronunciation_sample,
             test_dictionary_sentence,
             get_about,
+            open_folder,
+            play_sound_preview,
             get_checks,
             start_level_stream,
             stop_level_stream,

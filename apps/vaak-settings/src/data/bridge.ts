@@ -583,6 +583,10 @@ export interface Bridge {
   setPill(v: PillSettings): Promise<void>;
   checks(): Promise<Check[]>;
   about(): Promise<About>;
+  /** Opens a vaak folder (logs or config) in Windows File Explorer. */
+  openFolder(path: string): Promise<void>;
+  /** Plays a short preview of the listening-start cue when enabling Sounds. */
+  playSoundPreview(): Promise<void>;
   clearHistory(): Promise<void>;
   /** Deletes one dictation and its audio. */
   deleteDictation(id: string): Promise<void>;

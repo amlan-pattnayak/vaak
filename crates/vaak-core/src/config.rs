@@ -1172,8 +1172,9 @@ pub fn resolve_mode<'a>(
     let proc_lower = ctx.process_name.to_ascii_lowercase();
     let is_standalone_win_shell =
         matches!(proc_lower.as_str(), "powershell.exe" | "pwsh.exe" | "cmd.exe");
-    let is_win_shell_tab =
-        ctx.wsl.is_none() && crate::pipeline::is_windows_shell_title(&ctx.window_title);
+    let is_win_shell_tab = ctx.kind == crate::ports::TargetKind::TerminalWsl
+        && ctx.wsl.is_none()
+        && crate::pipeline::is_windows_shell_title(&ctx.window_title);
 
     // For a standalone Windows shell (powershell.exe / pwsh.exe / cmd.exe), honour any explicit
     // process rule first (including user overrides or the updated default shell-translate.toml).
@@ -1479,6 +1480,7 @@ mod tests {
             "Command Prompt",
         ] {
             let wt_ps = TargetContext {
+                kind: crate::ports::TargetKind::TerminalWsl,
                 process_name: "WindowsTerminal.exe".into(),
                 window_title: title.into(),
                 wsl: None,
@@ -1488,6 +1490,26 @@ mod tests {
                 pick(&wt_ps, false, "prose"),
                 "shell-translate",
                 "title {title:?} inside WindowsTerminal should resolve to shell-translate"
+            );
+        }
+
+        // 5b. Non-terminal apps whose title mentions PowerShell or a Windows path must NOT route to shell-translate.
+        for (proc_name, title) in [
+            ("chrome.exe", "PowerShell Documentation - Google Chrome"),
+            ("msedge.exe", "pwsh commands - Microsoft Edge"),
+            ("notepad.exe", "C:\\Users\\apatt\\notes.txt - Notepad"),
+        ] {
+            let browser = TargetContext {
+                kind: crate::ports::TargetKind::WindowsNative,
+                process_name: proc_name.into(),
+                window_title: title.into(),
+                wsl: None,
+                ..Default::default()
+            };
+            assert_eq!(
+                pick(&browser, false, "prose"),
+                "prose",
+                "non-terminal {proc_name:?} titled {title:?} must not route to shell-translate"
             );
         }
 

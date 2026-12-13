@@ -113,8 +113,16 @@ jobs:
         run: |
           pnpm build
           pnpm build:installer
-      - working-directory: apps/vaak-settings/src-tauri
-        run: cargo build --release --bin vaak-settings
+      - name: Build vaak-settings.exe (Tauri v2 release)
+        shell: pwsh
+        run: |
+          $tag = if ("${{ inputs.tag }}" -ne "") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
+          $env:VAAK_VERSION = $tag.TrimStart("v")
+          Push-Location apps/vaak-settings/src-tauri
+          cargo build --release --bin vaak-settings
+          $code = $LASTEXITCODE
+          Pop-Location
+          if ($code -ne 0) { exit $code }
       - uses: actions/upload-artifact@v4
         with:
           name: vaak-settings-windows-x64

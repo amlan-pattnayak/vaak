@@ -23,7 +23,10 @@ import type {
   ProviderDraft,
   ProviderInfo,
   ProviderPreset,
+  ReleaseInfo,
   Status,
+  UpdateCheckResult,
+  UpdateProgress,
 } from "./bridge";
 
 type RustConfig = {
@@ -758,8 +761,47 @@ export function createTauriBridge(): Bridge {
       await invoke("open_folder", { path });
     },
 
+    async openExternalUrl(url: string) {
+      await invoke("open_external_url", { url });
+    },
+
     async playSoundPreview() {
       await invoke("play_sound_preview");
+    },
+
+    async checkUpdates(includePrerelease: boolean): Promise<UpdateCheckResult> {
+      return invoke<UpdateCheckResult>("check_updates", { includePrerelease });
+    },
+
+    async downloadUpdate(rel: ReleaseInfo) {
+      if (!rel.zipUrl) {
+        throw new Error("This release does not include a Windows update archive.");
+      }
+      await invoke("download_update", {
+        tag: rel.tag,
+        zipUrl: rel.zipUrl,
+        checksumsUrl: rel.checksumsUrl ?? null,
+        bridgeUrl: rel.bridgeUrl ?? null,
+      });
+    },
+
+    async applyUpdate(tag: string) {
+      await invoke("apply_staged_update", { tag });
+    },
+
+    onUpdateProgress(cb: (ev: UpdateProgress) => void): () => void {
+      let unlisten: (() => void) | undefined;
+      let disposed = false;
+      listen<UpdateProgress>("vaak:update-progress", (e) => {
+        if (!disposed) cb(e.payload);
+      }).then((fn) => {
+        if (disposed) fn();
+        else unlisten = fn;
+      });
+      return () => {
+        disposed = true;
+        unlisten?.();
+      };
     },
 
     async clearHistory() {

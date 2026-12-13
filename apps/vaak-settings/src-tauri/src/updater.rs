@@ -384,13 +384,46 @@ pub async fn download_update(
 
     let client = download_client()?;
 
-    // Fetch SHA256SUMS.txt first (if published with the release).
-    let checksums_txt = match checksums_url {
-        Some(ref u) if u.starts_with("https://") => match client.get(u).send().await {
-            Ok(r) if r.status().is_success() => r.text().await.ok(),
-            _ => None,
-        },
-        _ => None,
+    // Fetch SHA256SUMS.txt first — required so we never declare an unverified archive "SHA-256 verified".
+    emit_upd(&app, &tag, "downloading", 0, 0, 0, "Fetching release checksums…", None);
+    let checksums_url = match checksums_url {
+        Some(u) if u.starts_with("https://") => u,
+        _ => {
+            let _ = tokio::fs::remove_dir_all(&stage_root).await;
+            let msg = "Release is missing SHA256SUMS.txt. Aborting update for safety.".to_string();
+            emit_upd(&app, &tag, "error", 0, 0, 0, "Verification failed", Some(msg.clone()));
+            return Err(msg);
+        }
+    };
+    let checksums_resp = client.get(&checksums_url).send().await.map_err(|e| {
+        let msg = format!("Could not fetch SHA256SUMS.txt: {e}");
+        emit_upd(&app, &tag, "error", 0, 0, 0, "Verification failed", Some(msg.clone()));
+        msg
+    })?;
+    if !checksums_resp.status().is_success() {
+        let _ = tokio::fs::remove_dir_all(&stage_root).await;
+        let msg = format!(
+            "Failed fetching SHA256SUMS.txt (HTTP {}). Aborting update for safety.",
+            checksums_resp.status()
+        );
+        emit_upd(&app, &tag, "error", 0, 0, 0, "Verification failed", Some(msg.clone()));
+        return Err(msg);
+    }
+    let checksums_txt = checksums_resp.text().await.map_err(|e| {
+        let msg = format!("Could not read SHA256SUMS.txt: {e}");
+        emit_upd(&app, &tag, "error", 0, 0, 0, "Verification failed", Some(msg.clone()));
+        msg
+    })?;
+    let expected_zip_hash = match parse_checksum_for(&checksums_txt, "vaak-win-x64.zip") {
+        Some(h) => h,
+        None => {
+            let _ = tokio::fs::remove_dir_all(&stage_root).await;
+            let msg =
+                "SHA256SUMS.txt does not contain a valid entry for vaak-win-x64.zip. Aborting."
+                    .to_string();
+            emit_upd(&app, &tag, "error", 0, 0, 0, "Verification failed", Some(msg.clone()));
+            return Err(msg);
+        }
     };
 
     emit_upd(&app, &tag, "downloading", 0, 0, 0, "Connecting to GitHub…", None);
@@ -451,18 +484,14 @@ pub async fn download_update(
     file.sync_all().await.ok();
     drop(file);
 
-    // Verify SHA-256 checksum if SHA256SUMS.txt was present.
+    // Verify SHA-256 checksum against the published SHA256SUMS.txt entry.
     emit_upd(&app, &tag, "verifying", 99, total_mb, total_mb, "Verifying SHA-256 checksum…", None);
     let actual_hex = to_hex(&hasher.finalize());
-    if let Some(ref sums) = checksums_txt {
-        if let Some(expected) = parse_checksum_for(sums, "vaak-win-x64.zip") {
-            if actual_hex != expected {
-                let _ = tokio::fs::remove_dir_all(&stage_root).await;
-                let msg = "SHA-256 checksum mismatch. Aborting update for safety.".to_string();
-                emit_upd(&app, &tag, "error", 0, 0, total_mb, "Verification failed", Some(msg.clone()));
-                return Err(msg);
-            }
-        }
+    if actual_hex != expected_zip_hash {
+        let _ = tokio::fs::remove_dir_all(&stage_root).await;
+        let msg = "SHA-256 checksum mismatch. Aborting update for safety.".to_string();
+        emit_upd(&app, &tag, "error", 0, 0, total_mb, "Verification failed", Some(msg.clone()));
+        return Err(msg);
     }
 
     // Extract zip into staged/ directory.
@@ -498,26 +527,21 @@ pub async fn download_update(
     .await
     .map_err(|e| format!("Extraction task failed: {e}"))??;
 
-    // Optionally download updated Linux WSL2 bridge binary if WSL2 is detected.
+    // Optionally download updated Linux WSL2 bridge binary if WSL2 is detected and a published checksum exists.
     if detect_wsl2() {
-        if let Some(ref b_url) = bridge_url {
+        if let (Some(ref b_url), Some(expected)) = (
+            bridge_url,
+            parse_checksum_for(&checksums_txt, "vaak-bridge-linux-x64"),
+        ) {
             if b_url.starts_with("https://") {
                 if let Ok(r) = client.get(b_url).send().await {
                     if r.status().is_success() {
                         if let Ok(bytes) = r.bytes().await {
-                            let ok = match checksums_txt
-                                .as_deref()
-                                .and_then(|s| parse_checksum_for(s, "vaak-bridge-linux-x64"))
-                            {
-                                Some(expected) => {
-                                    let mut h = Sha256::new();
-                                    h.update(&bytes);
-                                    to_hex(&h.finalize()) == expected
-                                }
-                                None => true,
-                            };
-                            if ok {
-                                let _ = tokio::fs::write(stage_root.join("vaak-bridge"), &bytes).await;
+                            let mut h = Sha256::new();
+                            h.update(&bytes);
+                            if to_hex(&h.finalize()) == expected {
+                                let _ =
+                                    tokio::fs::write(stage_root.join("vaak-bridge"), &bytes).await;
                             }
                         }
                     }
@@ -578,33 +602,92 @@ pub async fn apply_staged_update(app: AppHandle, tag: String) -> Result<(), Stri
             install_wsl_bridge_file(&bridge_file);
         }
 
+        let sidecar_bin_dir = env::var("APPDATA")
+            .map(|a| PathBuf::from(a).join("vaak").join("bin"))
+            .unwrap_or_else(|_| install_dir.join("bin"));
         let esc = |p: &Path| p.to_string_lossy().replace('\'', "''");
         let ps_script = format!(
             "Start-Sleep -Milliseconds 650\n\
-             foreach ($p in @('vaak', 'vaak-settings', 'vaak-stt-onnx', 'whisper-server', 'llama-server')) {{\n\
-               Get-Process -Name $p -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue\n\
-             }}\n\
-             Start-Sleep -Milliseconds 450\n\
              $src = '{src}'\n\
              $dst = '{dst}'\n\
+             $binDir = '{bin_dir}'\n\
+             $root = '{root}'\n\
+             $dstNorm = [System.IO.Path]::GetFullPath($dst).TrimEnd('\\') + '\\'\n\
+             $binNorm = [System.IO.Path]::GetFullPath($binDir).TrimEnd('\\') + '\\'\n\
+             $vaakExe = Join-Path $dst 'vaak.exe'\n\
+             $settingsExe = Join-Path $dst 'vaak-settings.exe'\n\
+             $daemonProcs = @(Get-Process -Name 'vaak' -ErrorAction SilentlyContinue | Where-Object {{ $_.Path -and [string]::Equals($_.Path, $vaakExe, [System.StringComparison]::OrdinalIgnoreCase) }})\n\
+             $daemonWasRunning = ($daemonProcs.Count -gt 0)\n\
+             foreach ($p in @('vaak', 'vaak-settings', 'vaak-stt-onnx', 'whisper-server', 'llama-server')) {{\n\
+               Get-Process -Name $p -ErrorAction SilentlyContinue | Where-Object {{\n\
+                 $_.Path -and (\n\
+                   $_.Path.StartsWith($dstNorm, [System.StringComparison]::OrdinalIgnoreCase) -or\n\
+                   $_.Path.StartsWith($binNorm, [System.StringComparison]::OrdinalIgnoreCase)\n\
+                 )\n\
+               }} | Stop-Process -Force -ErrorAction SilentlyContinue\n\
+             }}\n\
+             Start-Sleep -Milliseconds 450\n\
+             $backup = Join-Path $root 'backup'\n\
+             New-Item -ItemType Directory -Path $backup -Force | Out-Null\n\
+             $copied = New-Object System.Collections.Generic.List[string]\n\
+             $swapFailed = $false\n\
              foreach ($item in Get-ChildItem -Path $src -File) {{\n\
+               $target = Join-Path $dst $item.Name\n\
+               if (Test-Path $target) {{\n\
+                 try {{\n\
+                   Copy-Item -Path $target -Destination (Join-Path $backup $item.Name) -Force -ErrorAction Stop\n\
+                 }} catch {{\n\
+                   $swapFailed = $true\n\
+                   break\n\
+                 }}\n\
+               }}\n\
+               $ok = $false\n\
                for ($i = 0; $i -lt 8; $i++) {{\n\
                  try {{\n\
-                   Copy-Item -Path $item.FullName -Destination (Join-Path $dst $item.Name) -Force -ErrorAction Stop\n\
+                   Copy-Item -Path $item.FullName -Destination $target -Force -ErrorAction Stop\n\
+                   $ok = $true\n\
                    break\n\
                  }} catch {{\n\
                    Start-Sleep -Milliseconds 300\n\
                  }}\n\
                }}\n\
+               if (-not $ok) {{\n\
+                 $swapFailed = $true\n\
+                 break\n\
+               }}\n\
+               $copied.Add($item.Name)\n\
+             }}\n\
+             if ($swapFailed) {{\n\
+               foreach ($name in $copied) {{\n\
+                 $target = Join-Path $dst $name\n\
+                 $bak = Join-Path $backup $name\n\
+                 for ($i = 0; $i -lt 4; $i++) {{\n\
+                   try {{\n\
+                     if (Test-Path $bak) {{\n\
+                       Copy-Item -Path $bak -Destination $target -Force -ErrorAction Stop\n\
+                     }} else {{\n\
+                       Remove-Item -Path $target -Force -ErrorAction Stop\n\
+                     }}\n\
+                     break\n\
+                   }} catch {{\n\
+                     Start-Sleep -Milliseconds 250\n\
+                   }}\n\
+                 }}\n\
+               }}\n\
+               if ($daemonWasRunning -and (Test-Path $vaakExe)) {{ Start-Process -FilePath $vaakExe -ArgumentList 'run' -WorkingDirectory $dst }}\n\
+               if (Test-Path $settingsExe) {{ Start-Process -FilePath $settingsExe -WorkingDirectory $dst }}\n\
+               exit 1\n\
              }}\n\
              $ver = '{ver}'\n\
              $reg = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\vaak'\n\
              if (Test-Path $reg) {{ Set-ItemProperty -Path $reg -Name 'DisplayVersion' -Value $ver -ErrorAction SilentlyContinue }}\n\
-             Start-Process -FilePath (Join-Path $dst 'vaak-settings.exe') -WorkingDirectory $dst\n\
+             if ($daemonWasRunning -and (Test-Path $vaakExe)) {{ Start-Process -FilePath $vaakExe -ArgumentList 'run' -WorkingDirectory $dst }}\n\
+             Start-Process -FilePath $settingsExe -WorkingDirectory $dst\n\
              Start-Sleep -Seconds 2\n\
-             Remove-Item -Path '{root}' -Recurse -Force -ErrorAction SilentlyContinue\n",
+             Remove-Item -Path $root -Recurse -Force -ErrorAction SilentlyContinue\n",
             src = esc(&staged_dir),
             dst = esc(&install_dir),
+            bin_dir = esc(&sidecar_bin_dir),
             ver = tag.trim_start_matches('v').replace('\'', ""),
             root = esc(&stage_root),
         );

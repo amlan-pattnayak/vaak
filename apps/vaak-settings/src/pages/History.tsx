@@ -30,10 +30,12 @@ export function History({ go, initialOpen = "d8" }: { go: (p: PageId) => void; i
   const [items] = useLoad((b) => b.history());
   const [limits] = useLoad((b) => b.keepLimits());
   const [input] = useLoad((b) => b.input());
+  const [pill] = useLoad((b) => b.pill());
   const [open, setOpen] = useState<string | null>(initialOpen);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<HistoryFilter>("all");
   const [shown, setShown] = useState(PAGE_SIZE);
+  const [revealInitial, setRevealInitial] = useState(true);
 
   const filtered = useMemo(() => {
     if (!items) return [];
@@ -53,8 +55,10 @@ export function History({ go, initialOpen = "d8" }: { go: (p: PageId) => void; i
   }, [items, query, filter]);
 
   if (!items || !limits) return <PageSkeleton title="History" groups={[5]} />;
-  // a dictation opened from elsewhere (Home) is always within what shows
-  const limit = Math.max(shown, filtered.findIndex((d) => d.id === initialOpen) + 1);
+  // a dictation opened from elsewhere (Home) is always within what shows until the user collapses
+  const initialMin = revealInitial ? filtered.findIndex((d) => d.id === initialOpen) + 1 : 0;
+  const limit = Math.max(shown, initialMin);
+  const visibleCount = Math.min(limit, filtered.length);
   const days = new Map<string, Dictation[]>();
   filtered.slice(0, limit).forEach((d) => { const k = dayLabel(d.at); days.set(k, [...(days.get(k) ?? []), d]); });
 
@@ -112,7 +116,7 @@ export function History({ go, initialOpen = "d8" }: { go: (p: PageId) => void; i
       )}
       {items.length === 0 && (
         <div className="empty">
-          <Pill variant={direction} phase="done" target="notepad" words={12} />
+          <Pill variant={direction} theme={pill?.theme} phase="done" target="notepad" words={12} />
           <h2 className="empty-title">Nothing here yet</h2>
           <p className="empty-sub">
             Hold {input ? <KeyChips keys={input.dictate.keys} /> : "Right Alt"} in any app and speak. Each dictation shows up here, newest first,
@@ -128,7 +132,15 @@ export function History({ go, initialOpen = "d8" }: { go: (p: PageId) => void; i
           </div>
         </section>
       ))}
-      <ShowMore left={filtered.length - limit} onMore={() => setShown(limit + PAGE_SIZE)} />
+      <ShowMore
+        left={filtered.length - limit}
+        onMore={() => setShown(limit + PAGE_SIZE)}
+        canShowLess={visibleCount > PAGE_SIZE}
+        onLess={() => {
+          setRevealInitial(false);
+          setShown(PAGE_SIZE);
+        }}
+      />
     </>
   );
 }

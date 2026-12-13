@@ -23,7 +23,10 @@ import type {
   ProviderDraft,
   ProviderInfo,
   ProviderPreset,
+  ReleaseInfo,
   Status,
+  UpdateCheckResult,
+  UpdateProgress,
 } from "./bridge";
 
 type RustConfig = {
@@ -39,6 +42,7 @@ type RustConfig = {
     backend: string;
     position: string;
     screen: string;
+    theme?: string;
     show_app: boolean;
     show_mode: boolean;
   };
@@ -719,6 +723,7 @@ export function createTauriBridge(): Bridge {
     async pill(): Promise<PillSettings> {
       const cfg = await loadConfig();
       return {
+        theme: cfg.hud.theme === "light" ? "light" : "dark",
         position: cfg.hud.position === "top" ? "top" : "bottom",
         screen: cfg.hud.screen === "main" ? "main" : "typing",
         showApp: cfg.hud.show_app,
@@ -728,6 +733,7 @@ export function createTauriBridge(): Bridge {
 
     async setPill(v: PillSettings) {
       const cfg = await loadConfig();
+      cfg.hud.theme = v.theme;
       cfg.hud.position = v.position;
       cfg.hud.screen = v.screen;
       cfg.hud.show_app = v.showApp;
@@ -754,6 +760,53 @@ export function createTauriBridge(): Bridge {
       };
     },
 
+    async openFolder(path: string) {
+      await invoke("open_folder", { path });
+    },
+
+    async openExternalUrl(url: string) {
+      await invoke("open_external_url", { url });
+    },
+
+    async playSoundPreview() {
+      await invoke("play_sound_preview");
+    },
+
+    async checkUpdates(includePrerelease: boolean): Promise<UpdateCheckResult> {
+      return invoke<UpdateCheckResult>("check_updates", { includePrerelease });
+    },
+
+    async downloadUpdate(rel: ReleaseInfo) {
+      if (!rel.zipUrl) {
+        throw new Error("This release does not include a Windows update archive.");
+      }
+      await invoke("download_update", {
+        tag: rel.tag,
+        zipUrl: rel.zipUrl,
+        checksumsUrl: rel.checksumsUrl ?? null,
+        bridgeUrl: rel.bridgeUrl ?? null,
+      });
+    },
+
+    async applyUpdate(tag: string) {
+      await invoke("apply_staged_update", { tag });
+    },
+
+    onUpdateProgress(cb: (ev: UpdateProgress) => void): () => void {
+      let unlisten: (() => void) | undefined;
+      let disposed = false;
+      listen<UpdateProgress>("vaak:update-progress", (e) => {
+        if (!disposed) cb(e.payload);
+      }).then((fn) => {
+        if (disposed) fn();
+        else unlisten = fn;
+      });
+      return () => {
+        disposed = true;
+        unlisten?.();
+      };
+    },
+
     async clearHistory() {
       await invoke("clear_history");
       notify();
@@ -772,6 +825,7 @@ export function createTauriBridge(): Bridge {
       cfg.general.idle_unload_minutes = 15;
       cfg.general.sounds = false;
       cfg.general.dictate_and_send = false;
+      cfg.hud.theme = "dark";
       cfg.hud.position = "bottom";
       cfg.hud.screen = "typing";
       cfg.hud.show_app = true;

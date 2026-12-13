@@ -1,7 +1,7 @@
 // One dictation: when, the outcome mark, where it went, the mode, the first line, and a play chip while the audio
 // is still kept. Opens in place (the row's colour changes across its full width; no card) to show the whole text,
 // why it fell back if it did, and what can be done with it.
-import { AppWindow, ChevronDown, Copy, Globe, MessageSquare, Play, SquarePen, SquareTerminal, Trash2 } from "@/components/icons";
+import { AppWindow, Check, ChevronDown, Copy, Globe, MessageSquare, Play, SquarePen, SquareTerminal, Trash2 } from "@/components/icons";
 import { Confirm } from "@/components/confirm";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { MODE_LABEL, useBridge, type Dictation } from "@/data";
@@ -33,15 +33,54 @@ export function DictationRow({ d, open, onToggle }: { d: Dictation; open: boolea
   const [fullHeight, setFullHeight] = useState<number>(CLAMP_PX);
   const long = d.words > LONG_WORDS;
   const Icon = KIND[d.kind] ?? AppWindow;
-  // A short line in place of the row's meta, after Play.
+  // A short line in place of the row's meta, after Play or Copy.
   const [flash, setFlash] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
   const flashTimer = useRef<number | undefined>(undefined);
+  const copyTimer = useRef<number | undefined>(undefined);
   const say = (msg: string, ms: number | null = 2800) => {
     window.clearTimeout(flashTimer.current);
     setFlash(msg);
     if (ms !== null) flashTimer.current = window.setTimeout(() => setFlash(null), ms);
   };
-  useEffect(() => () => window.clearTimeout(flashTimer.current), []);
+  useEffect(() => () => {
+    window.clearTimeout(flashTimer.current);
+    window.clearTimeout(copyTimer.current);
+  }, []);
+
+  const copyText = async () => {
+    let ok = false;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(d.text);
+        ok = true;
+      }
+    } catch {
+      ok = false;
+    }
+    if (!ok) {
+      try {
+        const ta = document.createElement("textarea");
+        ta.value = d.text;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        ok = document.execCommand("copy");
+        document.body.removeChild(ta);
+      } catch {
+        ok = false;
+      }
+    }
+    if (ok) {
+      window.clearTimeout(copyTimer.current);
+      setCopied(true);
+      copyTimer.current = window.setTimeout(() => setCopied(false), 1800);
+      say("Copied to clipboard", 2200);
+    } else {
+      say("Could not copy to clipboard", 2400);
+    }
+  };
 
   // Replay transcribes the audio again, which can outlast the Settings→vaak request timeout;
   // vaak still copies it then, and its pill says so.
@@ -97,7 +136,11 @@ export function DictationRow({ d, open, onToggle }: { d: Dictation; open: boolea
           <div className="drow-actions">
             <span className="drow-meta" aria-live="polite">{flash ?? <>{d.words} words · {MODE_LABEL[d.mode]} · {d.totalMs ? `${(d.totalMs / 1000).toFixed(2)} s` : "—"}</>}</span>
             {d.audioMs && <button type="button" className="text-btn" title="Transcribe the audio again in its mode and copy the result" onClick={replay}><Play className="size-3.5" weight="bold" />Play</button>}
-            <button type="button" className="text-btn" onClick={() => navigator.clipboard?.writeText(d.text)}><Copy className="size-3.5" weight="bold" />Copy</button>
+            <button type="button" className="text-btn" onClick={() => void copyText()}>
+              {copied
+                ? <><Check className="size-3.5 text-level" weight="bold" />Copied</>
+                : <><Copy className="size-3.5" weight="bold" />Copy</>}
+            </button>
             <Confirm trigger={<button type="button" className="text-btn" />} action="Delete" title="Delete this dictation?"
               body={`Its text${d.audioMs ? " and audio are" : " is"} deleted from this PC. This can't be undone.`}
               onConfirm={() => void bridge.deleteDictation(d.id)}>

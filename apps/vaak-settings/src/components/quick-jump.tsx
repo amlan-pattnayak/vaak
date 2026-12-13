@@ -6,8 +6,10 @@ import {
   Cpu,
   History,
   House,
+  Info,
   Keyboard,
   Palette,
+  Question,
   Search,
   ShieldCheck,
   Stethoscope,
@@ -35,8 +37,11 @@ const ITEMS: JumpItem[] = [
   { id: "input", title: "Input", sub: "Hotkeys, microphone level, sounds, press Enter after pasting", page: "input", icon: Keyboard, keywords: "right alt hotkey mic microphone double tap enter" },
   { id: "models", title: "Models", sub: "Whisper speech model, clean-up LLM, graphics memory", page: "models", icon: Cpu, keywords: "whisper qwen groq vram gpu cpu unload language" },
   { id: "privacy", title: "Privacy & cloud", sub: "Local-only default, Groq API key, history retention", page: "privacy", icon: ShieldCheck, keywords: "byok key credential manager clipboard retention" },
-  { id: "appearance", title: "Appearance", sub: "Theme, pill position (top/bottom), app & mode badges", page: "appearance", icon: Palette, keywords: "dark light auto theme pill badges" },
+  { id: "appearance", title: "Appearance", sub: "Window theme, light/dark ceramic pill, position, badges", page: "appearance", icon: Palette, keywords: "dark light auto ceramic theme pill white badges position" },
   { id: "diagnostics", title: "Diagnostics", sub: "Health checks, WSL bridge status, logs, reset", page: "diagnostics", icon: Stethoscope, keywords: "doctor check bridge wsl reset clear" },
+  { id: "help", title: "Help & guide", sub: "Shortcuts, quick reference, searchable FAQ", page: "help", icon: Question, keywords: "faq guide help shortcuts how to troubleshoot" },
+  { id: "about", title: "About & updates", sub: "Check for updates, version, Bengaluru, license", page: "about", icon: Info, keywords: "about update upgrade version bengaluru karnataka bangalore github license" },
+  { id: "act-releases", title: "Release history", sub: "About · Changelog for every version", page: "about", subPage: "releases", icon: Info, keywords: "changelog releases whats new history versions" },
   { id: "act-hotkey", title: "See your hotkeys", sub: "Input · Hotkeys", page: "input", icon: Keyboard, keywords: "shortcut keybind change right alt shift esc" },
   { id: "act-teach", title: "Teach a word by voice", sub: "Dictionary · Pronunciation calibration", page: "dictionary", icon: BookA, keywords: "record accent name place calibration" },
   { id: "act-custom-mode", title: "Create a custom mode", sub: "Modes · Your modes", page: "modes", subPage: "list", icon: WandSparkles, keywords: "new mode prompt custom instructions" },
@@ -62,7 +67,7 @@ export function QuickJump({
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return ITEMS.slice(0, 9);
+    if (!q) return ITEMS.slice(0, 11);
     return ITEMS.filter(
       (i) =>
         i.title.toLowerCase().includes(q) ||

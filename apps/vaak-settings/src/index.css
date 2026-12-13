@@ -181,8 +181,8 @@
 /* ── The pill ────────────────────────────────────────────────────────────────────────────────── */
 .pill { --r: 22px; --badge-r: 14px; --rule-c: var(--pill-muted);
   position: relative; box-sizing: content-box; display: inline-flex; height: 44px; overflow: hidden; flex: none;
-  border: 1px solid var(--pill-edge); border-radius: var(--r); background: var(--pill-ground); color: var(--pill-ink);
-  box-shadow: 0 8px 22px rgb(0 0 0 / 0.26), 0 1px 3px rgb(0 0 0 / 0.30);
+  border: 1.5px solid var(--pill-edge); border-radius: var(--r); background: var(--pill-bg, var(--pill-ground)); color: var(--pill-ink);
+  box-shadow: var(--pill-shadow, 0 8px 22px rgb(0 0 0 / 0.26), 0 1px 3px rgb(0 0 0 / 0.30));
   transition: width 240ms var(--spring); font-family: "Inter", system-ui, sans-serif; }
 .pill[data-shape=r16] { --r: 16px; --badge-r: 8px; }
 .pill[data-phase=warming] { animation: pill-in 180ms var(--spring); }
@@ -192,29 +192,31 @@
 .pill .lamp { width: 10px; height: 10px; border-color: var(--pill-muted); }
 .pill .lamp[data-phase=ready] { border-color: var(--pill-level); background: var(--pill-level); }
 .pill .lamp[data-phase=warming] { background: var(--pill-muted); }
-.pill .lamp[data-phase=listening] { border-color: var(--pill-live); background: var(--pill-live); box-shadow: 0 0 0 3px color-mix(in srgb, var(--pill-live) 28%, transparent); }
+.pill .lamp[data-phase=listening] { border-color: var(--pill-live); background: var(--pill-live); box-shadow: 0 0 0 3px var(--pill-live-ring, color-mix(in srgb, var(--pill-live) 28%, transparent)); }
 .pill .lamp[data-phase=processing] { border-color: var(--pill-ink); background: var(--pill-ink); }
 .pill .lamp[data-cloud] { box-shadow: 0 0 0 2px var(--pill-ground), 0 0 0 3.5px var(--pill-cloud); }
 .lamp-icon { width: 16px; height: 16px; flex: none; color: var(--pill-level); }
 .pill[data-phase=warning] .lamp-icon { color: var(--pill-ink); }
-.t-meter { position: relative; display: block; width: 56px; height: 6px; flex: none; overflow: hidden; border-radius: 3px; background: rgb(255 255 255 / 0.12); }
+.t-meter { position: relative; display: block; width: 56px; height: 6px; flex: none; overflow: hidden; border-radius: 3px; background: var(--pill-meter-track, rgb(255 255 255 / 0.12)); box-shadow: var(--pill-meter-shadow, none); }
 .t-meter-fill { position: absolute; inset: 0; background: var(--pill-level); transform-origin: left; transition: transform 60ms linear; border-radius: 3px; }
-.t-meter:is([data-phase=warming], [data-phase=processing])::after { content: ""; position: absolute; top: 0; bottom: 0; width: 18px; border-radius: 3px; background: rgb(255 255 255 / 0.55);
+.t-meter:is([data-phase=warming], [data-phase=processing])::after { content: ""; position: absolute; top: 0; bottom: 0; width: 18px; border-radius: 3px; background: var(--pill-sweep, rgb(255 255 255 / 0.55));
   animation: sweep 900ms ease-in-out infinite alternate; }
 @keyframes sweep { from { left: 0; } to { left: calc(100% - 18px); } }
 .pill-text { font-size: 13.5px; font-weight: 500; }
 .pill-muted { color: var(--pill-muted); font-weight: 400; }
 .pill-badges { display: inline-flex; gap: 4px; }
-.pill-badge { display: inline-flex; height: 28px; align-items: center; padding: 0 10px; border-radius: var(--badge-r); background: rgb(255 255 255 / 0.08);
+.pill-badge { display: inline-flex; height: 28px; align-items: center; padding: 0 10px; border-radius: var(--badge-r);
+  background: var(--pill-badge-bg, rgb(255 255 255 / 0.08)); border: 1px solid var(--pill-badge-edge, transparent);
+  box-shadow: var(--pill-badge-shadow, none);
   font-family: "IBM Plex Mono", monospace; font-size: 11.5px; color: var(--pill-ink); }
 .pill-mode { letter-spacing: 0.06em; }
-.pill-cloud { background: transparent; box-shadow: inset 0 0 0 1px var(--pill-cloud); color: var(--pill-cloud); }
+.pill-cloud { background: var(--pill-cloud-bg, transparent); border-color: var(--pill-cloud-edge, var(--pill-cloud)); box-shadow: none; color: var(--pill-cloud-ink, var(--pill-cloud)); }
 
 /* Tally meters (components/meters.tsx). Transitions are off: the ballistics already run per frame. */
-.m-peak { position: relative; display: block; width: 56px; height: 6px; flex: none; border-radius: 3px; background: rgb(255 255 255 / 0.12); }
+.m-peak { position: relative; display: block; width: 56px; height: 6px; flex: none; border-radius: 3px; background: var(--pill-meter-track, rgb(255 255 255 / 0.12)); box-shadow: var(--pill-meter-shadow, none); }
 .m-peak-fill { position: absolute; inset: 0; border-radius: 3px; background: var(--pill-level); transform-origin: left; }
-/* the held peak: a 3 px segment; its dark left edge keeps it apart from the bar when they meet, as ladder segments are */
-.m-peak-seg { position: absolute; top: 0; bottom: 0; left: 0; width: 3px; border-radius: 1px; background: var(--pill-level); box-shadow: -1.5px 0 0 var(--pill-ground); }
+/* the held peak: a 3 px segment; its track-coloured left edge keeps it apart from the bar when they meet */
+.m-peak-seg { position: absolute; top: 0; bottom: 0; left: 0; width: 3px; border-radius: 1px; background: var(--pill-level); box-shadow: -1.5px 0 0 var(--pill-meter-track, var(--pill-ground)); }
 .m-peak-seg[data-hot] { background: var(--pill-ink); }
 .m-ladder { display: inline-flex; height: 10px; flex: none; gap: 1.5px; align-items: stretch; }
 .m-seg { width: 3px; border-radius: 1px; background: rgb(255 255 255 / 0.10); }
@@ -375,6 +377,9 @@
 .pager-num { min-width: 30px; justify-content: center; font-variant-numeric: tabular-nums; }
 .pager-gap { width: 20px; text-align: center; font-size: 12.5px; color: var(--gesso-text-3); }
 .pager .icon-btn:disabled { opacity: 0.35; pointer-events: none; }
+.more-bar { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
+.more-bar .more-btn { margin-top: 0; flex: 1; width: auto; }
+.more-bar .more-btn-less { flex: none; padding: 0 16px; }
 .more-btn { display: flex; width: 100%; height: 40px; align-items: center; justify-content: center; gap: 6px; margin-top: 12px;
   border-radius: var(--gesso-radius-control); font-size: 13px; font-weight: 500; color: var(--gesso-text-2); transition: background-color 120ms, color 120ms; }
 .more-btn:hover { background: var(--gesso-fill); color: var(--gesso-text-1); }
@@ -432,8 +437,11 @@
 /* ── Collapsible sidebar: 216 px with labels, 60 px with icons; the grid column eases between them ── */
 .sidebar { overflow: hidden; }
 .sidebar-head { justify-content: space-between; gap: 4px; padding-right: 0; }
-.sidebar-wordmark { overflow: hidden; white-space: nowrap; transition: opacity 160ms; }
+.sidebar-wordmark { display: inline-flex; align-items: center; overflow: hidden; white-space: nowrap; transition: opacity 160ms; }
 .sidebar-toggle { flex: none; }
+/* Keep the nav list scrollable without reserving an 8 px scrollbar gutter that shifts icons off-center. */
+.sidebar-nav { scrollbar-width: none; }
+.sidebar-nav::-webkit-scrollbar { display: none; }
 .nav-item { overflow: hidden; white-space: nowrap; }
 .nav-label, .status-text { transition: opacity 160ms; }
 .shell[data-collapsed] .sidebar { padding-left: 12px; padding-right: 12px; }
@@ -1084,3 +1092,111 @@ button.pipeline-step:hover { background: var(--gesso-fill); }
   .wave-bars span,
   .s0-caret { animation: none; }
 }
+
+/* ── About, Updates, Release History & Help Guide ───────────────────────────────────────────── */
+.nav-badge-dot {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: max(3px, calc(var(--gesso-radius-control) - 3px));
+  background: var(--gesso-accent);
+  color: var(--gesso-on-accent);
+  font-size: 10.5px;
+  font-weight: 600;
+  flex: none;
+}
+.sidebar-update-cue {
+  padding: 7px 9px;
+  border-radius: var(--gesso-radius-control);
+  background: var(--gesso-surface);
+  border: 1px solid var(--gesso-line);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--gesso-text-1);
+  width: 100%;
+  text-align: left;
+  transition: border-color 120ms, background-color 120ms;
+}
+.sidebar-update-cue:hover { border-color: var(--gesso-edge); }
+
+.about-hero {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 20px 22px;
+  border-radius: var(--gesso-radius-container);
+  background: var(--gesso-ground);
+  border: 1px solid var(--gesso-line);
+}
+.update-panel {
+  padding: 16px 18px;
+  border-radius: var(--gesso-radius-container);
+  background: var(--gesso-ground);
+  border: 1px solid var(--gesso-line);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.update-panel-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+.changelog-box {
+  padding-top: 10px;
+  border-top: 1px solid var(--gesso-line);
+  font-size: 12.5px;
+  color: var(--gesso-text-2);
+  line-height: 1.55;
+}
+.changelog-box ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  list-style: disc;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.rel-row {
+  display: grid;
+  grid-template-columns: 120px minmax(0, 1fr);
+  gap: 14px;
+  padding: 14px 12px;
+}
+.rel-meta { display: flex; flex-direction: column; gap: 3px; }
+.rel-ver { font-family: var(--gesso-font-mono); font-size: 12px; font-weight: 500; color: var(--gesso-text-1); }
+.rel-date { font-size: 11.5px; color: var(--gesso-text-3); }
+.rel-notes { font-size: 12.5px; color: var(--gesso-text-2); line-height: 1.55; }
+.rel-notes ul {
+  margin: 6px 0 0;
+  padding-left: 16px;
+  list-style: disc;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.ref-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.ref-tile {
+  padding: 12px 14px;
+  border-radius: var(--gesso-radius-container);
+  background: var(--gesso-ground);
+  border: 1px solid var(--gesso-line);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ref-tile-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ref-tile-title { font-size: 13px; font-weight: 500; color: var(--gesso-text-1); }
+.ref-tile-sub { font-size: 12px; color: var(--gesso-text-2); line-height: 1.4; }

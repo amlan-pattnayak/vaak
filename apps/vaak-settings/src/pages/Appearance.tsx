@@ -22,7 +22,7 @@ export function Appearance() {
   const [theme, setTheme] = useAppearance();
   const [p, setP] = useLoad((x) => x.pill());
   const sim = useSim();
-  if (!p) return <PageSkeleton title="Appearance" groups={[1, 4]} />;
+  if (!p) return <PageSkeleton title="Appearance" groups={[1, 5]} />;
   const save = (next: PillSettings) => { setP(next); b.setPill(next); };
   const live = sim.phase === "listening" || sim.phase === "warming";
 
@@ -37,10 +37,16 @@ export function Appearance() {
       </Group>
 
       <Group label="The pill" note="The pill always shows while you dictate, and never takes the keyboard from the app you're typing in.">
-        <div className="pill-screen" data-pos={p.position} aria-label={`Preview: the pill at the ${p.position} of the screen`}>
-          <Pill variant={direction} phase={live ? sim.phase : "listening"} level={live ? sim.level : 0.55}
+        <div className="pill-screen" data-pos={p.position} aria-label={`Preview: the ${p.theme} pill at the ${p.position} of the screen`}>
+          <Pill variant={direction} theme={p.theme} phase={live ? sim.phase : "listening"} level={live ? sim.level : 0.55}
             target={p.showApp ? "nvim" : undefined} mode={p.showMode ? "PROSE" : undefined} />
         </div>
+        <Row title="Theme" sub={p.theme === "light" ? "Light ceramic pill. Configured independently of this window's theme." : "Dark ceramic pill. Configured independently of this window's theme."}
+          control={<Segmented id="pill-theme" label="Pill theme" value={p.theme} onValueChange={(v) => save({ ...p, theme: v as PillSettings["theme"] })} className="w-[180px]"
+            options={[
+              { value: "light", name: "Light pill", label: <><Sun className="size-4" />Light</> },
+              { value: "dark", name: "Dark pill", label: <><Moon className="size-4" />Dark</> },
+            ]} />} />
         <Row title="Where" sub={p.position === "bottom" ? "Just above the taskbar, in the middle." : "At the top of the screen, in the middle."}
           control={<Segmented id="pill-pos" label="Pill position" value={p.position} onValueChange={(v) => save({ ...p, position: v as PillSettings["position"] })} className="w-[180px]"
             options={[{ value: "bottom", label: "Bottom" }, { value: "top", label: "Top" }]} />} />

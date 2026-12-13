@@ -12,8 +12,11 @@ import type { Phase } from "@/lib/sim";
 import { BeadTrail, BloomLamp, LadderMeter, PeakMeter, useBallistics, type MeterKind } from "./meters";
 import { cn } from "@/lib/utils";
 
+export type PillTheme = "dark" | "light";
+
 export type PillProps = {
   variant: "tally" | "headline";
+  theme?: PillTheme;
   shape?: "capsule" | "r16";
   /** "paused": the models are unloaded after idling (the stage only; the tray shows the same hollow ring). */
   phase: Phase | "paused";
@@ -130,7 +133,7 @@ function HeadlineBody(p: PillProps) {
 export function Pill(p: PillProps) {
   const [ref, w] = useWidth();
   return (
-    <div className={cn("pill", p.className)} data-v={p.variant} data-shape={p.shape ?? "capsule"} data-phase={p.phase} data-cloud={p.cloud || undefined}
+    <div className={cn("pill", p.className)} data-v={p.variant} data-pill-theme={p.theme ?? "dark"} data-shape={p.shape ?? "capsule"} data-phase={p.phase} data-cloud={p.cloud || undefined}
       style={{ width: w }} role="status" aria-live="polite">
       <div ref={ref} className="pill-inner">
         {p.variant === "tally" ? <TallyBody {...p} /> : <HeadlineBody {...p} />}

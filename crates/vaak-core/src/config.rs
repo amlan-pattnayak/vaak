@@ -44,6 +44,8 @@ pub struct HudConfig {
     pub position: String, // "bottom" | "top"
     #[serde(default = "default_hud_screen")]
     pub screen: String, // "typing" | "main"
+    #[serde(default = "default_hud_theme")]
+    pub theme: String, // "dark" | "light"
     #[serde(default = "default_true")]
     pub show_app: bool,
     #[serde(default = "default_true")]
@@ -62,6 +64,10 @@ fn default_hud_screen() -> String {
     "typing".to_string()
 }
 
+fn default_hud_theme() -> String {
+    "dark".to_string()
+}
+
 fn default_true() -> bool {
     true
 }
@@ -72,6 +78,7 @@ impl Default for HudConfig {
             backend: default_hud_backend(),
             position: default_hud_position(),
             screen: default_hud_screen(),
+            theme: default_hud_theme(),
             show_app: true,
             show_mode: true,
         }

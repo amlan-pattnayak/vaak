@@ -12,6 +12,8 @@ import { Models } from "@/pages/Models";
 import { Privacy } from "@/pages/Privacy";
 import { Appearance } from "@/pages/Appearance";
 import { Diagnostics } from "@/pages/Diagnostics";
+import { Help } from "@/pages/Help";
+import { About } from "@/pages/About";
 import { PagesReview } from "@/pages/PagesReview";
 import { PillReview } from "@/pages/PillReview";
 import { MeterReview } from "@/pages/MeterReview";
@@ -44,7 +46,7 @@ function ScenarioDock() {
   );
 }
 
-export function PageView({ page, sub, go, historyOpen }: { page: PageId; sub?: string; go: (p: PageId, sub?: string) => void; historyOpen?: string }) {
+export function PageView({ page, sub, go, historyOpen, onReplayWelcome }: { page: PageId; sub?: string; go: (p: PageId, sub?: string) => void; historyOpen?: string; onReplayWelcome?: () => void }) {
   switch (page) {
     case "home": return <Home go={go} />;
     case "history": return <History go={go} initialOpen={historyOpen} />;
@@ -55,6 +57,8 @@ export function PageView({ page, sub, go, historyOpen }: { page: PageId; sub?: s
     case "privacy": return <Privacy sub={sub} go={go} />;
     case "appearance": return <Appearance />;
     case "diagnostics": return <Diagnostics />;
+    case "help": return <Help go={go} onReplayWelcome={onReplayWelcome ?? (() => {})} />;
+    case "about": return <About sub={sub} go={go} onReplayWelcome={onReplayWelcome ?? (() => {})} />;
   }
 }
 
@@ -128,7 +132,7 @@ export function App() {
     <TooltipProvider>
       <Shell page={page} route={`${page}/${sub ?? ""}`} onPage={go}>
         <div key={`${page}/${sub ?? ""}`} className="page-enter">
-          <PageView page={page} sub={sub} go={go} historyOpen={scenario === "long" ? "d11" : "d8"} />
+          <PageView page={page} sub={sub} go={go} historyOpen={scenario === "long" ? "d11" : "d8"} onReplayWelcome={() => setWelcomeActive(true)} />
         </div>
       </Shell>
       <ScenarioDock />

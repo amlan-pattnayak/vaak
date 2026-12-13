@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { AnswerPopup, type AnswerData } from "@/components/answer-popup";
+import { FirstRunWelcome } from "@/components/first-run-welcome";
 import { PAGES, Shell, type PageId } from "@/components/shell";
 import { Home } from "@/pages/Home";
 import { Input } from "@/pages/Input";
@@ -18,6 +19,9 @@ import { StatesReview } from "@/pages/StatesReview";
 import { invoke } from "@tauri-apps/api/core";
 import { view } from "@/lib/direction";
 import { isTauri, SCENARIOS, scenario, type Scenario } from "@/data";
+import { useLoad } from "@/lib/use";
+
+const WELCOME_DISMISSED_KEY = "vaak:welcome-dismissed";
 
 /** #/page or #/page/sub (a page's own sub-page, such as #/modes/apps). */
 type Route = { page: PageId; sub?: string };
@@ -57,6 +61,17 @@ export function PageView({ page, sub, go, historyOpen }: { page: PageId; sub?: s
 export function App() {
   const [{ page, sub }, setRoute] = useState<Route>(fromHash);
   const [answer, setAnswer] = useState<AnswerData | null | undefined>(isTauri ? undefined : null);
+  const [status] = useLoad((x) => x.status());
+  const [models] = useLoad((x) => x.models());
+  const [privacy] = useLoad((x) => x.privacy());
+  const forceWelcome = new URLSearchParams(location.search).get("welcome") === "1";
+  const [welcomeDismissed, setWelcomeDismissed] = useState(() => {
+    if (forceWelcome) return false;
+    try { return localStorage.getItem(WELCOME_DISMISSED_KEY) === "1"; } catch { return false; }
+  });
+  // Latch first-run welcome open once triggered so downloading a model doesn't unmount the tour mid-flow.
+  const [welcomeActive, setWelcomeActive] = useState(forceWelcome);
+
   useEffect(() => { const f = () => setRoute(fromHash()); window.addEventListener("hashchange", f); return () => window.removeEventListener("hashchange", f); }, []);
   useEffect(() => {
     if (isTauri) {
@@ -68,6 +83,24 @@ export function App() {
         });
     }
   }, []);
+
+  useEffect(() => {
+    if (welcomeDismissed || welcomeActive || !models || !privacy) return;
+    const anyLocalReady = models.speech.options.some((o) => o.state === "ready");
+    const anyCloudStt =
+      (models.speech.provider !== "local" && models.speech.provider !== "") ||
+      privacy.providers.some((p) => p.enabled && p.supportsStt);
+    if (!anyLocalReady && !anyCloudStt) {
+      setWelcomeActive(true);
+    }
+  }, [models, privacy, welcomeDismissed, welcomeActive]);
+
+  const dismissWelcome = () => {
+    setWelcomeDismissed(true);
+    setWelcomeActive(false);
+    try { localStorage.setItem(WELCOME_DISMISSED_KEY, "1"); } catch { /* ignore */ }
+  };
+
   const go = (p: PageId, s?: string) => { location.hash = s ? `/${p}/${s}` : `/${p}`; };
   if (answer === undefined) return null;
   if (answer) return <AnswerPopup data={answer} />;
@@ -75,6 +108,22 @@ export function App() {
   if (view === "meter") return <MeterReview />;
   if (view === "states") return <StatesReview />;
   if (view === "pages") return <PagesReview />;
+  if (welcomeActive && status && models) {
+    return (
+      <TooltipProvider>
+        <FirstRunWelcome
+          status={status}
+          models={models}
+          onDone={dismissWelcome}
+          onOpenProviders={(p, s) => {
+            dismissWelcome();
+            go(p, s);
+          }}
+        />
+        <ScenarioDock />
+      </TooltipProvider>
+    );
+  }
   return (
     <TooltipProvider>
       <Shell page={page} route={`${page}/${sub ?? ""}`} onPage={go}>

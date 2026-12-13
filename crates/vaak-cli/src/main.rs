@@ -5,8 +5,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use vaak_core::config::{
-    is_local_stt_model_ready, load_modes, path_size_mb, resolve_mode, DictionaryConfig,
-    ResolvedLlm, ResolvedStt, VaakConfig,
+    detect_nvidia_cuda_version, ensure_default_workspace, is_local_stt_model_ready, load_modes,
+    path_size_mb, resolve_mode, DictionaryConfig, ResolvedLlm, ResolvedStt, VaakConfig,
 };
 use vaak_core::pipeline::{
     effective_auto_send, format_target_badge, is_transform_mode, is_windows_shell_title,
@@ -957,6 +957,14 @@ async fn run_daemon(
                         if sidecars.is_whisper_running() {
                             println!("[IPC]  stopping local speech sidecar...");
                             sidecars.stop_whisper();
+                            gpu_refresh.notify_one();
+                        }
+                        IpcMessage::Ok
+                    }
+                    IpcRequest::StopLlm => {
+                        if sidecars.is_llama_running() {
+                            println!("[IPC]  stopping local LLM sidecar...");
+                            sidecars.stop_llama();
                             gpu_refresh.notify_one();
                         }
                         IpcMessage::Ok
@@ -2238,6 +2246,12 @@ async fn run_daemon(
 fn main() -> Result<()> {
     let args: Vec<String> = env::args().skip(1).collect();
     let root = config_root();
+    if matches!(
+        args.first().map(String::as_str),
+        Some("run") | Some("doctor") | Some("test-record")
+    ) {
+        let _ = ensure_default_workspace(&root, detect_nvidia_cuda_version().is_some());
+    }
 
     match args.first().map(String::as_str) {
         Some("doctor") => run_doctor(&root)?,

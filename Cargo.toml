@@ -9,7 +9,7 @@ members = [
     "crates/vaak-cli",
     "crates/vaak-stt-onnx",
 ]
-exclude = ["apps/vaak-settings/src-tauri"]
+exclude = ["apps/vaak-settings/src-tauri", "apps/vaak-installer/src-tauri"]
 
 [workspace.package]
 version = "0.1.0"

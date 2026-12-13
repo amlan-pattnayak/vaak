@@ -12,8 +12,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::config::{
-    is_local_stt_model_ready, resolve_onnx_bin, LocalSttEngine, ProviderConfig, ProviderPreset,
-    VaakConfig,
+    is_local_stt_model_ready, resolve_llama_bin, resolve_onnx_bin, resolve_whisper_bin,
+    LocalSttEngine, ProviderConfig, ProviderPreset, VaakConfig,
 };
 
 #[cfg(windows)]
@@ -541,13 +541,14 @@ impl SidecarManager {
             let model = config_root.join(&cfg.stt.local_model);
             match engine {
                 LocalSttEngine::Whisper => {
-                    let bin = config_root.join(&cfg.stt.local_bin);
-                    if !bin.exists() {
-                        return Err(anyhow!(
-                            "whisper-server not found at {} (run scripts/fetch-sidecars.ps1)",
-                            bin.display()
-                        ));
-                    }
+                    let bin = resolve_whisper_bin(config_root, &cfg.stt.local_bin).ok_or_else(
+                        || {
+                            anyhow!(
+                                "whisper-server not found under {} (download a Whisper model in Settings → Models)",
+                                config_root.join("bin/whisper").display()
+                            )
+                        },
+                    )?;
                     if !model.is_file() {
                         return Err(anyhow!(
                             "whisper model not found at {} (download it in Models)",
@@ -614,17 +615,16 @@ impl SidecarManager {
         }
 
         if cfg.llm.provider == "local" && !self.is_llama_running() {
-            let bin = config_root.join(&cfg.llm.local_bin);
+            let bin = resolve_llama_bin(config_root, &cfg.llm.local_bin).ok_or_else(|| {
+                anyhow!(
+                    "llama-server not found under {} (download Qwen3 1.7B in Settings → Models)",
+                    config_root.join("bin/llama").display()
+                )
+            })?;
             let model = config_root.join(&cfg.llm.local_model);
-            if !bin.exists() {
-                return Err(anyhow!(
-                    "llama-server not found at {} (run scripts/fetch-sidecars.ps1)",
-                    bin.display()
-                ));
-            }
             if !model.exists() {
                 return Err(anyhow!(
-                    "llm model not found at {} (run scripts/fetch-models.ps1)",
+                    "llm model not found at {} (download Qwen3 1.7B in Settings → Models)",
                     model.display()
                 ));
             }

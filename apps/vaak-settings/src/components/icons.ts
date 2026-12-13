@@ -8,6 +8,7 @@ export type { Icon as LucideIcon, IconProps, IconWeight } from "@phosphor-icons/
 export { IconContext } from "@phosphor-icons/react";
 export {
   AppWindowIcon as AppWindow,
+  ArrowLeftIcon as ArrowLeft,
   ArrowRightIcon as ArrowRight,
   WaveformIcon as AudioLines,
   BookOpenTextIcon as BookA,

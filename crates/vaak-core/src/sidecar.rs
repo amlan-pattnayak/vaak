@@ -850,6 +850,18 @@ impl SidecarManager {
         )
     }
 
+    /// Runs a transform mode (`shell-translate`, `agent-structured`, or any `Strong`/`Byok` mode)
+    /// against local `llama-server` without the dictation-cleanup length/novel-word guards.
+    pub async fn transform_mode_checked(
+        &self,
+        system_prompt: &str,
+        raw_text: &str,
+        is_shell: bool,
+    ) -> Result<CleanupVerdict> {
+        let raw_content = self.transform_text(system_prompt, raw_text).await?;
+        Ok(judge_transform(raw_text, &raw_content, is_shell))
+    }
+
     /// Direct selection-editing / transformation call against local `llama-server`
     /// (without the dictation-cleanup wrapper used by `cleanup_text`).
     pub async fn transform_text(
@@ -1361,6 +1373,57 @@ impl SidecarManager {
         Ok(judge_cleanup(raw_text, candidate))
     }
 
+    /// Runs a transform mode (`shell-translate`, `agent-structured`, or any `Strong`/`Byok` mode)
+    /// against an external OpenAI-compatible provider and validates with `judge_transform`.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn transform_mode_provider_checked(
+        &self,
+        id: &str,
+        provider: &ProviderConfig,
+        model: &str,
+        system_prompt: &str,
+        vocab_terms: &[String],
+        raw_text: &str,
+        is_shell: bool,
+    ) -> Result<CleanupVerdict> {
+        let base_url = provider.effective_base_url();
+        if base_url.is_empty() {
+            return Err(anyhow!("provider '{id}' has no server address configured"));
+        }
+        let api_key = get_provider_api_key(id)?;
+        if provider.preset.requires_api_key() && api_key.is_none() {
+            return Err(anyhow!(
+                "API key for '{}' not found in Windows Credential Manager",
+                provider.label
+            ));
+        }
+        let gateway_token = get_provider_gateway_token(id)?;
+
+        let full_system = if vocab_terms.is_empty() {
+            system_prompt.trim().to_string()
+        } else {
+            format!(
+                "{}\nPreferred spelling for technical terms (only use if spoken): {}.",
+                system_prompt.trim(),
+                vocab_terms.join(", ")
+            )
+        };
+
+        let raw_content = self
+            .send_provider_chat(
+                provider,
+                model,
+                &full_system,
+                raw_text,
+                768,
+                0.1,
+                api_key.as_deref(),
+                gateway_token.as_deref(),
+            )
+            .await?;
+        Ok(judge_transform(raw_text, &raw_content, is_shell))
+    }
+
     /// Runs an on-demand selection edit / transform against any configured OpenAI-compatible provider.
     pub async fn transform_provider(
         &self,
@@ -1467,6 +1530,74 @@ pub fn judge_cleanup(raw_text: &str, model_output: &str) -> CleanupVerdict {
         (
             "unspoken words",
             word_count >= 5 && hallucinated_novel_words(raw_text, &candidate),
+        ),
+    ];
+    match checks.into_iter().find(|(_, failed)| *failed) {
+        Some((reason, _)) => CleanupVerdict::Rejected { reason },
+        None => CleanupVerdict::Accepted(candidate),
+    }
+}
+
+/// Extracts the inner text if an LLM wrapped its answer in a Markdown fenced code block
+/// (e.g. ```` ```bash\ndf -h\n``` ````), even if a short preamble preceded the fence.
+pub fn strip_code_fences(input: &str) -> String {
+    let trimmed = input.trim();
+    if let Some(start) = trimmed.find("```") {
+        let after_open = &trimmed[start + 3..];
+        // Skip optional language tag on the opening fence line (`bash`, `powershell`, `sh`, etc.).
+        if let Some(nl) = after_open.find('\n') {
+            let body = &after_open[nl + 1..];
+            if let Some(end) = body.find("```") {
+                let inner = body[..end].trim();
+                if !inner.is_empty() {
+                    return inner.to_string();
+                }
+            }
+        }
+    }
+    trimmed.to_string()
+}
+
+/// Removes an echoed shell prompt prefix (`$ `, `PS> `, `> `) that small models occasionally prepend.
+fn strip_shell_prompt_prefix(s: &str) -> &str {
+    let t = s.trim();
+    if let Some(rest) = t.strip_prefix("$ ") {
+        rest.trim_start()
+    } else if let Some(rest) = t.strip_prefix("PS> ") {
+        rest.trim_start()
+    } else if let Some(rest) = t.strip_prefix("PS > ") {
+        rest.trim_start()
+    } else {
+        t
+    }
+}
+
+/// Sanity guard for transform modes (`shell-translate`, `agent-structured`, `Strong`, `Byok`).
+/// Unlike `judge_cleanup`, transform outputs are meant to be shorter, longer, or use completely
+/// different tokens (CLI flags, PowerShell cmdlets, bullet headings) than the spoken words, so
+/// length-ratio and novel-word checks are skipped while empty/echo/loop/glitch guards stay active.
+pub fn judge_transform(raw_text: &str, model_output: &str, is_shell: bool) -> CleanupVerdict {
+    let unfenced = strip_code_fences(&strip_think_tags(model_output));
+    let unquoted = strip_wrapping_quotes(&unfenced);
+    let candidate = if is_shell {
+        strip_shell_prompt_prefix(unquoted).to_string()
+    } else {
+        unquoted.to_string()
+    };
+    let lower = candidate.to_ascii_lowercase();
+    let looks_like_meta = lower.contains("dictated prose")
+        || lower.contains("filler words")
+        || lower.contains("spelling for technical terms")
+        || lower.contains("only use if spoken")
+        || lower.contains("<tool_response>");
+    let checks = [
+        ("empty", candidate.is_empty()),
+        ("prompt echo", looks_like_meta),
+        ("repetition loop", has_repetition_loop(&candidate)),
+        (
+            "unexpected script",
+            !raw_text.chars().any(is_unexpected_script)
+                && candidate.chars().any(is_unexpected_script),
         ),
     ];
     match checks.into_iter().find(|(_, failed)| *failed) {
@@ -1674,5 +1805,62 @@ mod tests {
         assert_eq!(sarvam_language_code("or"), "od-IN");
         assert_eq!(sarvam_language_code("en"), "en-IN");
         assert_eq!(sarvam_language_code("auto"), "unknown");
+    }
+
+    #[test]
+    fn judge_transform_accepts_shell_commands_fences_and_structured_prompts() {
+        // Short shell output that judge_cleanup rejected as "too short" / "unspoken words".
+        assert_eq!(
+            judge_transform(
+                "Kill whatever process is listening on port eighteen one seven two.",
+                "kill -s SIGKILL -p 18172",
+                true
+            ),
+            CleanupVerdict::Accepted("kill -s SIGKILL -p 18172".into())
+        );
+
+        // Markdown fenced bash output with preamble and leading `$ ` prompt.
+        assert_eq!(
+            judge_transform(
+                "Find all Rust files modified in the last two days.",
+                "Here is the command:\n```bash\n$ find . -name '*.rs' -mtime -2\n```",
+                true
+            ),
+            CleanupVerdict::Accepted("find . -name '*.rs' -mtime -2".into())
+        );
+
+        // PowerShell cmdlet output (longer + completely novel tokens vs spoken request).
+        let ps_cmd = "Get-ChildItem -File | Sort-Object Length -Descending | Select-Object -First 10";
+        assert_eq!(
+            judge_transform(
+                "Show the ten largest files in this folder.",
+                &format!("```powershell\nPS> {ps_cmd}\n```"),
+                true
+            ),
+            CleanupVerdict::Accepted(ps_cmd.into())
+        );
+
+        // Structured agent prompt with goal + bulleted constraints.
+        let structured = "Goal: Add retry logic to the IPC pipe.\n- Keep backoff under 2 seconds\n- Do not modify the WSL bridge";
+        assert_eq!(
+            judge_transform(
+                "Add retry to IPC pipe under two seconds don't touch bridge.",
+                structured,
+                false
+            ),
+            CleanupVerdict::Accepted(structured.into())
+        );
+
+        // Still rejects empty, prompt echoes, repetition loops, and unexpected scripts.
+        assert_eq!(
+            judge_transform("List files.", "   <think>checking</think>  ", true),
+            CleanupVerdict::Rejected { reason: "empty" }
+        );
+        assert_eq!(
+            judge_transform("List files.", "ls -la Привет", true),
+            CleanupVerdict::Rejected {
+                reason: "unexpected script"
+            }
+        );
     }
 }

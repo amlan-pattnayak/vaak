@@ -6,8 +6,8 @@ model_tier = "strong"
 never_auto_execute = true
 
 [match]
-processes = []
-tmux_commands = ["zsh", "bash", "fish"]
+processes = ["powershell.exe", "pwsh.exe", "cmd.exe"]
+tmux_commands = ["zsh", "bash", "fish", "pwsh", "powershell", "cmd"]
 
 [prompt]
 system = """

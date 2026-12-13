@@ -9,8 +9,8 @@ use vaak_core::config::{
     path_size_mb, resolve_mode, DictionaryConfig, ResolvedLlm, ResolvedStt, VaakConfig,
 };
 use vaak_core::pipeline::{
-    effective_auto_send, format_target_badge, is_transform_mode, is_windows_shell_title,
-    prepare_cleanup_stage,
+    effective_auto_send, effective_mode_system_prompt, format_target_badge, is_transform_mode,
+    is_windows_shell_title, prepare_cleanup_stage,
 };
 use vaak_core::plugins::{ensure_default_plugins, PluginRegistry};
 use vaak_core::sidecar::{CleanupVerdict, SidecarManager};
@@ -1080,33 +1080,51 @@ async fn run_daemon(
                                                 prepare_cleanup_stage(&raw_text, &cfg, &dict, m)
                                                     .unwrap_or((raw_text.clone(), false));
                                             if run_llm && !t0.is_empty() {
+                                                let transform = is_transform_mode(m);
+                                                let is_shell = m.id == "shell-translate";
                                                 match cfg.resolve_llm() {
                                                     ResolvedLlm::External {
                                                         id,
                                                         provider,
                                                         model,
                                                         ..
-                                                    } => match sidecars
-                                                        .cleanup_provider_checked(
-                                                            &id,
-                                                            &provider,
-                                                            &model,
-                                                            &m.prompt.system,
-                                                            &dict.whisper_prime.terms,
-                                                            &t0,
-                                                        )
-                                                        .await
-                                                    {
-                                                        Ok(CleanupVerdict::Accepted(text)) => text,
-                                                        Ok(CleanupVerdict::Rejected { reason }) => {
-                                                            println!(
-                                                                "[LLM]  replay {} ({}) output rejected ({reason}); using the spoken words",
-                                                                m.label, provider.label
-                                                            );
-                                                            t0
+                                                    } => {
+                                                        let res = if transform {
+                                                            sidecars
+                                                                .transform_mode_provider_checked(
+                                                                    &id,
+                                                                    &provider,
+                                                                    &model,
+                                                                    &m.prompt.system,
+                                                                    &dict.whisper_prime.terms,
+                                                                    &t0,
+                                                                    is_shell,
+                                                                )
+                                                                .await
+                                                        } else {
+                                                            sidecars
+                                                                .cleanup_provider_checked(
+                                                                    &id,
+                                                                    &provider,
+                                                                    &model,
+                                                                    &m.prompt.system,
+                                                                    &dict.whisper_prime.terms,
+                                                                    &t0,
+                                                                )
+                                                                .await
+                                                        };
+                                                        match res {
+                                                            Ok(CleanupVerdict::Accepted(text)) => text,
+                                                            Ok(CleanupVerdict::Rejected { reason }) => {
+                                                                println!(
+                                                                    "[LLM]  replay {} ({}) output rejected ({reason}); using the spoken words",
+                                                                    m.label, provider.label
+                                                                );
+                                                                t0
+                                                            }
+                                                            Err(_) => t0,
                                                         }
-                                                        Err(_) => t0,
-                                                    },
+                                                    }
                                                     ResolvedLlm::LocalSidecar => {
                                                         // Same as a live dictation: wake an idle-unloaded
                                                         // llama-server so the mode's clean-up actually runs.
@@ -1116,14 +1134,24 @@ async fn run_daemon(
                                                                 let _ = sidecars.wait_ready(Duration::from_secs(45)).await;
                                                             }
                                                         }
-                                                        match sidecars
-                                                            .cleanup_text_checked(
-                                                                &m.prompt.system,
-                                                                &dict.whisper_prime.terms,
-                                                                &t0,
-                                                            )
-                                                            .await
-                                                        {
+                                                        let res = if transform {
+                                                            sidecars
+                                                                .transform_mode_checked(
+                                                                    &m.prompt.system,
+                                                                    &t0,
+                                                                    is_shell,
+                                                                )
+                                                                .await
+                                                        } else {
+                                                            sidecars
+                                                                .cleanup_text_checked(
+                                                                    &m.prompt.system,
+                                                                    &dict.whisper_prime.terms,
+                                                                    &t0,
+                                                                )
+                                                                .await
+                                                        };
+                                                        match res {
                                                             Ok(CleanupVerdict::Accepted(text)) => text,
                                                             Ok(CleanupVerdict::Rejected { reason }) => {
                                                                 println!(
@@ -2048,7 +2076,10 @@ async fn run_daemon(
                         // Set when a transform mode (structured prompt, shell command) fell back
                         // to the spoken words, so the pill can say so instead of a silent paste.
                         let mut transform_failed: Option<String> = None;
+                        let transform_mode = is_transform_mode(mode);
+                        let is_shell_mode = mode.id == "shell-translate";
                         let final_text = if run_llm {
+                            let sys_prompt = effective_mode_system_prompt(mode, &active_ctx);
                             let llm_res = match cfg.resolve_llm() {
                                 ResolvedLlm::External {
                                     id,
@@ -2056,16 +2087,30 @@ async fn run_daemon(
                                     model,
                                     ..
                                 } => {
-                                    sidecars
-                                        .cleanup_provider_checked(
-                                            &id,
-                                            &provider,
-                                            &model,
-                                            &mode.prompt.system,
-                                            &dict.whisper_prime.terms,
-                                            &tier0_text,
-                                        )
-                                        .await
+                                    if transform_mode {
+                                        sidecars
+                                            .transform_mode_provider_checked(
+                                                &id,
+                                                &provider,
+                                                &model,
+                                                &sys_prompt,
+                                                &dict.whisper_prime.terms,
+                                                &tier0_text,
+                                                is_shell_mode,
+                                            )
+                                            .await
+                                    } else {
+                                        sidecars
+                                            .cleanup_provider_checked(
+                                                &id,
+                                                &provider,
+                                                &model,
+                                                &sys_prompt,
+                                                &dict.whisper_prime.terms,
+                                                &tier0_text,
+                                            )
+                                            .await
+                                    }
                                 }
                                 ResolvedLlm::LocalSidecar => {
                                     if !sidecars.is_llama_running() {
@@ -2074,13 +2119,23 @@ async fn run_daemon(
                                             let _ = sidecars.wait_ready(Duration::from_secs(45)).await;
                                         }
                                     }
-                                    sidecars
-                                        .cleanup_text_checked(
-                                            &mode.prompt.system,
-                                            &dict.whisper_prime.terms,
-                                            &tier0_text,
-                                        )
-                                        .await
+                                    if transform_mode {
+                                        sidecars
+                                            .transform_mode_checked(
+                                                &sys_prompt,
+                                                &tier0_text,
+                                                is_shell_mode,
+                                            )
+                                            .await
+                                    } else {
+                                        sidecars
+                                            .cleanup_text_checked(
+                                                &sys_prompt,
+                                                &dict.whisper_prime.terms,
+                                                &tier0_text,
+                                            )
+                                            .await
+                                    }
                                 }
                                 ResolvedLlm::None => Ok(CleanupVerdict::Accepted(tier0_text.clone())),
                             };
@@ -2092,20 +2147,23 @@ async fn run_daemon(
                                         "[LLM]  {} output rejected ({reason}); using the spoken words",
                                         mode.label
                                     );
-                                    if is_transform_mode(mode) {
+                                    if transform_mode {
                                         transform_failed = Some(reason.to_string());
                                     }
                                     tier0_text
                                 }
                                 Err(e) => {
                                     eprintln!("[WARN] llm cleanup failed ({e}); falling back to Tier 0");
-                                    if is_transform_mode(mode) {
+                                    if transform_mode {
                                         transform_failed = Some("model unavailable".to_string());
                                     }
                                     tier0_text
                                 }
                             }
                         } else {
+                            if transform_mode && matches!(cfg.resolve_llm(), ResolvedLlm::None) {
+                                transform_failed = Some("Clean-up LLM is off in Models".to_string());
+                            }
                             tier0_text
                         };
                         let llm_ms = t_llm.elapsed().as_millis();

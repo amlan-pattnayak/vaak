@@ -46,6 +46,54 @@ fn is_uninstall_mode() -> bool {
     env::args().any(|a| a.eq_ignore_ascii_case("--uninstall") || a.eq_ignore_ascii_case("/uninstall"))
 }
 
+#[cfg(any(windows, test))]
+fn parse_reg_sz_value(stdout: &str, value_name: &str) -> Option<String> {
+    let needle = value_name.to_ascii_lowercase();
+    for line in stdout.lines() {
+        let trimmed = line.trim();
+        if !trimmed.to_ascii_lowercase().starts_with(&needle) {
+            continue;
+        }
+        let rest = trimmed[needle.len()..].trim_start();
+        if let Some(after_type) = rest
+            .strip_prefix("REG_SZ")
+            .or_else(|| rest.strip_prefix("REG_EXPAND_SZ"))
+        {
+            let val = after_type.trim();
+            if !val.is_empty() {
+                return Some(val.to_string());
+            }
+        }
+    }
+    None
+}
+
+#[cfg(windows)]
+fn read_registered_install_dir() -> Option<PathBuf> {
+    use std::os::windows::process::CommandExt;
+    let out = Command::new("reg")
+        .creation_flags(CREATE_NO_WINDOW)
+        .args([
+            "query",
+            r"HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\vaak",
+            "/v",
+            "InstallLocation",
+        ])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let val = parse_reg_sz_value(&stdout, "InstallLocation")?;
+    Some(PathBuf::from(val))
+}
+
+#[cfg(not(windows))]
+fn read_registered_install_dir() -> Option<PathBuf> {
+    None
+}
+
 fn default_install_dir() -> PathBuf {
     if is_uninstall_mode() {
         if let Ok(exe) = env::current_exe() {
@@ -55,6 +103,9 @@ fn default_install_dir() -> PathBuf {
                 }
             }
         }
+    }
+    if let Some(reg_dir) = read_registered_install_dir() {
+        return reg_dir;
     }
     if let Ok(local) = env::var("LOCALAPPDATA") {
         return PathBuf::from(local).join("vaak");

@@ -179,6 +179,47 @@ fn show_window(app: AppHandle) {
     }
 }
 
+fn probe_offline_gpu() -> Option<GpuStatus> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let out = Command::new("nvidia-smi")
+            .creation_flags(0x0800_0000)
+            .args([
+                "--query-gpu=name,memory.total",
+                "--format=csv,noheader,nounits",
+            ])
+            .output()
+            .ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        let line = String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .next()?
+            .trim()
+            .to_string();
+        let mut parts = line.splitn(2, ',');
+        let name = parts.next()?.trim().to_string();
+        let total_mb = parts
+            .next()
+            .and_then(|s| s.trim().parse::<u64>().ok())
+            .unwrap_or(0);
+        if name.is_empty() {
+            return None;
+        }
+        Some(GpuStatus {
+            name,
+            total_mb,
+            parts: Vec::new(),
+        })
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
 #[tauri::command]
 async fn get_status() -> Result<DaemonStatus, String> {
     if let Ok(IpcMessage::Status(status)) = ipc_call(IpcRequest::GetStatus).await {
@@ -273,7 +314,7 @@ async fn get_status() -> Result<DaemonStatus, String> {
         },
         cloud: cfg.is_any_cloud_active(),
         wsl: "not-set-up".to_string(),
-        gpu: None::<GpuStatus>,
+        gpu: probe_offline_gpu(),
         memory: None,
         mic: MicStatus {
             chosen: if cfg.audio.device == "default" {

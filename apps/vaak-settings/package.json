@@ -7,6 +7,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "build:installer": "tsc -b && vite build --config vite.installer.config.ts",
     "preview": "vite preview",
     "vendor:gesso": "python3 scripts/vendor-gesso.py"
   },

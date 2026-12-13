@@ -43,31 +43,69 @@ mod win {
         }
     }
 
-    // Tally pill tokens from `apps/vaak-settings/styles/vaak-theme.css`.
-    fn pill_ground() -> Color {
-        srgb(0x14, 0x15, 0x18, 0.96)
+    // Tally Ceramic pill palettes (light & dark), synced with `apps/vaak-settings/styles/vaak-theme.css`.
+    #[derive(Clone, Copy)]
+    struct PillPalette {
+        ground: Color,
+        edge: Color,
+        ink: Color,
+        muted: Color,
+        live: Color,
+        level: Color,
+        cloud: Color,
+        meter_track: Color,
+        meter_sweep: Color,
+        badge_fill: Color,
+        badge_border: Color,
+        cloud_fill: Color,
+        cloud_border: Color,
     }
-    fn pill_ink() -> Color {
-        srgb(0xee, 0xef, 0xf1, 1.0)
-    }
-    fn pill_muted() -> Color {
-        srgb(0x9a, 0x9c, 0xa3, 1.0)
-    }
-    fn pill_live() -> Color {
-        srgb(0xf2, 0x46, 0x3a, 1.0)
-    }
-    fn pill_level() -> Color {
-        srgb(0x3c, 0xcb, 0x6b, 1.0)
-    }
-    fn pill_cloud() -> Color {
-        srgb(0xf0, 0xa5, 0x31, 1.0)
-    }
-    fn pill_edge() -> Color {
-        Color {
-            r: 1.0,
-            g: 1.0,
-            b: 1.0,
-            a: 0.10,
+
+    impl PillPalette {
+        fn for_theme(light: bool) -> Self {
+            if light {
+                Self {
+                    ground: srgb(0xfa, 0xfb, 0xfc, 0.99),
+                    edge: srgb(0x16, 0x17, 0x1a, 0.20),
+                    ink: srgb(0x16, 0x17, 0x1a, 1.0),
+                    muted: srgb(0x4d, 0x4f, 0x57, 1.0),
+                    live: srgb(0xd9, 0x34, 0x2a, 1.0),
+                    level: srgb(0x1b, 0x9a, 0x4e, 1.0),
+                    cloud: srgb(0x84, 0x4c, 0x00, 1.0),
+                    meter_track: srgb(0xe4, 0xe6, 0xeb, 1.0),
+                    meter_sweep: srgb(0x16, 0x17, 0x1a, 0.48),
+                    badge_fill: srgb(0xec, 0xee, 0xf2, 1.0),
+                    badge_border: srgb(0x16, 0x17, 0x1a, 0.10),
+                    cloud_fill: srgb(0xa8, 0x62, 0x00, 0.09),
+                    cloud_border: srgb(0xa8, 0x62, 0x00, 0.42),
+                }
+            } else {
+                Self {
+                    ground: srgb(0x19, 0x1a, 0x1e, 0.98),
+                    edge: Color {
+                        r: 1.0,
+                        g: 1.0,
+                        b: 1.0,
+                        a: 0.18,
+                    },
+                    ink: srgb(0xec, 0xed, 0xef, 1.0),
+                    muted: srgb(0xa8, 0xaa, 0xb1, 1.0),
+                    live: srgb(0xf2, 0x46, 0x3a, 1.0),
+                    level: srgb(0x3c, 0xcb, 0x6b, 1.0),
+                    cloud: srgb(0xf4, 0xb4, 0x4d, 1.0),
+                    meter_track: srgb(0x0d, 0x0e, 0x11, 1.0),
+                    meter_sweep: srgb(0xec, 0xed, 0xef, 0.56),
+                    badge_fill: srgb(0x22, 0x24, 0x2a, 1.0),
+                    badge_border: Color {
+                        r: 1.0,
+                        g: 1.0,
+                        b: 1.0,
+                        a: 0.10,
+                    },
+                    cloud_fill: srgb(0xf0, 0xa5, 0x31, 0.11),
+                    cloud_border: srgb(0xf0, 0xa5, 0x31, 0.46),
+                }
+            }
         }
     }
 
@@ -95,6 +133,7 @@ mod win {
         target: String,
         mode: String,
         cloud: bool,
+        light_theme: bool,
         show_app: bool,
         show_mode: bool,
         level: Live<f32>,
@@ -105,26 +144,33 @@ mod win {
     }
 
     fn pill_view(s: &PillModel, _: &mut Cx<PillModel>) -> El {
+        let pal = PillPalette::for_theme(s.light_theme);
         let lamp_color = match s.phase {
-            PillPhase::Warming => pill_muted(),
-            PillPhase::Listening => pill_live(),
-            PillPhase::Processing => pill_muted(),
-            PillPhase::Done => pill_level(),
-            PillPhase::Warning => pill_ink(),
+            PillPhase::Warming => pal.muted,
+            PillPhase::Listening => pal.live,
+            PillPhase::Processing => pal.muted,
+            PillPhase::Done => pal.level,
+            PillPhase::Warning => pal.ink,
         };
 
         let lamp = match s.phase {
             PillPhase::Done => text("✓").color(lamp_color),
             PillPhase::Warning => text("▲").color(lamp_color),
-            _ => el().key("lamp").size(8.0, 8.0).radius(4.0).fill(lamp_color),
+            PillPhase::Listening if s.cloud => el()
+                .key("lamp")
+                .size(10.0, 10.0)
+                .radius(5.0)
+                .fill(lamp_color)
+                .border(1.5, pal.cloud),
+            _ => el().key("lamp").size(9.0, 9.0).radius(4.5).fill(lamp_color),
         };
 
         let mut content = row()
             .key("pill")
             .h_full()
             .radius(PILL_H / 2.0)
-            .fill(pill_ground())
-            .border(1.0, pill_edge())
+            .fill(pal.ground)
+            .border(1.5, pal.edge)
             .padding(14.0)
             .gap(10.0)
             .items_center()
@@ -135,13 +181,13 @@ mod win {
                 .key("meter-track")
                 .size(METER_W, 6.0)
                 .radius(3.0)
-                .fill(pill_ink().alpha(0.14))
+                .fill(pal.meter_track)
                 .child(
                     el().key("meter-fill")
                         .absolute(0.0, 0.0)
                         .size(METER_W, 6.0)
                         .radius(3.0)
-                        .fill(pill_level())
+                        .fill(pal.level)
                         .origin(0.0, 0.5)
                         .live_w_frac(&s.level),
                 )
@@ -161,38 +207,36 @@ mod win {
                 .key("meter-track")
                 .size(METER_W, 6.0)
                 .radius(3.0)
-                .fill(pill_ink().alpha(0.14))
+                .fill(pal.meter_track)
                 .child(
                     el().key("meter-sweep")
                         .absolute(0.0, 0.0)
                         .size(SWEEP_W, 6.0)
                         .radius(3.0)
-                        .fill(pill_ink().alpha(0.55))
+                        .fill(pal.meter_sweep)
                         .live_offset(&s.sweep_offset),
                 );
             content = content.child(sweep);
         }
 
-        content = content.child(text(s.status_text.clone()).color(pill_ink()));
+        content = content.child(text(s.status_text.clone()).color(pal.ink));
 
         if s.show_app && !s.target.is_empty() && matches!(s.phase, PillPhase::Listening | PillPhase::Processing) {
             content = content.child(
                 row()
                     .key("badge-app")
-                    .radius(6.0)
-                    .fill(pill_ink().alpha(0.08))
+                    .radius(12.0)
+                    .fill(pal.badge_fill)
+                    .border(1.0, pal.badge_border)
                     .padding(6.0)
-                    .child(text(format!("▣ {}", s.target)).color(pill_muted())),
+                    .child(text(format!("▣ {}", s.target)).color(pal.muted)),
             );
         }
 
         if s.show_mode && !s.mode.is_empty() && matches!(s.phase, PillPhase::Listening | PillPhase::Processing) {
-            let badge_color = if s.cloud { pill_cloud() } else { pill_muted() };
-            let badge_fill = if s.cloud {
-                pill_cloud().alpha(0.14)
-            } else {
-                pill_ink().alpha(0.08)
-            };
+            let badge_color = if s.cloud { pal.cloud } else { pal.muted };
+            let badge_fill = if s.cloud { pal.cloud_fill } else { pal.badge_fill };
+            let badge_border = if s.cloud { pal.cloud_border } else { pal.badge_border };
             let label = if s.cloud {
                 format!("✦ {} · CLOUD", s.mode)
             } else {
@@ -201,8 +245,9 @@ mod win {
             content = content.child(
                 row()
                     .key("badge-mode")
-                    .radius(6.0)
+                    .radius(12.0)
                     .fill(badge_fill)
+                    .border(1.0, badge_border)
                     .padding(6.0)
                     .child(text(label).color(badge_color)),
             );
@@ -306,6 +351,7 @@ mod win {
         /// Warming or writing: the ballistics thread moves the sweep only while this is set.
         busy: Arc<AtomicBool>,
         target_rms_bits: Arc<AtomicU32>,
+        light_theme: Arc<AtomicBool>,
         show_app: AtomicBool,
         show_mode: AtomicBool,
         app_handle: AppHandle<Host>,
@@ -315,14 +361,23 @@ mod win {
 
     impl RunePillHud {
         pub fn update_hud_config(&self, cfg: &HudConfig) {
-            self.show_app.store(cfg.show_app, Ordering::Relaxed);
-            self.show_mode.store(cfg.show_mode, Ordering::Relaxed);
+            let light = cfg.theme.eq_ignore_ascii_case("light");
+            let show_app = cfg.show_app;
+            let show_mode = cfg.show_mode;
+            self.light_theme.store(light, Ordering::Relaxed);
+            self.show_app.store(show_app, Ordering::Relaxed);
+            self.show_mode.store(show_mode, Ordering::Relaxed);
             let edge = if cfg.position == "top" {
                 ScreenEdge::Top
             } else {
                 ScreenEdge::Bottom
             };
             self.overlay.place(edge, 18.0);
+            self.overlay.update(move |s: &mut PillModel, _| {
+                s.light_theme = light;
+                s.show_app = show_app;
+                s.show_mode = show_mode;
+            });
         }
 
         pub fn quit(&self) {
@@ -352,6 +407,7 @@ mod win {
                 matches!(state, HudState::WarmingGpu | HudState::Processing { .. }),
                 Ordering::Relaxed,
             );
+            let light_theme = self.light_theme.load(Ordering::Relaxed);
             let show_app = self.show_app.load(Ordering::Relaxed);
             let show_mode = self.show_mode.load(Ordering::Relaxed);
             match state {
@@ -370,6 +426,7 @@ mod win {
                         s.target.clear();
                         s.mode.clear();
                         s.cloud = false;
+                        s.light_theme = light_theme;
                         s.show_app = show_app;
                         s.show_mode = show_mode;
                     });
@@ -394,6 +451,7 @@ mod win {
                             s.target = target_badge;
                             s.mode = mode_badge;
                             s.cloud = cloud_active;
+                            s.light_theme = light_theme;
                             s.show_app = show_app;
                             s.show_mode = show_mode;
                         });
@@ -415,6 +473,7 @@ mod win {
                         s.target = target_badge;
                         s.mode = mode_badge;
                         s.cloud = cloud_active;
+                        s.light_theme = light_theme;
                         s.show_app = show_app;
                         s.show_mode = show_mode;
                     });
@@ -436,6 +495,7 @@ mod win {
                         s.target.clear();
                         s.mode.clear();
                         s.cloud = false;
+                        s.light_theme = light_theme;
                         s.show_app = show_app;
                         s.show_mode = show_mode;
                     });
@@ -451,6 +511,7 @@ mod win {
                         s.target.clear();
                         s.mode.clear();
                         s.cloud = false;
+                        s.light_theme = light_theme;
                         s.show_app = show_app;
                         s.show_mode = show_mode;
                     });
@@ -469,10 +530,12 @@ mod win {
         F: FnOnce(Arc<RunePillHud>) + Send + 'static,
         T: Fn(TrayAction) + Send + Sync + 'static,
     {
+        let initial_light = hud_cfg.theme.eq_ignore_ascii_case("light");
+        let initial_pal = PillPalette::for_theme(initial_light);
         let level = Live::new(0.0f32);
         let peak_offset = Live::new([0.0f32, 0.0f32]);
         let peak_opacity = Live::new(0.0f32);
-        let peak_color = Live::new(pill_level());
+        let peak_color = Live::new(initial_pal.level);
         let sweep_offset = Live::new([0.0f32, 0.0f32]);
 
         let mut app = App::new(AppSpec::new("vaak", (1.0, 1.0), host_init, host_view))
@@ -506,6 +569,7 @@ mod win {
                 target: String::new(),
                 mode: String::new(),
                 cloud: false,
+                light_theme: initial_light,
                 show_app: hud_cfg.show_app,
                 show_mode: hud_cfg.show_mode,
                 level: level.clone(),
@@ -550,11 +614,13 @@ mod win {
         let listening = Arc::new(AtomicBool::new(false));
         let busy = Arc::new(AtomicBool::new(false));
         let target_rms_bits = Arc::new(AtomicU32::new(0.0f32.to_bits()));
+        let light_theme = Arc::new(AtomicBool::new(initial_light));
 
         // 60 Hz broadcast-meter ballistics thread (12 ms rise / 300 ms fall + 3 px peak held 0.7 s).
         let ballistics_listening = Arc::clone(&listening);
         let ballistics_rms = Arc::clone(&target_rms_bits);
         let ballistics_busy = Arc::clone(&busy);
+        let ballistics_light = Arc::clone(&light_theme);
         std::thread::spawn(move || {
             let mut sweep_t = 0.0f32;
             let mut lvl = 0.0f32;
@@ -599,10 +665,11 @@ mod win {
                 let px = (peak * METER_W - PEAK_W).clamp(0.0, METER_W - PEAK_W);
                 peak_offset.set([px, 0.0]);
                 peak_opacity.set(if peak > 0.06 { 1.0 } else { 0.0 });
+                let pal = PillPalette::for_theme(ballistics_light.load(Ordering::Relaxed));
                 peak_color.set(if peak > 6.0 / 7.0 {
-                    pill_ink()
+                    pal.ink
                 } else {
-                    pill_level()
+                    pal.level
                 });
             }
         });
@@ -613,6 +680,7 @@ mod win {
             listening,
             busy,
             target_rms_bits,
+            light_theme,
             show_app: AtomicBool::new(hud_cfg.show_app),
             show_mode: AtomicBool::new(hud_cfg.show_mode),
             app_handle,

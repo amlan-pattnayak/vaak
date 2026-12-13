@@ -279,6 +279,10 @@ that were turned down are in `../../../docs/05-ui-stack-and-design-research.md` 
 The real pill is drawn by Rune in the vaak process. The settings window only previews it, so the preview must stay
 something Rune can draw.
 
+- **Tally Ceramic (Dark & Light):** The pill ships in Tally Ceramic with independent **Dark** and **Light** themes
+  (`hud.theme`, chosen on Appearance separately from the window theme so users can mix a light window with a dark pill
+  or vice versa). Both themes share the same capsule geometry, crisp 1.5 px border (no outer halo), sunken meter
+  trough, and ceramic badge wells.
 - **Rune's limits:** animate only what Rune's live bindings can change (opacity, offset, scale, fill, size, text
   colour, border, shadow, width fraction). Put flair on the page around the pill, not on the pill.
 - **Anatomy, left to right:**

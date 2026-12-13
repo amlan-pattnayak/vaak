@@ -49,6 +49,7 @@ export function Home({ go }: { go: (p: PageId, sub?: string) => void }) {
   const [models, setModels] = useLoad((b) => b.models());
   const [devices] = useLoad((b) => b.devices());
   const [privacy] = useLoad((b) => b.privacy());
+  const [pill] = useLoad((b) => b.pill());
   const [autostart, setAutostartState] = useLoad((b) => b.getAutostart());
   const [openId, setOpenId] = useState<string | null>(null);
   const [stopping, setStopping] = useState(false);
@@ -136,7 +137,7 @@ export function Home({ go }: { go: (p: PageId, sub?: string) => void }) {
         )}
         {status.running && !showStartup && (
           <div className="stage-floor">
-            <Pill variant={direction} phase={stagePhase} level={sim.level} message={sim.message ?? block?.pill}
+            <Pill variant={direction} theme={pill?.theme} phase={stagePhase} level={sim.level} message={sim.message ?? block?.pill}
               target="settings" mode={MODE_LABEL.prose.toUpperCase()} words={10} className="stage-pill" />
           </div>
         )}

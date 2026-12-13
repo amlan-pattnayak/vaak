@@ -42,6 +42,7 @@ type RustConfig = {
     backend: string;
     position: string;
     screen: string;
+    theme?: string;
     show_app: boolean;
     show_mode: boolean;
   };
@@ -722,6 +723,7 @@ export function createTauriBridge(): Bridge {
     async pill(): Promise<PillSettings> {
       const cfg = await loadConfig();
       return {
+        theme: cfg.hud.theme === "light" ? "light" : "dark",
         position: cfg.hud.position === "top" ? "top" : "bottom",
         screen: cfg.hud.screen === "main" ? "main" : "typing",
         showApp: cfg.hud.show_app,
@@ -731,6 +733,7 @@ export function createTauriBridge(): Bridge {
 
     async setPill(v: PillSettings) {
       const cfg = await loadConfig();
+      cfg.hud.theme = v.theme;
       cfg.hud.position = v.position;
       cfg.hud.screen = v.screen;
       cfg.hud.show_app = v.showApp;
@@ -822,6 +825,7 @@ export function createTauriBridge(): Bridge {
       cfg.general.idle_unload_minutes = 15;
       cfg.general.sounds = false;
       cfg.general.dictate_and_send = false;
+      cfg.hud.theme = "dark";
       cfg.hud.position = "bottom";
       cfg.hud.screen = "typing";
       cfg.hud.show_app = true;

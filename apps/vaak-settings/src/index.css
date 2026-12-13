@@ -181,8 +181,8 @@
 /* ── The pill ────────────────────────────────────────────────────────────────────────────────── */
 .pill { --r: 22px; --badge-r: 14px; --rule-c: var(--pill-muted);
   position: relative; box-sizing: content-box; display: inline-flex; height: 44px; overflow: hidden; flex: none;
-  border: 1px solid var(--pill-edge); border-radius: var(--r); background: var(--pill-ground); color: var(--pill-ink);
-  box-shadow: 0 8px 22px rgb(0 0 0 / 0.26), 0 1px 3px rgb(0 0 0 / 0.30);
+  border: 1.5px solid var(--pill-edge); border-radius: var(--r); background: var(--pill-bg, var(--pill-ground)); color: var(--pill-ink);
+  box-shadow: var(--pill-shadow, 0 8px 22px rgb(0 0 0 / 0.26), 0 1px 3px rgb(0 0 0 / 0.30));
   transition: width 240ms var(--spring); font-family: "Inter", system-ui, sans-serif; }
 .pill[data-shape=r16] { --r: 16px; --badge-r: 8px; }
 .pill[data-phase=warming] { animation: pill-in 180ms var(--spring); }
@@ -192,29 +192,31 @@
 .pill .lamp { width: 10px; height: 10px; border-color: var(--pill-muted); }
 .pill .lamp[data-phase=ready] { border-color: var(--pill-level); background: var(--pill-level); }
 .pill .lamp[data-phase=warming] { background: var(--pill-muted); }
-.pill .lamp[data-phase=listening] { border-color: var(--pill-live); background: var(--pill-live); box-shadow: 0 0 0 3px color-mix(in srgb, var(--pill-live) 28%, transparent); }
+.pill .lamp[data-phase=listening] { border-color: var(--pill-live); background: var(--pill-live); box-shadow: 0 0 0 3px var(--pill-live-ring, color-mix(in srgb, var(--pill-live) 28%, transparent)); }
 .pill .lamp[data-phase=processing] { border-color: var(--pill-ink); background: var(--pill-ink); }
 .pill .lamp[data-cloud] { box-shadow: 0 0 0 2px var(--pill-ground), 0 0 0 3.5px var(--pill-cloud); }
 .lamp-icon { width: 16px; height: 16px; flex: none; color: var(--pill-level); }
 .pill[data-phase=warning] .lamp-icon { color: var(--pill-ink); }
-.t-meter { position: relative; display: block; width: 56px; height: 6px; flex: none; overflow: hidden; border-radius: 3px; background: rgb(255 255 255 / 0.12); }
+.t-meter { position: relative; display: block; width: 56px; height: 6px; flex: none; overflow: hidden; border-radius: 3px; background: var(--pill-meter-track, rgb(255 255 255 / 0.12)); box-shadow: var(--pill-meter-shadow, none); }
 .t-meter-fill { position: absolute; inset: 0; background: var(--pill-level); transform-origin: left; transition: transform 60ms linear; border-radius: 3px; }
-.t-meter:is([data-phase=warming], [data-phase=processing])::after { content: ""; position: absolute; top: 0; bottom: 0; width: 18px; border-radius: 3px; background: rgb(255 255 255 / 0.55);
+.t-meter:is([data-phase=warming], [data-phase=processing])::after { content: ""; position: absolute; top: 0; bottom: 0; width: 18px; border-radius: 3px; background: var(--pill-sweep, rgb(255 255 255 / 0.55));
   animation: sweep 900ms ease-in-out infinite alternate; }
 @keyframes sweep { from { left: 0; } to { left: calc(100% - 18px); } }
 .pill-text { font-size: 13.5px; font-weight: 500; }
 .pill-muted { color: var(--pill-muted); font-weight: 400; }
 .pill-badges { display: inline-flex; gap: 4px; }
-.pill-badge { display: inline-flex; height: 28px; align-items: center; padding: 0 10px; border-radius: var(--badge-r); background: rgb(255 255 255 / 0.08);
+.pill-badge { display: inline-flex; height: 28px; align-items: center; padding: 0 10px; border-radius: var(--badge-r);
+  background: var(--pill-badge-bg, rgb(255 255 255 / 0.08)); border: 1px solid var(--pill-badge-edge, transparent);
+  box-shadow: var(--pill-badge-shadow, none);
   font-family: "IBM Plex Mono", monospace; font-size: 11.5px; color: var(--pill-ink); }
 .pill-mode { letter-spacing: 0.06em; }
-.pill-cloud { background: transparent; box-shadow: inset 0 0 0 1px var(--pill-cloud); color: var(--pill-cloud); }
+.pill-cloud { background: var(--pill-cloud-bg, transparent); border-color: var(--pill-cloud-edge, var(--pill-cloud)); box-shadow: none; color: var(--pill-cloud-ink, var(--pill-cloud)); }
 
 /* Tally meters (components/meters.tsx). Transitions are off: the ballistics already run per frame. */
-.m-peak { position: relative; display: block; width: 56px; height: 6px; flex: none; border-radius: 3px; background: rgb(255 255 255 / 0.12); }
+.m-peak { position: relative; display: block; width: 56px; height: 6px; flex: none; border-radius: 3px; background: var(--pill-meter-track, rgb(255 255 255 / 0.12)); box-shadow: var(--pill-meter-shadow, none); }
 .m-peak-fill { position: absolute; inset: 0; border-radius: 3px; background: var(--pill-level); transform-origin: left; }
-/* the held peak: a 3 px segment; its dark left edge keeps it apart from the bar when they meet, as ladder segments are */
-.m-peak-seg { position: absolute; top: 0; bottom: 0; left: 0; width: 3px; border-radius: 1px; background: var(--pill-level); box-shadow: -1.5px 0 0 var(--pill-ground); }
+/* the held peak: a 3 px segment; its track-coloured left edge keeps it apart from the bar when they meet */
+.m-peak-seg { position: absolute; top: 0; bottom: 0; left: 0; width: 3px; border-radius: 1px; background: var(--pill-level); box-shadow: -1.5px 0 0 var(--pill-meter-track, var(--pill-ground)); }
 .m-peak-seg[data-hot] { background: var(--pill-ink); }
 .m-ladder { display: inline-flex; height: 10px; flex: none; gap: 1.5px; align-items: stretch; }
 .m-seg { width: 3px; border-radius: 1px; background: rgb(255 255 255 / 0.10); }

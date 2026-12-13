@@ -30,6 +30,7 @@ export function History({ go, initialOpen = "d8" }: { go: (p: PageId) => void; i
   const [items] = useLoad((b) => b.history());
   const [limits] = useLoad((b) => b.keepLimits());
   const [input] = useLoad((b) => b.input());
+  const [pill] = useLoad((b) => b.pill());
   const [open, setOpen] = useState<string | null>(initialOpen);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<HistoryFilter>("all");
@@ -115,7 +116,7 @@ export function History({ go, initialOpen = "d8" }: { go: (p: PageId) => void; i
       )}
       {items.length === 0 && (
         <div className="empty">
-          <Pill variant={direction} phase="done" target="notepad" words={12} />
+          <Pill variant={direction} theme={pill?.theme} phase="done" target="notepad" words={12} />
           <h2 className="empty-title">Nothing here yet</h2>
           <p className="empty-sub">
             Hold {input ? <KeyChips keys={input.dictate.keys} /> : "Right Alt"} in any app and speak. Each dictation shows up here, newest first,

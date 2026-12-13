@@ -171,7 +171,7 @@ const MODELS: ModelSettings = {
 };
 
 const PRIVACY: PrivacySettings = { speech: "local", groq: { keySaved: false }, providers: [], keepText: 10, keepAudio: 5 };
-const PILL: PillSettings = { position: "bottom", screen: "typing", showApp: true, showMode: true };
+const PILL: PillSettings = { theme: "dark", position: "bottom", screen: "typing", showApp: true, showMode: true };
 const ABOUT: About = { version: "0.1.0", build: "4dad124", configDir: "%APPDATA%\\vaak", logDir: "%APPDATA%\\vaak\\logs" };
 
 /** The checks `vaak doctor` runs, plus the ones only the running app can do, read from the same status as Home. */

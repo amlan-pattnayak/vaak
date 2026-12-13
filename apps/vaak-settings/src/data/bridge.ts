@@ -494,6 +494,7 @@ export type PrivacySettings = {
 
 /* ── Appearance (the pill) ─────────────────────────────────────────────────────────────────────── */
 export type PillSettings = {
+  theme: "dark" | "light";
   position: "bottom" | "top";
   screen: "typing" | "main";
   showApp: boolean;

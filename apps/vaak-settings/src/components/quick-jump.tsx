@@ -37,7 +37,7 @@ const ITEMS: JumpItem[] = [
   { id: "input", title: "Input", sub: "Hotkeys, microphone level, sounds, press Enter after pasting", page: "input", icon: Keyboard, keywords: "right alt hotkey mic microphone double tap enter" },
   { id: "models", title: "Models", sub: "Whisper speech model, clean-up LLM, graphics memory", page: "models", icon: Cpu, keywords: "whisper qwen groq vram gpu cpu unload language" },
   { id: "privacy", title: "Privacy & cloud", sub: "Local-only default, Groq API key, history retention", page: "privacy", icon: ShieldCheck, keywords: "byok key credential manager clipboard retention" },
-  { id: "appearance", title: "Appearance", sub: "Theme, pill position (top/bottom), app & mode badges", page: "appearance", icon: Palette, keywords: "dark light auto theme pill badges" },
+  { id: "appearance", title: "Appearance", sub: "Window theme, light/dark ceramic pill, position, badges", page: "appearance", icon: Palette, keywords: "dark light auto ceramic theme pill white badges position" },
   { id: "diagnostics", title: "Diagnostics", sub: "Health checks, WSL bridge status, logs, reset", page: "diagnostics", icon: Stethoscope, keywords: "doctor check bridge wsl reset clear" },
   { id: "help", title: "Help & guide", sub: "Shortcuts, quick reference, searchable FAQ", page: "help", icon: Question, keywords: "faq guide help shortcuts how to troubleshoot" },
   { id: "about", title: "About & updates", sub: "Check for updates, version, Bengaluru, license", page: "about", icon: Info, keywords: "about update upgrade version bengaluru karnataka bangalore github license" },

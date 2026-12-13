@@ -181,6 +181,9 @@ that were turned down are in `../../../docs/05-ui-stack-and-design-research.md` 
 - **Expandable rows** open in place through `<Collapse>` (`src/components/collapse.tsx`). Long text is clamped, with
   "Show all N words".
 - **Cards in one row or grid** share one width and height.
+- **Approved panel/tile exceptions** (owner's choice from Option A prototype, 2026-12-13):
+  - **About → Updates (`.update-panel`):** a bordered update status panel inside the Updates group holds multi-step download progress, release summary, and the primary Download / Install action so release notes and progress stay visually grouped.
+  - **Help & guide (`.ref-tile` grid):** a two-column grid of equal-height quick-reference tiles for core shortcuts and triggers, sharing one width and height across the grid.
 
 ## 6. Controls
 

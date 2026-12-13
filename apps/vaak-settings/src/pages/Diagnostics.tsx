@@ -76,7 +76,7 @@ export function Diagnostics() {
 
       <Group label="Asking for help" note="The report has versions, these checks and the last 200 lines of the log. Never your dictations or audio.">
         <Row title="Copy a report" sub="Paste it into an issue or a message."
-          control={<Button variant="outline" size="sm" onClick={() => { navigator.clipboard?.writeText(report(checks, about)); setCopied(true); setTimeout(() => setCopied(false), 1600); }}>
+          control={<Button variant="outline" size="sm" onClick={async () => { const log = await b.logTail(200).catch(() => []); navigator.clipboard?.writeText(report(checks, about, log)); setCopied(true); setTimeout(() => setCopied(false), 1600); }}>
             {copied ? <CheckIcon className="size-3.5" weight="bold" /> : <Copy className="size-3.5" weight="bold" />}{copied ? "Copied" : "Copy"}</Button>} />
         <Row title="Log files" sub={<span className="font-mono text-xs">{about.logDir}</span>}
           control={<Button variant="ghost" size="sm" onClick={() => b.openFolder(about.logDir)}><FolderOpen className="size-3.5" weight="bold" />Open</Button>} />
@@ -87,8 +87,8 @@ export function Diagnostics() {
       <Group label="Start over" className="group-apart">
         <Row title="Clear history" sub="Deletes every kept dictation and its audio, now."
           control={<Confirm trigger={<Button variant="outline" size="sm" />} action="Clear history" title="Clear your history?" body="Every kept dictation and its audio is deleted from this PC. This can't be undone." onConfirm={() => b.clearHistory()}>Clear history</Confirm>} />
-        <Row title="Reset settings" sub="Hotkeys, modes, dictionary and the pill go back to vaak's own. Your models, Groq key and history stay."
-          control={<Confirm trigger={<Button variant="outline" size="sm" />} action="Reset settings" title="Reset your settings?" body="Hotkeys, modes, the dictionary and the pill go back to how vaak first came. Your models, Groq key and history are kept." onConfirm={() => b.resetSettings()}>Reset settings</Confirm>} />
+        <Row title="Reset settings" sub="Hotkeys, modes, dictionary and the pill go back to vaak's own. Your models, API keys and history stay."
+          control={<Confirm trigger={<Button variant="outline" size="sm" />} action="Reset settings" title="Reset your settings?" body="Hotkeys, modes, the dictionary and the pill go back to how vaak first came. Your models, API keys and history are kept." onConfirm={() => b.resetSettings()}>Reset settings</Confirm>} />
       </Group>
     </>
   );
@@ -121,6 +121,13 @@ function CheckRow({ c, live }: { c: Check; live: LivePhase }) {
   );
 }
 
-function report(checks: Check[], about: { version: string; build: string }) {
-  return [`vaak ${about.version} (${about.build})`, ...checks.map((c) => `[${c.state.toUpperCase()}] ${c.label}: ${c.detail}`)].join("\n");
+function report(checks: Check[], about: { version: string; build: string }, logLines: string[]) {
+  const parts = [
+    `vaak ${about.version} (${about.build})`,
+    ...checks.map((c) => `[${c.state.toUpperCase()}] ${c.label}: ${c.detail}`),
+  ];
+  if (logLines.length > 0) {
+    parts.push("", `--- daemon.log (last ${logLines.length} lines, dictations redacted) ---`, ...logLines);
+  }
+  return parts.join("\n");
 }

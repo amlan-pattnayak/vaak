@@ -1,8 +1,8 @@
 # `vaak` — Product Vision, Positioning & Market Strategy
 
 **Tagline:** *The local-first voice layer for developers who live in terminals, coding agents, and desktop apps.*  
-**Status:** Working Alpha on Windows 11 + WSL2 (`vaak.exe`, `vaak-settings.exe`, `vaak-bridge`). Core logic is OS-agnostic; the daemon is Windows-only today.  
-**Model:** Free & Open-Source · $0/month local-first default · Optional BYOK cloud (Groq).
+**Status:** Alpha-ready on Windows 11 + WSL2 (`vaak-setup-x64.exe` installer, `vaak.exe`, `vaak-settings.exe`, `vaak-stt-onnx.exe`, `vaak-bridge`). Core logic is OS-agnostic; the daemon is Windows-only today.  
+**Model:** Free & Open-Source · $0/month local-first default · Optional BYOK cloud for LLM (OpenRouter, Cloudflare AI Gateway, Ollama Cloud, Groq, OpenAI, Gemini, Anthropic) and STT (Sarvam AI, ElevenLabs, Groq, OpenAI, Hugging Face, Mistral Voxtral, Fireworks, Together).
 
 ---
 
@@ -31,8 +31,8 @@ Humans speak at **130–160 words per minute** versus **40–70 WPM** typing —
 
 ### 1. Sub-Second Fidelity First, On-Demand AI Second
 Most voice AI startups force every spoken sentence through an LLM, adding 1–3 seconds of latency and silently hallucinating or paraphrasing words. `vaak` **decouples everyday dictation from AI transforms**:
-- **Everyday dictation (`Right Alt`):** Pure local Whisper (`large-v3-turbo` on GPU) + deterministic Tier-0 Dictionary in **~450 ms** — zero paraphrasing, zero word drift.
-- **On-demand AI:** Local LLM (or optional Groq BYOK) fires *only* when you explicitly ask for it — highlighting text and saying *"make this concise"*, *"fix grammar"*, *"explain this"*, holding `Right Alt + Shift` for a Structured Agent Prompt, or speaking a plain-English shell command.
+- **Everyday dictation (`Right Alt`):** Pure local speech-to-text (Whisper `large-v3-turbo` on GPU, or CPU INT8 ONNX via Parakeet v3, AI4Bharat IndicConformer 600M across all 22 Indian languages, or SenseVoice Small) + deterministic Tier-0 Dictionary in **~450 ms** — zero paraphrasing, zero word drift.
+- **On-demand AI:** Local LLM (`Qwen3-1.7B` or local Ollama) or optional BYOK cloud providers fire *only* when you explicitly ask for them — highlighting text and saying *"make this concise"*, *"fix grammar"*, *"explain this"*, holding `Right Alt + Shift` for a Structured Agent Prompt, or speaking a plain-English shell command.
 
 ### 2. Native Developer & Multi-Terminal Awareness
 `vaak` is the first voice tool engineered from day one for **split-pane terminals, WSL2, multiplexers, and Neovim**:
@@ -54,7 +54,7 @@ Voice shouldn't stop at typing. With lightweight, user-editable TOML plugin pack
 - Runs 100% offline on a mainstream laptop GPU (verified on an RTX 4050 6 GB laptop; ~2.0 GB total disk).
 - **Zero-VRAM floating HUD:** Native CPU-rendered Tally pill (no background Electron/WebView eating 500 MB RAM).
 - **Clipboard hygiene:** Never leaks dictated prompts or secrets into `Win+V` Clipboard History or Windows Cloud Clipboard.
-- **Zero lock-in:** Plain TOML configs, local JSON/WAV history ring buffer, optional BYOK Groq key stored exclusively in Windows Credential Manager.
+- **Zero lock-in:** Plain TOML configs, local JSON/WAV history ring buffer, optional BYOK API keys stored exclusively in Windows Credential Manager (never in `config.toml`) and isolated on a screen-share-safe sub-page.
 
 ---
 
@@ -116,8 +116,8 @@ Even as a **free, open-source project**, `vaak` has strong organic distribution 
 
 | Phase | Focus | Status |
 | :--- | :--- | :--- |
-| **Alpha (Slices A–E)** | Windows 11 + WSL2 daemon (`vaak.exe`), Rune Tally pill, Tauri v2 Settings (`vaak-settings.exe`), 8 declarative plugin packs, selection editing + Explain popup, decoupled dictation vs on-demand AI, multi-sample Voice-Calibrated Dictionary, multi-terminal & `herdr`/`tmux`/`zellij` bridge. | **Shipped & Live-Verified** |
-| **Public Beta** | One-click Windows installer (`winget` / MSI), in-app model downloader (`small.en` / `large-v3-turbo`), one-click WSL bridge installer, multi-monitor pill placement, community plugin gallery. | **Next** |
+| **Alpha (Slices A–E + PRs #1–#15)** | Windows 11 + WSL2 daemon (`vaak.exe`), Tally Light/Dark Ceramic Rune pill, Tauri v2 Settings (`vaak-settings.exe`), custom Tally Windows installer (`vaak-setup-x64.exe`) + First-Run Welcome, one-click local ONNX & Whisper model downloader/deleter (`vaak-stt-onnx.exe`), multi-provider BYOK LLM & STT, in-app GitHub Releases updater, 8 declarative plugin packs, selection editing + Explain popup, Voice-Calibrated Dictionary, multi-terminal & `herdr`/`tmux`/`zellij` bridge. | **Shipped & Live-Verified** |
+| **Public Beta** | `winget` distribution, configurable hotkeys, multi-monitor pill placement, microphone device selection & lazy open, community plugin gallery. | **Next** |
 | **Cross-OS Expansion** | Native bare-Linux adapter (Wayland/X11) and macOS adapter (CoreAudio + CGEvent + Metal Whisper), reusing `vaak-core` logic. Needs the Windows-only daemon loop (`run_daemon`) made portable first. | **Planned** |
 
 ---

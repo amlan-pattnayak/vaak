@@ -786,6 +786,7 @@ async fn run_daemon(
                     }
                     TrayAction::Quit => {
                         println!("[TRAY] quitting vaak...");
+                        sidecars.unload_idle();
                         break Ok(());
                     }
                 }
@@ -950,6 +951,7 @@ async fn run_daemon(
                     }
                     IpcRequest::Quit => {
                         println!("[IPC]  quitting vaak...");
+                        sidecars.unload_idle();
                         let _ = cmd.reply.send(IpcMessage::Ok);
                         break Ok(());
                     }
@@ -1021,7 +1023,10 @@ async fn run_daemon(
                         // processes it in the dictation's own mode (the default mode if that
                         // mode no longer exists). Settings is the window in front, so the result
                         // is copied for the user to paste, not pasted.
-                        let orig_mode_id = history.get(&id).map(|r| r.mode.clone());
+                        let orig_record = history.get(&id).cloned();
+                        let orig_mode_id = orig_record.as_ref().map(|r| r.mode.clone());
+                        let orig_app = orig_record.as_ref().map(|r| r.app.clone());
+                        let orig_detail = orig_record.as_ref().and_then(|r| r.detail.clone());
                         match history.read_audio(&id) {
                             Ok(wav) => {
                                 let prime = dict.build_whisper_prompt(&[]);
@@ -1082,6 +1087,12 @@ async fn run_daemon(
                                             if run_llm && !t0.is_empty() {
                                                 let transform = is_transform_mode(m);
                                                 let is_shell = m.id == "shell-translate";
+                                                let mode_prompt =
+                                                    vaak_core::pipeline::effective_mode_system_prompt_for_replay(
+                                                        m,
+                                                        orig_app.as_deref(),
+                                                        orig_detail.as_deref(),
+                                                    );
                                                 match cfg.resolve_llm() {
                                                     ResolvedLlm::External {
                                                         id,
@@ -1095,7 +1106,7 @@ async fn run_daemon(
                                                                     &id,
                                                                     &provider,
                                                                     &model,
-                                                                    &m.prompt.system,
+                                                                    &mode_prompt,
                                                                     &dict.whisper_prime.terms,
                                                                     &t0,
                                                                     is_shell,
@@ -1107,7 +1118,7 @@ async fn run_daemon(
                                                                     &id,
                                                                     &provider,
                                                                     &model,
-                                                                    &m.prompt.system,
+                                                                    &mode_prompt,
                                                                     &dict.whisper_prime.terms,
                                                                     &t0,
                                                                 )
@@ -1137,7 +1148,7 @@ async fn run_daemon(
                                                         let res = if transform {
                                                             sidecars
                                                                 .transform_mode_checked(
-                                                                    &m.prompt.system,
+                                                                    &mode_prompt,
                                                                     &t0,
                                                                     is_shell,
                                                                 )
@@ -1145,7 +1156,7 @@ async fn run_daemon(
                                                         } else {
                                                             sidecars
                                                                 .cleanup_text_checked(
-                                                                    &m.prompt.system,
+                                                                    &mode_prompt,
                                                                     &dict.whisper_prime.terms,
                                                                     &t0,
                                                                 )
@@ -2313,6 +2324,15 @@ async fn run_daemon(
 }
 
 fn main() -> Result<()> {
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn")),
+        )
+        .with_ansi(false)
+        .with_writer(std::io::stderr)
+        .try_init();
+
     let args: Vec<String> = env::args().skip(1).collect();
     let root = config_root();
     if matches!(

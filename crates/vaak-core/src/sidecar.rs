@@ -536,7 +536,9 @@ impl SidecarManager {
         self.whisper_port = cfg.stt.port;
         self.llama_port = cfg.llm.port;
 
-        if cfg.stt.provider == "local" && !self.is_whisper_running() {
+        if matches!(cfg.resolve_stt(), crate::config::ResolvedStt::LocalSidecar)
+            && !self.is_whisper_running()
+        {
             let engine = cfg.stt.effective_local_engine();
             let model = config_root.join(&cfg.stt.local_model);
             match engine {

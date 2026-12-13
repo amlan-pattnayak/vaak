@@ -750,7 +750,6 @@ mod win {
         );
 
         let app_handle = app.handle();
-        let tray_quit = app.handle();
         let on_tray = Arc::new(on_tray);
         let tray_cb = Arc::clone(&on_tray);
         let tray_spec = TraySpec::new("dev.vaak.daemon", "vaak", make_tray_icon(TrayLamp::Ready))
@@ -771,8 +770,9 @@ mod win {
                 "pause" => tray_cb(TrayAction::TogglePause),
                 "replay" => tray_cb(TrayAction::ReplayLast),
                 "quit" => {
+                    // Let the daemon loop handle TrayAction::Quit so SidecarManager drops and
+                    // kills whisper-server / llama-server before rune_hud.quit() exits the UI loop.
                     tray_cb(TrayAction::Quit);
-                    tray_quit.quit();
                 }
                 _ => {}
             },

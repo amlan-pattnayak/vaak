@@ -4,8 +4,7 @@ The list of known problems and unfinished work in vaak. It stands in for an issu
 Each item has an ID that does not change. When an item is done, set its **Status** to `Done (PR #n)`
 rather than deleting it.
 
-File and line references were checked against commit `fea825d` (branch `fix/open-items`). Lines
-drift, so search for the named function when a line no longer fits.
+File and line references were originally recorded against commit `fea825d` and have drifted since PRs #9–#15 (status re-checked at `2d37ed2`). Search for the named symbol or function rather than relying on older line numbers.
 
 ## How items are rated
 
@@ -26,8 +25,8 @@ drift, so search for the named function when a line no longer fits.
   - **Developers:** people who dictate into WSL terminals and coding agents.
   - **Maintainers:** people who work on vaak's code.
 
-CI runs unit tests for `vaak-core`, `vaak-bridge-proto` and `vaak-win32` on Windows, and for
-`vaak-core`, `vaak-bridge-proto` and `vaak-bridge` on Linux. Nothing in `vaak-cli` (the daemon's
+CI runs unit tests for `vaak-core`, `vaak-bridge-proto`, `vaak-win32`, and `vaak-stt-onnx` on Windows, and for
+`vaak-core`, `vaak-bridge-proto` and `vaak-bridge` on Linux (across 5 CI jobs including Settings and Installer packaging). Nothing in `vaak-cli` (the daemon's
 `main.rs`) is tested. Every item that changes `main.rs` must be checked on Windows by hand.
 
 ## Summary
@@ -47,10 +46,10 @@ CI runs unit tests for `vaak-core`, `vaak-bridge-proto` and `vaak-win32` on Wind
 | [OI-11](#oi-11-tmux-inside-herdr-gets-no-mode) | tmux inside herdr gets no mode | WSL bridge | Medium | S–M | Open |
 | [OI-12](#oi-12-the-microphone-picker-does-nothing) | The microphone picker does nothing | Audio, Settings | Medium | S | Open |
 | [OI-13](#oi-13-open-the-microphone-only-while-dictating-does-nothing) | "Open the microphone only while dictating" does nothing | Audio, Settings | Medium | S | Open |
-| [OI-14](#oi-14-the-sounds-switch-does-nothing) | The Sounds switch does nothing | Daemon, Settings | Low | S | Open |
+| [OI-14](#oi-14-the-sounds-switch-does-nothing) | The Sounds switch does nothing | Daemon, Settings | Low | S | Done (PR #14) |
 | [OI-15](#oi-15-the-pills-screen-choice-does-nothing) | The pill's screen choice does nothing | HUD, Settings | Low–Medium | S | Open |
-| [OI-16](#oi-16-a-language-change-waits-for-a-speech-restart) | A language change waits for a speech restart | Daemon | Low | XS | Open |
-| [OI-17](#oi-17-the-models-page-always-says-ready) | The Models page always says Ready | Settings | Low | S | Open |
+| [OI-16](#oi-16-a-language-change-waits-for-a-speech-restart) | A language change waits for a speech restart | Daemon | Low | XS | Done (PR #11/#12) |
+| [OI-17](#oi-17-the-models-page-always-says-ready) | The Models page always says Ready | Settings | Low | S | Done (PR #12/#13) |
 | [OI-18](#oi-18-a-window-switch-just-after-ctrlc-reads-as-nothing-selected) | A window switch just after Ctrl+C reads as "nothing selected" | Paste | Low | XS | Open |
 | [OI-19](#oi-19-the-vad-range-note-repeats-on-every-recording) | The `[VAD]` range note repeats on every recording | Daemon | Low | XS | Open |
 | [OI-20](#oi-20-the-gdi-fallback-pill-ignores-the-pill-settings) | The GDI fallback pill ignores the pill settings | HUD | Low | S | Open |
@@ -454,18 +453,9 @@ keep.
 
 ### OI-14 The Sounds switch does nothing
 
-**Status:** Open · **Risk:** Low · **Work:** S (30–50 lines in `vaak-win32` and `main.rs`)
+**Status:** Done (PR #14) · **Risk:** Low · **Work:** S (30–50 lines in `vaak-win32` and `main.rs`)
 
-`general.sounds` is never read, and vaak has no code that plays a sound. The switch promises
-"a soft click when listening starts and stops" (`apps/vaak-settings/src/pages/Input.tsx:74-75`).
-
-**Fix:** play a short sound at record start and stop, or hide the switch.
-
-**Risk:** low. The sound must not delay the start of recording.
-
-**Value:**
-- **Users:** a cue that doesn't depend on seeing the pill, which helps when looking at another
-  screen or for low-vision users.
+Implemented synthesized non-blocking audio cues in `crates/vaak-win32/src/sound.rs` (`play_start`, `play_stop`, `play_cancel`) wired to `general.sounds` in `vaak-cli` and previewed from Settings → Input.
 
 ### OI-15 The pill's screen choice does nothing
 
@@ -486,38 +476,15 @@ monitor.
 
 ### OI-16 A language change waits for a speech restart
 
-**Status:** Open · **Risk:** Low · **Work:** XS
+**Status:** Done (PR #11/#12) · **Risk:** Low · **Work:** XS
 
-The language is passed to whisper-server only when it starts (`crates/vaak-core/src/sidecar.rs:164`).
-Local requests don't send it; only the Groq path does (`:539-540`). ReloadConfig restarts
-llama-server, not whisper-server. A change in Settings → Models therefore applies only after an
-idle unload, Restart speech or a daemon restart.
-
-**Fix:** send `language` with each local request, if this whisper-server build accepts it.
-Otherwise, restart whisper-server on reload when the language changed.
-
-**Risk:** low.
-
-**Value:**
-- **Users:** people who dictate in more than one language see the change at once.
+`ReloadConfig` now tracks `new_cfg.stt.language != cfg.stt.language` inside `speech_changed` and restarts the local speech sidecar immediately on reload (and ONNX/cloud STT send the language per request).
 
 ### OI-17 The Models page always says Ready
 
-**Status:** Open · **Risk:** Low · **Work:** S (30–50 lines)
+**Status:** Done (PR #12/#13) · **Risk:** Low · **Work:** S (30–50 lines)
 
-The Settings bridge hard-codes `state: "ready"` for the speech model and the clean-up model,
-without checking the files exist (`apps/vaak-settings/src/data/tauri.ts:417-439`).
-`downloadModel()` only refreshes the page (`:274-276`).
-
-So a user can turn on local clean-up with no model file. The daemon then only logs that
-llama-server failed to start.
-
-**Fix:**
-- add a Tauri command that checks the model files exist, and show the "missing" state the UI
-  already supports;
-- a real downloader is a separate, larger feature.
-
-**Risk:** Settings only.
+Settings now checks actual on-disk model presence (`is_local_stt_model_ready` / `cleanup_model_present`) and supports streaming one-click download and deletion for local Speech-to-Text and Clean-up models.
 
 **Value:**
 - **Users:** the page tells the truth about what is installed.

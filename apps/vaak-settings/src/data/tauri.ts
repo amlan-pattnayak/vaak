@@ -110,6 +110,7 @@ type RustMode = {
   never_auto_execute: boolean;
   match: { processes: string[]; tmux_commands: string[] };
   prompt: { system: string };
+  default_prompt?: string | null;
 };
 
 type RustDict = {
@@ -404,16 +405,18 @@ export function createTauriBridge(): Bridge {
         for (const t of m.match.tmux_commands) {
           rules.push({ kind: "pane", match: t, name: t, mode: m.id as ModeId });
         }
+        const custom = !["prose", "raw", "agent-light", "agent-structured", "shell-translate"].includes(m.id);
+        const defaultPrompt = m.default_prompt ?? null;
         return {
           id: m.id as ModeId,
           label: m.label,
-          custom: !["prose", "raw", "agent-light", "agent-structured", "shell-translate"].includes(m.id),
+          custom,
           summary: MODE_SUMMARIES[m.id] ?? `Custom mode (${m.label})`,
           tier: m.model_tier,
           neverEnter: m.never_auto_execute,
           instructions: m.prompt.system,
-          edited: false,
-          original: m.prompt.system,
+          edited: !custom && defaultPrompt !== null && m.prompt.system.trim() !== defaultPrompt.trim(),
+          original: defaultPrompt ?? m.prompt.system,
         };
       });
       return { defaultMode: cfg.general.default_mode as ModeId, rules, modes };
@@ -672,7 +675,8 @@ export function createTauriBridge(): Bridge {
 
     async setPrivacy(v: PrivacySettings) {
       const cfg = await loadConfig();
-      cfg.stt.provider = v.speech;
+      // Speech-to-text provider is configured on Models (and supports Sarvam, OpenAI,
+      // ElevenLabs, Groq, etc.), so Privacy only persists history retention limits.
       cfg.general.history_limit = v.keepText;
       cfg.general.audio_ring_buffer = v.keepAudio;
       await saveConfig(cfg);
@@ -760,6 +764,10 @@ export function createTauriBridge(): Bridge {
       };
     },
 
+    async logTail(lines = 200): Promise<string[]> {
+      return invoke<string[]>("get_log_tail", { maxLines: lines }).catch(() => []);
+    },
+
     async openFolder(path: string) {
       await invoke("open_folder", { path });
     },
@@ -818,21 +826,8 @@ export function createTauriBridge(): Bridge {
     },
 
     async resetSettings() {
-      const cfg = await loadConfig();
-      cfg.general.default_mode = "prose";
-      cfg.general.history_limit = 10;
-      cfg.general.audio_ring_buffer = 5;
-      cfg.general.idle_unload_minutes = 15;
-      cfg.general.sounds = false;
-      cfg.general.dictate_and_send = false;
-      cfg.hud.theme = "dark";
-      cfg.hud.position = "bottom";
-      cfg.hud.screen = "typing";
-      cfg.hud.show_app = true;
-      cfg.hud.show_mode = true;
-      cfg.llm.provider = "none";
-      cfg.stt.provider = "local";
-      await saveConfig(cfg);
+      await invoke("reset_settings");
+      notify();
     },
 
     onChange(cb: () => void): () => void {

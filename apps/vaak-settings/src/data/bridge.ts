@@ -616,6 +616,8 @@ export interface Bridge {
   setPill(v: PillSettings): Promise<void>;
   checks(): Promise<Check[]>;
   about(): Promise<About>;
+  /** Trailing redacted lines from daemon.log (never includes dictated text). */
+  logTail(lines?: number): Promise<string[]>;
   /** Opens a vaak folder (logs or config) in Windows File Explorer. */
   openFolder(path: string): Promise<void>;
   /** Opens an HTTPS URL in the default browser. */

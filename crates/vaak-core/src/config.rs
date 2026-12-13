@@ -459,6 +459,39 @@ pub fn ensure_default_workspace(root: &Path, has_nvidia_gpu: bool) -> Result<()>
     Ok(())
 }
 
+/// Returns the built-in default system prompt for a shipped mode ID (`prose`, `raw`,
+/// `agent-light`, `agent-structured`, `shell-translate`), or `None` for custom modes.
+pub fn default_mode_prompt(mode_id: &str) -> Option<String> {
+    for (_, body) in DEFAULT_MODES {
+        if let Ok(m) = toml::from_str::<ModeProfile>(body) {
+            if m.id == mode_id {
+                return Some(m.prompt.system);
+            }
+        }
+    }
+    None
+}
+
+/// Restores `modes/*.toml` (removing custom modes and resetting built-in modes) and
+/// `dictionary.toml` back to vaak's shipped defaults. Leaves models, API keys, and history intact.
+pub fn reset_default_modes_and_dictionary(root: &Path) -> Result<()> {
+    let modes_dir = root.join("modes");
+    fs::create_dir_all(&modes_dir)?;
+    if let Ok(entries) = fs::read_dir(&modes_dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.extension().and_then(|e| e.to_str()) == Some("toml") {
+                let _ = fs::remove_file(&p);
+            }
+        }
+    }
+    for (name, body) in DEFAULT_MODES {
+        write_atomic(&modes_dir.join(name), body)?;
+    }
+    write_atomic(&root.join("dictionary.toml"), DEFAULT_DICTIONARY_TOML)?;
+    Ok(())
+}
+
 /// Resolves a sidecar executable (`whisper-server.exe` / `llama-server.exe`), checking the
 /// configured relative path first and then scanning `<config_root>/<subdir>` up to 2 levels deep
 /// so upstream zip layout variations (e.g. `Release/` vs flat) always work.
@@ -965,6 +998,11 @@ fn write_atomic(path: &Path, content: &str) -> Result<()> {
 }
 
 impl VaakConfig {
+    /// Parses the embedded `defaults/config.toml` into a fresh default configuration.
+    pub fn from_embedded_defaults() -> Result<Self> {
+        toml::from_str(DEFAULT_CONFIG_TOML).context("embedded defaults/config.toml is invalid")
+    }
+
     pub fn load(path: &Path) -> Result<Self> {
         let raw = fs::read_to_string(path)
             .with_context(|| format!("failed to read config at {}", path.display()))?;

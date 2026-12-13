@@ -555,6 +555,10 @@ export function createMockBridge(s: Scenario): Bridge {
     onUpdateProgress: () => () => {},
     clearHistory: async () => { d.history = []; changed(); },
     deleteDictation: async (id) => { d.history = d.history.filter((x) => x.id !== id); changed(); },
+    logTail: async () => [
+      "[BOOT] vaak is LIVE (IPC pipe \\\\.\\pipe\\vaak-ipc ready)",
+      "[RAW]  (420ms) [redacted]",
+    ],
     resetSettings: async () => { const f = scenarioData("ok"); d.input = f.input; d.modes = f.modes; d.dictionary = f.dictionary; d.pill = f.pill; changed(); },
     onChange: (cb) => { subs.add(cb); return () => { subs.delete(cb); }; },
   };

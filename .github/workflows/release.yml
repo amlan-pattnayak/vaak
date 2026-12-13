@@ -110,13 +110,20 @@ jobs:
       - working-directory: apps/vaak-settings
         run: pnpm install --frozen-lockfile
       - working-directory: apps/vaak-settings
-        run: pnpm build
+        run: |
+          pnpm build
+          pnpm build:installer
       - working-directory: apps/vaak-settings/src-tauri
         run: cargo build --release --bin vaak-settings
       - uses: actions/upload-artifact@v4
         with:
           name: vaak-settings-windows-x64
           path: apps/vaak-settings/src-tauri/target/release/vaak-settings.exe
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vaak-installer-ui
+          path: apps/vaak-settings/dist-installer/
           if-no-files-found: error
 
   linux-bridge:
@@ -144,6 +151,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/vaak-installer/src-tauri
+          key: windows-installer
+          cache-on-failure: true
+
       - uses: actions/download-artifact@v4
         with:
           name: vaak-windows-x64
@@ -160,36 +175,43 @@ jobs:
         with:
           name: vaak-bridge-linux-x64
           path: dist-bridge
-
-      - name: Install NSIS
-        shell: pwsh
-        run: |
-          if (-not (Test-Path "C:\Program Files (x86)\NSIS\makensis.exe")) {
-            choco install nsis -y --no-progress
-          }
+      - uses: actions/download-artifact@v4
+        with:
+          name: vaak-installer-ui
+          path: apps/vaak-settings/dist-installer
 
       - name: Build installer, zip, and SHA256SUMS
         id: pkg
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path dist-release | Out-Null
+          New-Item -ItemType Directory -Force -Path dist-release, dist-payload | Out-Null
           $tag = if ("${{ inputs.tag }}" -ne "") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
           $ver = $tag.TrimStart("v")
           $isPre = if ($tag -match "alpha|beta|rc") { "true" } else { "false" }
           "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "prerelease=$isPre" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
 
-          $makensis = (Get-Command makensis -ErrorAction SilentlyContinue)?.Source
-          if (-not $makensis) { $makensis = "C:\Program Files (x86)\NSIS\makensis.exe" }
-          & $makensis `
-            "/DAPP_VERSION=$ver" `
-            "/DSTAGE_DIR=..\dist-bundle" `
-            "/DOUT_FILE=..\dist-release\vaak-setup-x64.exe" `
-            "installer\vaak.nsi"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
           Compress-Archive -Path "dist-bundle\*" -DestinationPath "dist-release\vaak-win-x64.zip" -Force
           Copy-Item "dist-bridge\vaak-bridge" "dist-release\vaak-bridge-linux-x64" -Force
+
+          Copy-Item "dist-release\vaak-win-x64.zip" "dist-payload\payload.zip" -Force
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip = [System.IO.Compression.ZipFile]::Open((Resolve-Path "dist-payload\payload.zip").Path, "Update")
+          try {
+            $bridgePath = (Resolve-Path "dist-bridge\vaak-bridge").Path
+            [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $bridgePath, "wsl/vaak-bridge", [System.IO.Compression.CompressionLevel]::Optimal) | Out-Null
+          } finally {
+            $zip.Dispose()
+          }
+
+          $env:VAAK_PAYLOAD_ZIP = (Resolve-Path "dist-payload\payload.zip").Path
+          $env:VAAK_VERSION = $ver
+          Push-Location apps/vaak-installer/src-tauri
+          cargo build --release --bin vaak-setup
+          $code = $LASTEXITCODE
+          Pop-Location
+          if ($code -ne 0) { exit $code }
+          Copy-Item "apps\vaak-installer\src-tauri\target\release\vaak-setup.exe" "dist-release\vaak-setup-x64.exe" -Force
 
           $hashes = Get-ChildItem "dist-release" -File | Sort-Object Name | ForEach-Object {
             $h = (Get-FileHash -Algorithm SHA256 -Path $_.FullName).Hash.ToLowerInvariant()
@@ -214,10 +236,8 @@ jobs:
 
             ### Option 1 — Windows Installer (easiest)
             1. Download **`vaak-setup-x64.exe`** below and run it *(if Windows SmartScreen appears on this unsigned alpha build, click **More info → Run anyway**)*.
-            2. Open **vaak** (Settings), go to **Models**, and click **Download** on a speech model (or add a cloud API key under **Providers & API keys**).
-               - **No NVIDIA GPU?** **NVIDIA Parakeet v3** (`CPU · ONNX`) runs fast right on your processor — no GPU needed.
-               - **Indian languages?** Try **AI4Bharat IndicConformer 600M** offline or **Sarvam AI** in the cloud.
-            3. Click **Start vaak** on **Home**, then hold **Right Alt** anywhere to dictate.
+            2. Click **Install vaak** — installs per-user with no admin privileges and optionally installs the WSL2 terminal bridge.
+            3. Click **Open vaak** to walk through the 2-step welcome: pick your speech model (auto-recommends Whisper on NVIDIA GPUs or fast offline CPU Parakeet on non-GPU laptops, plus IndicConformer for 22 Indian languages or cloud API keys), browse the quick tour while it downloads, and test your microphone.
 
             ### Option 2 — PowerShell one-liner (auto-installs WSL2 bridge too)
             ```powershell

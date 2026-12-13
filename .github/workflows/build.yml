@@ -159,9 +159,11 @@ jobs:
         working-directory: apps/vaak-settings
         run: pnpm install --frozen-lockfile
 
-      - name: Build frontend (dist/)
+      - name: Build frontend (dist/ + dist-installer/)
         working-directory: apps/vaak-settings
-        run: pnpm build
+        run: |
+          pnpm build
+          pnpm build:installer
 
       - name: Build vaak-settings.exe (Tauri v2 release)
         working-directory: apps/vaak-settings/src-tauri
@@ -174,12 +176,27 @@ jobs:
           path: apps/vaak-settings/src-tauri/target/release/vaak-settings.exe
           if-no-files-found: error
 
+      - name: Upload installer UI assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: vaak-installer-ui
+          path: apps/vaak-settings/dist-installer/
+          if-no-files-found: error
+
   windows-installer:
     name: Windows installer (vaak-setup-x64.exe + portable zip)
-    needs: [windows-daemon, windows-onnx-stt, windows-settings]
+    needs: [windows-daemon, windows-onnx-stt, windows-settings, linux-bridge]
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/vaak-installer/src-tauri
+          key: windows-installer
+          cache-on-failure: true
 
       - uses: actions/download-artifact@v4
         with:
@@ -196,27 +213,44 @@ jobs:
           name: vaak-settings-windows-x64
           path: dist-bundle
 
-      - name: Install NSIS
-        shell: pwsh
-        run: |
-          if (-not (Test-Path "C:\Program Files (x86)\NSIS\makensis.exe")) {
-            choco install nsis -y --no-progress
-          }
+      - uses: actions/download-artifact@v4
+        with:
+          name: vaak-bridge-linux-x64
+          path: dist-bridge
 
-      - name: Build NSIS installer and portable zip
+      - uses: actions/download-artifact@v4
+        with:
+          name: vaak-installer-ui
+          path: apps/vaak-settings/dist-installer
+
+      - name: Stage portable zip and embedded installer payload
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path dist-release | Out-Null
-          $ver = "0.1.0-alpha"
-          $makensis = (Get-Command makensis -ErrorAction SilentlyContinue)?.Source
-          if (-not $makensis) { $makensis = "C:\Program Files (x86)\NSIS\makensis.exe" }
-          & $makensis `
-            "/DAPP_VERSION=$ver" `
-            "/DSTAGE_DIR=..\dist-bundle" `
-            "/DOUT_FILE=..\dist-release\vaak-setup-x64.exe" `
-            "installer\vaak.nsi"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force -Path dist-release, dist-payload | Out-Null
           Compress-Archive -Path "dist-bundle\*" -DestinationPath "dist-release\vaak-win-x64.zip" -Force
+
+          Copy-Item "dist-release\vaak-win-x64.zip" "dist-payload\payload.zip" -Force
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip = [System.IO.Compression.ZipFile]::Open((Resolve-Path "dist-payload\payload.zip").Path, "Update")
+          try {
+            $bridgePath = (Resolve-Path "dist-bridge\vaak-bridge").Path
+            [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $bridgePath, "wsl/vaak-bridge", [System.IO.Compression.CompressionLevel]::Optimal) | Out-Null
+          } finally {
+            $zip.Dispose()
+          }
+          Get-ChildItem dist-payload
+
+      - name: Build Custom Tally Installer (vaak-setup-x64.exe)
+        shell: pwsh
+        run: |
+          $env:VAAK_PAYLOAD_ZIP = (Resolve-Path "dist-payload\payload.zip").Path
+          $env:VAAK_VERSION = "0.1.0-alpha.1"
+          Push-Location apps/vaak-installer/src-tauri
+          cargo build --release --bin vaak-setup
+          $code = $LASTEXITCODE
+          Pop-Location
+          if ($code -ne 0) { exit $code }
+          Copy-Item "apps\vaak-installer\src-tauri\target\release\vaak-setup.exe" "dist-release\vaak-setup-x64.exe" -Force
           Get-ChildItem dist-release
 
       - name: Upload Windows installer & portable zip

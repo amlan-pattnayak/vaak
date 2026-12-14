@@ -1521,11 +1521,14 @@ mod tests {
         let reloaded = VaakConfig::load(&cpu_root.join("config.toml")).unwrap();
         assert_eq!(reloaded.stt.language, "hi");
 
-        // GPU laptop defaults to Whisper large-v3 turbo
+        // GPU laptop defaults to Whisper large-v3 turbo on Windows, and bundled ONNX Parakeet on Linux
         let gpu_root = base.join("gpu");
         ensure_default_workspace(&gpu_root, true).expect("seed gpu workspace");
         let gpu_cfg = VaakConfig::load(&gpu_root.join("config.toml")).expect("load gpu config");
+        #[cfg(windows)]
         assert_eq!(gpu_cfg.stt.effective_local_engine(), LocalSttEngine::Whisper);
+        #[cfg(not(windows))]
+        assert_eq!(gpu_cfg.stt.effective_local_engine(), LocalSttEngine::Parakeet);
 
         let _ = fs::remove_dir_all(&base);
     }

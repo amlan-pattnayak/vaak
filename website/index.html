@@ -1431,7 +1431,7 @@ steps = [{ kind = "send_keys", keys = "k" }]</pre>
           <h3>Installer</h3>
           <p><code>vaak-setup-x64.exe</code></p>
         </div>
-        <div class="way-act"><a class="btn primary lg" href="https://github.com/amlan-pattnayak/vaak/releases"><svg class="ico" aria-hidden="true"><use href="#ph-windows-logo"/></svg>Download for Windows 11</a></div>
+        <div class="way-act"><a class="btn primary lg" href="/download/windows"><svg class="ico" aria-hidden="true"><use href="#ph-windows-logo"/></svg>Download for Windows 11</a></div>
       </div>
       <div class="way script" data-fixed="way-script">
         <span class="way-ic" aria-hidden="true"><svg class="ico"><use href="#ph-terminal-window"/></svg></span>
@@ -1459,7 +1459,7 @@ steps = [{ kind = "send_keys", keys = "k" }]</pre>
           <h3>Archive</h3>
           <p><code>vaak-linux-x64.tar.gz</code></p>
         </div>
-        <div class="way-act"><a class="btn primary lg" href="https://github.com/amlan-pattnayak/vaak/releases"><svg class="ico" aria-hidden="true"><use href="#ph-linux-logo"/></svg>Download for Linux</a></div>
+        <div class="way-act"><a class="btn primary lg" href="/download/linux"><svg class="ico" aria-hidden="true"><use href="#ph-linux-logo"/></svg>Download for Linux</a></div>
       </div>
       <div class="way script" data-fixed="way-shell">
         <span class="way-ic" aria-hidden="true"><svg class="ico"><use href="#ph-terminal-window"/></svg></span>
@@ -1496,7 +1496,7 @@ steps = [{ kind = "send_keys", keys = "k" }]</pre>
 <section class="closing" data-sky-k="dawn" aria-labelledby="close-h">
   <h2 id="close-h">Say it once. It lands where you’re looking.</h2>
   <div class="cta-row">
-    <a class="btn primary lg" href="#h-install"><span class="osi" aria-hidden="true"><svg class="ico" data-os="win"><use href="#ph-windows-logo"/></svg><svg class="ico" data-os="linux"><use href="#ph-linux-logo"/></svg></span><span class="osv"><span data-os="win">Download for Windows 11</span><span data-os="linux">Download for Linux</span></span></a>
+    <a class="btn primary lg" id="closing-download" href="/download/windows"><span class="osi" aria-hidden="true"><svg class="ico" data-os="win"><use href="#ph-windows-logo"/></svg><svg class="ico" data-os="linux"><use href="#ph-linux-logo"/></svg></span><span class="osv"><span data-os="win">Download for Windows 11</span><span data-os="linux">Download for Linux</span></span></a>
     <a class="btn lg" href="https://github.com/amlan-pattnayak/vaak"><svg class="ico" aria-hidden="true"><use href="#ph-github-logo"/></svg>View on GitHub</a>
   </div>
 </section>
@@ -1789,10 +1789,12 @@ steps = [{ kind = "send_keys", keys = "k" }]</pre>
      flips the root attribute, and CSS shows that OS's labels and panel (both share one cell, so nothing resizes). ── */
   const seg2 = $(".seg2"), osBtns = $$(".seg2 [data-pick]");
   const osItems = $$("#os-menu [data-os-pick]");
+  const closingDl = $("#closing-download");
   const setOS = (os) => {
     document.documentElement.dataset.os = os;
     osBtns.forEach((b, j) => { const on = b.dataset.pick === os; b.setAttribute("aria-pressed", String(on)); if (on) seg2.style.setProperty("--i", j); });
     osItems.forEach((b) => b.setAttribute("aria-checked", String(b.dataset.osPick === os)));
+    if (closingDl) closingDl.href = os === "linux" ? "/download/linux" : "/download/windows";
   };
 
   /* ── hero split Download (R12.2): the caret is a menu button for the same page-wide OS state ── */

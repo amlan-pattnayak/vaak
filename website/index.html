@@ -1,0 +1,1963 @@
+<!doctype html>
+<html lang="en" data-os="win" data-theme="studio">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>vaak · Private, offline speech-to-text for Windows 11</title>
+<meta name="theme-color" content="#0b0e15">
+<link rel="icon" type="image/svg+xml" href="./favicon.svg">
+<link rel="icon" type="image/png" sizes="32x32" href="./favicon-32.png">
+<link rel="apple-touch-icon" href="./apple-touch-icon.png">
+<meta name="description" content="Private, offline speech-to-text, voice editing and smart terminal commands for Windows 11. Hold Right Alt, speak, let go. MIT licensed.">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="vaak">
+<meta property="og:title" content="vaak · Private, offline speech-to-text for Windows 11">
+<meta property="og:description" content="Hold Right Alt, speak, let go. Private, offline speech-to-text, voice editing, 22 Indian languages, and terminal commands for Windows 11.">
+<meta property="og:image" content="./og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="vaak · Private, offline speech-to-text for Windows 11">
+<meta name="twitter:description" content="Hold Right Alt, speak, let go. Private, offline speech-to-text, voice editing, 22 Indian languages, and terminal commands.">
+<meta name="twitter:image" content="./og-image.png">
+<link rel="stylesheet" href="./styles/vaak.css">
+<link rel="stylesheet" href="./styles/r3.css">
+<link rel="stylesheet" href="./styles/features.css">
+<script>(function(d,u){d.classList.add('js');d.dataset.os=(/Linux|X11/.test(u)&&!/Android|CrOS/.test(u))?'linux':'win';var t;try{t=localStorage.getItem('vaak-theme');}catch(e){}d.dataset.theme=t==='horizon'?'horizon':'studio';})(document.documentElement,navigator.userAgent)</script>
+<style>
+/* ─────────────────────────────────────────────────────────────────────────────
+   Option F · On air — Tally × वाक्
+   A's broadcast console (tokens, strips, rack units, patch bay) at night, lifted by a
+   low indigo → teal horizon glow. B's headstroke becomes a lit metal rule across the
+   desk; B's hero motion is ported intact. Red / green / amber stay reserved for
+   live / level / cloud — the new hues are indigo and teal only.
+   Fixed-size rule: every box whose content changes has an explicit size and
+   data-fixed="name" (check with ?qa).
+   Round 3: the name is one line under the hero; languages are a subsection under the features index
+   ("What makes vaak different", eight channel strips); developers are a bento of fixed tiles.
+   ───────────────────────────────────────────────────────────────────────────── */
+:root {
+  color-scheme: dark;
+  /* surface & ink — blue-graphite night (A's ladder, shifted toward blue) */
+  --ground: #0b0e15;
+  --panel: #141823;
+  --panel-2: #181d29;
+  --raised: #232937;
+  --sunk: #080a10;
+  --edge: rgba(200,210,255,.075);
+  --edge-2: rgba(200,210,255,.13);
+  --ink-1: #eceef3;              /* primary */
+  --ink-2: #a9aebb;              /* secondary */
+  --ink-3: #878d9a;              /* tertiary, ≥4.5:1 on --panel */
+  --live: var(--vaak-live-dark);
+  --level: var(--vaak-level-dark);
+  --cloud: var(--vaak-cloud-dark);
+  /* the horizon — the only new hues; well clear of red, green, amber */
+  --indigo: #6a70e8;
+  --teal: #2fb3c4;
+  --fsb-thumb: rgba(150, 158, 236, .45); --fsb-thumb-hover: rgba(170, 178, 250, .78);   /* floating scrollbars */
+  --glow-indigo: rgba(92,98,226,.34);
+  --glow-teal: rgba(38,170,188,.24);
+  /* type */
+  --font-indic: "Nirmala UI", "Noto Sans", "Anek Devanagari", sans-serif;
+  --font-kn: "Noto Sans Kannada", "Nirmala UI", "Tunga", "Noto Sans", sans-serif;   /* R13: Kannada take */
+  --font-deva-display: "Tiro Devanagari Sanskrit", "Anek Devanagari", "Nirmala UI", serif;
+  --font-arab: "Segoe UI", "Noto Naskh Arabic", "Nirmala UI", serif;
+  --t-xs: 11px; --t-sm: 13.5px; --t-md: 16px; --t-lg: 18.5px; --t-xl: 22px;
+  --t-2xl: clamp(30px, 3.7vw, 48px);
+  --t-hero: clamp(36px, min(5.8vw, 7.2svh), 80px);
+  /* spacing (4px grid) */
+  --s-1: 4px; --s-2: 8px; --s-3: 12px; --s-4: 16px; --s-5: 20px; --s-6: 24px; --s-8: 32px;
+  --s-10: 40px; --s-12: 48px; --s-16: 64px; --s-24: 96px;
+  /* control sizes */
+  --c-sm: 32px; --c-md: 40px; --c-lg: 48px;
+  /* radius */
+  --r-sm: 6px; --r-md: 10px; --r-lg: 14px;
+  /* elevation: machined bevels that catch a little of the horizon */
+  --bevel: inset 0 1px 0 rgba(190,200,255,.06), inset 0 -1px 0 rgba(0,0,0,.5);
+  --e1: var(--bevel), 0 0 0 1px var(--edge);
+  --e2: var(--bevel), 0 0 0 1px var(--edge-2), 0 14px 32px -16px rgba(0,0,0,.8);
+  --e3: var(--bevel), 0 0 0 1px var(--edge-2), 0 44px 80px -36px rgba(0,0,0,.92), 0 12px 24px -12px rgba(0,0,0,.6);
+  --metal: linear-gradient(180deg, rgba(160,172,255,.035), rgba(255,255,255,0) 55%),
+           repeating-linear-gradient(90deg, rgba(255,255,255,.012) 0 1px, transparent 1px 3px);
+  /* motion */
+  --d-micro: 140ms; --d-state: 260ms; --d-sig: 520ms;
+  --wrap: 1240px;
+  /* R11 theme tokens: every surface colour below comes from here, so the Horizon theme can swap them all */
+  --btn-hover: #2b3242; --btn-primary-bg: var(--ink-1); --btn-primary-ink: #111214; --btn-primary-hover: #fff;
+  --ind-top: #2b3142; --ind-bot: #222735;
+  --sel: rgba(106,112,232,.35);
+}
+/* ── R11 theme: Horizon = option C's night sky (C's palette, its chapter skies, glass surfaces). F's layout and hero
+   stay F's; only colour, surface and the sky behind the page change. Picked in the header, kept in localStorage,
+   applied by the head script before first paint. ── */
+html[data-theme="horizon"] {
+  --ground: #060a17;
+  --panel: rgba(12, 19, 42, .62);
+  --panel-2: #101a36;
+  --raised: #16214a;
+  --sunk: rgba(5, 9, 20, .66);
+  --edge: rgba(196, 214, 245, .12);
+  --edge-2: rgba(196, 214, 245, .22);
+  --ink-1: #eef2f9; --ink-2: rgba(226, 233, 246, .74); --ink-3: rgba(208, 219, 240, .6);
+  --indigo: #5d6be0; --teal: #4fc0cc;
+  --glow-indigo: rgba(93, 107, 224, .30); --glow-teal: rgba(79, 192, 204, .22);
+  --fsb-thumb: rgba(158, 196, 230, .42); --fsb-thumb-hover: rgba(178, 214, 244, .72);
+  --bevel: inset 0 1px 0 rgba(255,255,255,.05), inset 0 -1px 0 rgba(0,0,0,.25);
+  --e1: 0 1px 0 rgba(255,255,255,.05) inset, 0 0 0 1px var(--edge);
+  --e2: 0 1px 0 rgba(255,255,255,.06) inset, 0 0 0 1px var(--edge-2), 0 14px 34px -14px rgba(0,0,0,.6);
+  --e3: 0 0 0 1px var(--edge-2), 0 40px 90px -30px rgba(0,0,0,.75), 0 0 120px -40px rgba(79,192,204,.35);
+  --metal: linear-gradient(180deg, rgba(196,214,245,.04), rgba(196,214,245,0) 55%);
+  --btn-hover: #1d2a58; --btn-primary-bg: #e6eef8; --btn-primary-ink: #0a1430; --btn-primary-hover: #fff;
+  --ind-top: #22305e; --ind-bot: #182349;
+  --sel: rgba(93,107,224,.38);
+}
+/* C's persistent sky: one layer per chapter, cross-fading as the chapter at the middle of the window changes */
+.sky { display: none; position: fixed; inset: 0; z-index: -1; pointer-events: none; }
+html[data-theme="horizon"] .sky { display: block; }
+.sky i { position: absolute; inset: 0; opacity: 0; transition: opacity 1400ms ease; }
+.sky i[data-k="night"]  { background: radial-gradient(120% 55% at 50% 104%, rgba(93,107,224,.24), transparent 62%), linear-gradient(#050914 0%, #091024 52%, #0f193a 100%); }
+.sky i[data-k="indigo"] { background: radial-gradient(110% 50% at 50% 105%, rgba(93,107,224,.38), transparent 60%), linear-gradient(#060a1b 0%, #0d1540 60%, #18235a 100%); }
+.sky i[data-k="deep"]   { background: radial-gradient(110% 45% at 50% 106%, rgba(110,150,220,.20), transparent 60%), linear-gradient(#060b19 0%, #0c1631 60%, #13224a 100%); }
+.sky i[data-k="dev"]    { background: radial-gradient(110% 40% at 50% 108%, rgba(79,192,204,.14), transparent 60%), linear-gradient(#04070f 0%, #080f1f 60%, #0d1830 100%); }
+.sky i[data-k="dawn1"]  { background: radial-gradient(120% 45% at 50% 108%, rgba(188,216,239,.22), transparent 60%), linear-gradient(#09122c 0%, #142650 60%, #1e3866 100%); }
+.sky i[data-k="dawn"]   { background: radial-gradient(130% 42% at 50% 110%, rgba(214,232,248,.30), transparent 62%), linear-gradient(#0c1836 0%, #1a3260 58%, #29507e 100%); }
+body:not([data-sky]) .sky i[data-k="night"],
+body[data-sky="night"]  .sky i[data-k="night"],
+body[data-sky="indigo"] .sky i[data-k="indigo"],
+body[data-sky="deep"]   .sky i[data-k="deep"],
+body[data-sky="dev"]    .sky i[data-k="dev"],
+body[data-sky="dawn1"]  .sky i[data-k="dawn1"],
+body[data-sky="dawn"]   .sky i[data-k="dawn"] { opacity: 1; }
+.sky b { position: absolute; left: 0; right: 0; bottom: 0; height: 1px; background: linear-gradient(90deg, transparent, rgba(188,216,239,.45) 30%, rgba(188,216,239,.45) 70%, transparent); }
+html[data-theme="horizon"] .band.tint-i::before, html[data-theme="horizon"] .band.tint-t::before { display: none; }   /* the sky carries the colour */
+html[data-theme="horizon"] #features .feat {
+  --vf-surface: #101a36; --vf-control: rgba(196, 214, 245, .06);
+  --vf-window: linear-gradient(180deg, rgba(20, 30, 62, .82), rgba(12, 19, 42, .86));
+  --vf-well: rgba(5, 9, 20, .55); --vf-term: rgba(4, 7, 16, .82);
+  --vf-sel: rgba(93, 107, 224, .38);
+}
+
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+/* R13 nav jumps: the sticky header is 60px + a 1px border; a link lands with its heading 32px clear of it, never
+   clipped and never touching. Links point at the section headings themselves. */
+:root { --header-h: 61px; }
+:target, [id^="h-"], main, section[id], .band[id], .langs[id] { scroll-margin-top: calc(var(--header-h) + 32px); }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+body {
+  margin: 0; background: var(--ground); color: var(--ink-1);
+  font: 400 var(--t-md)/1.55 var(--font-sans);
+  -webkit-font-smoothing: antialiased; overflow-x: hidden;
+}
+a { color: inherit; }
+p { text-wrap: pretty; }
+:focus-visible { outline: 2px solid var(--ink-1); outline-offset: 3px; border-radius: 4px; }
+::selection { background: var(--sel); }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.skip:focus { position: fixed; left: 12px; top: 12px; width: auto; height: auto; clip: auto; z-index: 60; padding: 10px 14px; background: var(--ink-1); color: #111214; border-radius: 6px; }
+.mono { font-family: var(--font-mono); }
+code { font-family: var(--font-mono); font-size: .92em; overflow-wrap: anywhere; }
+.ico { width: 16px; height: 16px; flex: none; fill: currentColor; }   /* Phosphor glyphs from shared/icons.js (filled paths) */
+
+/* ── Buttons ─────────────────────────────────────────────────────────────── */
+.btn {
+  display: inline-flex; align-items: center; gap: var(--s-2);
+  height: var(--c-md); padding: 0 var(--s-4); border: 0; border-radius: var(--r-sm);
+  font: 500 14px/1 var(--font-sans); color: var(--ink-1); text-decoration: none; cursor: pointer; white-space: nowrap;
+  background: var(--raised); box-shadow: var(--e1);
+  transition: background var(--d-micro) var(--ease-out), transform var(--d-micro) var(--ease-out);
+}
+.btn:hover { background: var(--btn-hover); }
+.btn:active { transform: translateY(1px); }
+.btn.primary { background: var(--btn-primary-bg); color: var(--btn-primary-ink); box-shadow: inset 0 -2px 0 rgba(0,0,0,.18), 0 0 0 1px rgba(255,255,255,.2); }
+.btn.primary:hover { background: var(--btn-primary-hover); }
+.btn.lg { height: var(--c-lg); padding: 0 var(--s-5); font-size: 15px; }
+.btn.sm { height: var(--c-sm); padding: 0 var(--s-3); font-size: 13px; }
+
+/* ── Header ──────────────────────────────────────────────────────────────── */
+.top { position: sticky; top: 0; z-index: 50; background: color-mix(in srgb, var(--ground) 84%, transparent); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); border-bottom: 1px solid var(--edge); }
+.top .in { max-width: var(--wrap); margin: 0 auto; padding: 0 var(--s-6); height: 60px; display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: var(--s-4); }
+.brand { display: inline-flex; align-items: center; height: var(--c-md); }
+.brand img:not(.appicon) { height: 21px; width: auto; display: block; }
+.nav { justify-self: end; display: flex; align-items: center; gap: clamp(var(--s-3), 1.6vw, var(--s-5)); white-space: nowrap; }
+.nav a.link { font-size: 14px; color: var(--ink-2); text-decoration: none; transition: color var(--d-micro); }
+.nav a.link:hover { color: var(--ink-1); }
+/* R11 theme switch: a slim segmented pair (Studio · Horizon), each with its swatch */
+.theme-sw { display: inline-flex; align-items: center; gap: 2px; height: 32px; padding: 3px 3px 3px 8px; border-radius: 9px; background: var(--sunk); box-shadow: inset 0 0 0 1px var(--edge); }
+.theme-sw .tsw-ic { width: 14px; height: 14px; margin-right: 4px; color: var(--ink-3); }
+.theme-sw button { display: inline-flex; align-items: center; gap: 7px; height: 26px; padding: 0 10px; border: 0; border-radius: 6px; background: none; cursor: pointer;
+  font: 500 12.5px/1 var(--font-sans); color: var(--ink-3); transition: color var(--d-micro), background var(--d-micro); }
+.theme-sw button:hover { color: var(--ink-1); }
+.theme-sw button[aria-pressed="true"] { color: var(--ink-1); background: var(--raised); box-shadow: var(--e1); }
+.theme-sw .sw { width: 12px; height: 12px; flex: none; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(255,255,255,.28); }
+.theme-sw .sw.studio { background: linear-gradient(135deg, #2f3545, #0b0e15); }
+.theme-sw .sw.horizon { background: linear-gradient(135deg, #3c6aa0, #0a1126); }
+/* R12.2 split Download: the main part and a narrow caret share one pill (one outer ring, a hairline between them);
+   the caret opens a small OS menu. Both labels sit in one cell, so the width never jumps. */
+.split { position: relative; display: inline-flex; border-radius: var(--r-sm); box-shadow: 0 0 0 1px rgba(255,255,255,.2); }
+.split .btn.primary { box-shadow: inset 0 -2px 0 rgba(0,0,0,.18); }
+.split .split-main { border-radius: var(--r-sm) 0 0 var(--r-sm); }
+.split .split-caret { width: 44px; padding: 0; justify-content: center; border-radius: 0 var(--r-sm) var(--r-sm) 0;
+  box-shadow: inset 1px 0 0 rgba(0,0,0,.16), inset 0 -2px 0 rgba(0,0,0,.18); }
+.split .split-caret .ico { width: 14px; height: 14px; transition: transform var(--d-micro) var(--ease-out); }
+.split .split-caret[aria-expanded="true"] .ico { transform: rotate(180deg); }
+.split .split-caret:focus-visible, .split .split-main:focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
+.os-menu { position: absolute; z-index: 40; top: calc(100% + 8px); right: 0; min-width: 220px; padding: 5px; display: grid; gap: 2px;
+  border-radius: var(--r-md); background: var(--raised); box-shadow: var(--e2); }
+.os-menu[hidden] { display: none; }
+.os-menu button { display: grid; grid-template-columns: 18px minmax(0, 1fr) 14px; align-items: center; gap: 10px; height: 38px; padding: 0 10px;
+  border: 0; border-radius: 7px; background: none; cursor: pointer; text-align: left; font: 500 14px/1 var(--font-sans); color: var(--ink-2); }
+.os-menu button .ico { width: 18px; height: 18px; }
+.os-menu button .ck { width: 14px; height: 14px; color: var(--teal); visibility: hidden; }
+.os-menu button[aria-checked="true"] { color: var(--ink-1); }
+.os-menu button[aria-checked="true"] .ck { visibility: visible; }
+.os-menu button:hover, .os-menu button:focus-visible { background: var(--btn-hover); color: var(--ink-1); outline: none; }
+.ico.rot-down { transform: rotate(90deg); }   /* Phosphor's arrows are symmetric: arrow-right turned a quarter is arrow-down */
+
+/* OS logo inside a Download button: both glyphs share one cell, the picked OS's shows */
+.osi { display: inline-grid; flex: none; }
+.osi > svg { grid-area: 1 / 1; }
+
+/* ── Hero: one idea — speak, and it lands ────────────────────────────────── */
+.opener { position: relative; isolation: isolate; overflow: hidden; }
+.opener::before {                     /* the horizon glow (Ghost) — low, wide, dim */
+  content: ""; position: absolute; z-index: -1; pointer-events: none;
+  left: -15%; right: -15%; bottom: -2px; height: 82%;
+  background:
+    radial-gradient(52% 64% at 36% 100%, var(--glow-indigo), transparent 72%),
+    radial-gradient(40% 54% at 70% 100%, var(--glow-teal), transparent 74%);
+}
+.opener::after {                      /* the horizon line itself */
+  content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 1px; pointer-events: none;
+  background: linear-gradient(90deg, transparent, rgba(122,128,240,.55) 28%, rgba(52,186,204,.5) 72%, transparent);
+}
+.hero {
+  max-width: var(--wrap); margin: 0 auto; padding: clamp(16px, 3.2svh, 48px) var(--s-6) clamp(14px, 2.2svh, 26px);
+  display: flex; flex-direction: column; justify-content: center;
+}
+/* R12: the hero sizes to its content (no full-screen min-height) and the first section starts close under it */
+.opener + .band > .sec { padding-top: clamp(28px, 4svh, 40px); }
+.hero-top { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--s-6) var(--s-10); align-items: end; }
+/* R12.1 the name: the wordmark, then a quick definition and how to say it, baseline to baseline. No Devanagari next to
+   the wordmark (brand rule); this is the page's one name line (R3.1). */
+.hero-brand { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; margin: 0 0 clamp(14px, 2.2svh, 24px); }
+.hero-brand .hero-wordmark { height: clamp(30px, 3.6svh, 38px); width: auto; display: block; flex: none; }
+.hero-brand .hero-say { font: 400 clamp(15px, 1.25vw, 17px)/1.3 var(--font-sans); color: var(--ink-3); letter-spacing: .005em; }
+h1 { font-size: var(--t-hero); line-height: .98; letter-spacing: -.042em; font-weight: 600; margin: 0; text-wrap: balance; }
+.lede { font-size: var(--t-lg); color: var(--ink-2); max-width: 34em; margin: clamp(var(--s-3), 2svh, var(--s-5)) 0 0; }
+.lede strong { color: var(--ink-1); font-weight: 500; }
+/* R13: the one-line definition of what vaak is, on its own line above the how */
+.lede .def { display: block; margin-bottom: 2px; font-weight: 600; letter-spacing: -.005em; }
+.lede .kbd { color: var(--ink-1); }
+.lede .short { display: none; }
+.cta-col { display: grid; gap: var(--s-3); justify-items: end; }
+.cta-row { display: flex; gap: var(--s-3); flex-wrap: wrap; justify-content: flex-end; }
+.fine { margin: 0; color: var(--ink-3); font-size: var(--t-sm); }
+
+/* the headstroke, as a lit metal rule across the desk (ported from B) */
+.hs { position: relative; margin: clamp(var(--s-4), 3.4svh, var(--s-10)) 0 0; padding: 0; }
+.hs-rule {
+  position: relative; height: 7px; border-radius: 4px;
+  background: linear-gradient(180deg, #e6e9f2 0%, #a2a8bc 32%, #4c5368 70%, #262a36 100%);
+  box-shadow: 0 1px 0 rgba(0,0,0,.6), 0 0 0 1px rgba(0,0,0,.45),
+              0 8px 26px -6px var(--glow-indigo), 0 14px 42px -10px var(--glow-teal);
+  transform-origin: left center;
+  animation: draw-rule 1.1s var(--ease-out) both .15s;
+  transition: box-shadow var(--d-sig) var(--ease-out);
+  overflow: hidden;
+}
+.hs-rule::after {                     /* a glint that runs along the metal while the mic is live */
+  content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 18%;
+  background: linear-gradient(90deg, transparent, rgba(255,255,255,.6), transparent); opacity: 0;
+}
+.hs.live .hs-rule {
+  box-shadow: 0 1px 0 rgba(0,0,0,.6), 0 0 0 1px rgba(0,0,0,.45),
+              0 10px 34px -4px rgba(112,118,242,.58), 0 18px 54px -8px rgba(44,182,200,.44);
+}
+.hs.live .hs-rule::after { animation: glint 2.4s var(--ease-out) infinite; }
+@keyframes glint { 0% { transform: translateX(-100%); opacity: 0; } 15% { opacity: .9; } 100% { transform: translateX(560%); opacity: 0; } }
+@keyframes draw-rule { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+
+.hs-hang {
+  height: clamp(116px, 19svh, 176px); /* fixed: two rows of hanging words; the box never grows */
+  display: flex; flex-wrap: wrap; align-items: flex-start; align-content: flex-start;
+  column-gap: clamp(14px, 2.2vw, 30px); row-gap: clamp(12px, 2.4svh, 26px);
+  padding-top: 16px;
+  position: relative;
+  transition: opacity var(--d-sig) var(--ease-out);
+}
+.hs-hang .w {
+  position: relative;
+  font-size: clamp(22px, min(3.2vw, 4.6svh), 44px);
+  line-height: 1.15;
+  color: var(--ink-1);
+  transform-origin: 50% calc(var(--th, 18px) * -1);
+  animation: hang var(--hang-dur, 1.25s) var(--ease-out) both;
+  white-space: nowrap;
+}
+.hs-hang .w::before {                 /* the thread back to the rule */
+  content: ""; position: absolute; left: 50%; width: 1px;
+  top: calc(var(--th, 18px) * -1); height: var(--th, 18px);
+  background: linear-gradient(180deg, rgba(200,208,240,.55), rgba(200,208,240,.22));
+}
+.hs-hang .w.latin { font-family: var(--font-brand); font-weight: 500; letter-spacing: -.01em; }
+.hs-hang .w.deva { font-family: var(--font-deva-display); }
+.hs-hang .w.indic { font-family: var(--font-indic); font-weight: 600; }
+.hs-hang .w.filler { color: var(--ink-3); font-style: italic; text-decoration: line-through; text-decoration-thickness: 2px; text-decoration-color: rgba(200,208,240,.5); }
+.hs-hang .w.drop { animation: drop .7s cubic-bezier(.5,0,.75,0) forwards; }
+/* R9 de-duplication: at "writing" each kept word leaves the rule and flies into the field (FLIP), so the sentence is
+   never readable in two places. The word's own glyphs vanish the instant its copy takes off from the same spot;
+   only its thread lingers a beat and fades. */
+.hs-hang .w.flown { color: transparent; text-decoration-color: transparent; }
+.hs-hang .w.flown::before { opacity: 0; transition: opacity .45s var(--ease-out) .1s; }
+@keyframes hang {
+  0%   { opacity: 0; transform: translateY(-26px) rotate(-8deg); }
+  40%  { opacity: 1; transform: translateY(0) rotate(5deg); }
+  62%  { transform: rotate(-2.6deg); }
+  80%  { transform: rotate(1.2deg); }
+  100% { opacity: 1; transform: rotate(0); }
+}
+@keyframes drop { to { opacity: 0; transform: translateY(80px) rotate(16deg); } }
+
+.hs-out { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; row-gap: clamp(var(--s-2), 1.6svh, var(--s-4)); margin-top: var(--s-2); }
+.hs-plate {
+  position: relative; z-index: 1; width: min(880px, 100%); height: clamp(84px, 11.5svh, 108px); overflow: hidden;
+  border-radius: var(--r-md); background: var(--sunk); text-align: center;
+  box-shadow: inset 0 0 0 1px var(--edge), inset 0 3px 14px rgba(0,0,0,.65), 0 1px 0 rgba(160,172,255,.05);
+  padding: 10px 22px; display: grid; grid-template-rows: minmax(0, 1fr); align-items: center;
+}
+.hs-settled {
+  margin: 0; overflow: hidden;
+  font-size: clamp(18px, 1.9vw, 25px); line-height: 1.35; letter-spacing: -.005em; color: var(--ink-1);
+}
+.hs-settled span { display: inline-block; white-space: pre; transform-origin: 0 0; }
+.hs-settled span.fade { opacity: 0; transform: translateY(-10px); animation: settle .5s var(--spring) forwards; animation-delay: var(--d, 0ms); }
+.hs-plate.flying, .hs-plate.flying .hs-settled { overflow: visible; }   /* words land from above the plate */
+.hs-settled[lang="en"] { font-family: var(--font-sans); font-weight: 500; }
+.hs-settled.deva { font-family: var(--font-deva-display); }
+.hs-settled.indic { font-family: var(--font-indic); font-weight: 600; }
+@keyframes settle { to { opacity: 1; transform: none; } }
+.hs-pillslot { width: 440px; max-width: 100%; height: 52px; display: flex; align-items: center; justify-content: center; overflow: visible; }
+
+.hs-foot {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: var(--s-4) var(--s-8);
+  margin-top: clamp(var(--s-3), 2svh, var(--s-5)); padding-top: clamp(var(--s-2), 1.6svh, var(--s-4)); border-top: 1px solid var(--edge);
+}
+/* OS variants (R10.3): both sit in one grid cell; the root's data-os shows one. The widest reserves the space. */
+.osv { display: inline-grid; }
+.osv > * { grid-area: 1 / 1; }
+html[data-os="win"] [data-os="linux"], html[data-os="linux"] [data-os="win"] { visibility: hidden; }
+/* stacked states: every caption sits in one grid cell, the tallest reserves the space */
+.stack { display: grid; }
+.stack > * { grid-area: 1 / 1; visibility: hidden; }
+.stack > .on { visibility: visible; }
+.hs-caption { margin: 0; font-size: var(--t-sm); color: var(--ink-2); line-height: 1.5; flex: 1 1 22rem; min-width: 0; }
+.hs-caption p { margin: 0; }
+.hs-caption b { font-weight: 500; color: var(--ink-1); }
+.hs-caption i { color: var(--ink-3); }
+.hs-tabs { display: flex; flex-wrap: wrap; gap: var(--s-1); align-items: center; }
+.hs-tab {
+  height: var(--c-sm); min-width: var(--c-sm); padding: 0 var(--s-3);
+  font: 500 15px/1 var(--font-indic); color: var(--ink-2);
+  background: transparent; border: 1px solid transparent; border-radius: var(--r-sm); cursor: pointer;
+  transition: background var(--d-micro) var(--ease-out), color var(--d-micro) var(--ease-out), border-color var(--d-micro);
+}
+.hs-tab[lang="en"] { font-family: var(--font-sans); font-size: 13.5px; }
+.hs-tab[lang="hi"] { font-family: var(--font-deva-display); font-size: 17px; }
+.hs-tab[lang="kn"], .hs-hang .w.indic[lang="kn"], .hs-settled.indic:lang(kn) { font-family: var(--font-kn); }
+.hs-tab:hover { color: var(--ink-1); background: rgba(200,210,255,.06); }
+.hs-tab[aria-pressed="true"] { color: var(--ink-1); border-color: var(--edge-2); background: var(--raised); box-shadow: var(--bevel); }
+/* pause / play: an icon-only round transport button, the app's own glyphs */
+.hs-pause {
+  width: var(--c-sm); height: var(--c-sm); margin-left: var(--s-2); flex: none; padding: 0; border: 0; border-radius: 50%; cursor: pointer;
+  display: inline-grid; place-items: center; color: var(--ink-1);
+  background-color: var(--raised); background-image: var(--metal); box-shadow: var(--bevel), 0 0 0 1px var(--edge-2);
+  transition: background-color var(--d-micro) var(--ease-out), transform var(--d-micro) var(--ease-out);
+}
+.hs-pause:hover { background-color: var(--btn-hover); }
+.hs-pause:active { transform: scale(.94); }
+.hs-pause .ico { width: 15px; height: 15px; }
+.hs-pause[hidden] { display: none; }
+
+/* ── Sections ────────────────────────────────────────────────────────────── */
+.band { position: relative; border-top: 1px solid var(--edge); }
+.band.tint-i::before, .band.tint-t::before {      /* a faint wash of the horizon at the top of a band */
+  content: ""; position: absolute; left: 0; right: 0; top: 0; height: 420px; pointer-events: none; z-index: -1;
+}
+.band.tint-i::before { background: radial-gradient(60% 100% at 25% 0%, rgba(92,98,226,.10), transparent 70%); }
+.band.tint-t::before { background: radial-gradient(60% 100% at 75% 0%, rgba(38,170,188,.09), transparent 70%); }
+main { position: relative; isolation: isolate; }
+.sec { max-width: var(--wrap); margin: 0 auto; padding: 56px var(--s-6); }   /* R9: ~40% tighter rhythm (was 96px) */
+.sec-h { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: var(--s-6) var(--s-10); align-items: end; margin-bottom: var(--s-10); }
+h2 { font-size: var(--t-2xl); line-height: 1.04; letter-spacing: -.034em; font-weight: 600; margin: 0; text-wrap: balance; }
+.sec-h p { color: var(--ink-2); margin: 0; max-width: 34em; }
+.sec-h p strong { color: var(--ink-1); font-weight: 500; }
+h3 { margin: 0; font-size: var(--t-lg); line-height: 1.25; letter-spacing: -.012em; font-weight: 600; }
+
+/* ── The name: one small line under the hero (COPY R3.1) ─────────────────── */
+
+/* ── What makes vaak different: the shared index + one stage (shared/features.css), themed as F's console ──
+   The index reads as a channel list and the stage as a monitor; behaviour lives in shared/features.js. */
+#features .feat {
+  --vf-ink-1: var(--ink-1); --vf-ink-2: var(--ink-2); --vf-ink-3: var(--ink-3);
+  --vf-line: var(--edge); --vf-line-2: var(--edge-2);
+  --vf-surface: var(--raised); --vf-control: rgba(200, 210, 255, .06);
+  --vf-window: var(--metal), var(--panel);
+  --vf-well: var(--sunk); --vf-term: var(--sunk);
+  --vf-accent: var(--teal); --vf-sel: rgba(106, 112, 232, .30);
+  --vf-shadow: var(--e3);
+  --vf-font: var(--font-sans); --vf-font-display: var(--font-sans); --vf-mono: var(--font-mono);
+  --vf-radius: var(--r-md); --vf-radius-lg: var(--r-lg);
+  --vf-stage-h: clamp(420px, 52svh, 480px);
+}
+
+
+/* ── Indian languages (R11): option C's subsection, ported. Heading and body left, the model credits right, the strip
+   below; no card around it. ── */
+.langs { margin-top: var(--s-16); display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: var(--s-4) var(--s-16); align-items: end; }
+.langs h3 { font: 600 clamp(28px, 2.9vw, 40px)/1.1 var(--font-brand); letter-spacing: -.02em; }
+.langs h3 span { color: var(--teal); }
+.langs .body { margin: var(--s-4) 0 0; color: var(--ink-2); font-size: 17px; max-width: 56ch; }
+.langs .credit { list-style: none; margin: 0; padding: var(--s-4) 0 0; border-top: 1px solid var(--edge); display: grid; gap: var(--s-3); }
+.langs .credit li { display: flex; align-items: center; gap: var(--s-3); font-size: var(--t-sm); color: var(--ink-3); }
+.langs .credit strong { color: var(--ink-1); font-weight: 600; }
+.langs .credit .ico { width: 18px; height: 18px; color: var(--teal); }
+.langs .credit .ico.cloud { color: var(--cloud); }
+#features .lang-strip { margin-top: var(--s-8); border-top: 1px solid var(--edge); border-bottom: 1px solid var(--edge);
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent); mask-image: linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent); }
+#features .lang-strip.is-static { -webkit-mask-image: none; mask-image: none; }
+.lang-strip bdi { font: 400 24px/1 var(--font-indic); color: var(--ink-1); }
+.lang-strip bdi.deva { font-family: var(--font-deva); }
+.lang-strip bdi[dir="rtl"] { font-family: var(--font-arab); }
+.lang-strip .lang-en { font: 500 11.5px/16px var(--font-mono); color: var(--ink-3); opacity: 1; letter-spacing: .03em; }
+
+/* ── developers: start ─────────────────────────────────────────────────────────────────────────────
+   Self-contained: every rule is scoped to .dv and every colour/surface comes from a --dv-* custom property, so this
+   block (CSS, the <div class="dv"> markup and the developers script) can be ported to another page verbatim and
+   re-themed by redefining the variables. Uses r3.css only for nothing: the grid is declared here.
+   Round 11 layout (12 columns, one clean rectangle):
+     desktop  term (7) · plugins (5) over two rows; then Built in Rust (6, two rows) · clean clipboard (3, two rows) ·
+              never (3) over fast (3)
+     ≤1180    term · plugins full width; Rust (4) · clipboard (2) over two rows; never | fast
+     ≤760     everything full width except never | fast · ≤640 one column, each tile a fixed height */
+.dv {
+  /* ink and lines */
+  --dv-ink-1: var(--ink-1); --dv-ink-2: var(--ink-2); --dv-ink-3: var(--ink-3);
+  --dv-line: rgba(196,214,245,.085); --dv-line-2: rgba(196,214,245,.22); --dv-line-hover: rgba(196,214,245,.15);
+  /* tiles */
+  --dv-tile-bg: linear-gradient(180deg, rgba(17,26,54,.60), rgba(9,14,31,.60));
+  --dv-tile-hi: rgba(255,255,255,.05);
+  --dv-tile-glow: rgba(79,192,204,.11);            /* a faint pool of light in each tile's corner; transparent to drop */
+  --dv-radius: 18px; --dv-radius-win: 10px;
+  /* accents (never the reserved red/green/amber) */
+  --dv-accent: var(--teal); --dv-accent-2: var(--indigo); --dv-on-accent: #061018;
+  --dv-pale: var(--sky); --dv-strong: var(--dawn); --dv-focus: var(--sky);
+  --dv-accent-wash: linear-gradient(180deg, rgba(79,192,204,.22), rgba(93,107,224,.16));
+  --dv-accent-ring: rgba(79,192,204,.45);
+  /* windows: Windows Terminal, the editor */
+  --dv-win: #0b0e16; --dv-win-bar: #151925; --dv-win-line: rgba(196,214,245,.14);
+  --dv-term-ink: #c9d2e6; --dv-term-dim: rgba(201,210,230,.5); --dv-path: #8fa2ff; --dv-agent: #b9c6ff;
+  --dv-cur-line: rgba(93,107,224,.14); --dv-cur-ink: #e7ecf8;
+  --dv-syn-kw: #b89cff; --dv-syn-fn: #8fd3ff; --dv-syn-ty: #9fe0e6; --dv-syn-st: #c5d9a8;
+  --dv-tmux-bg: #161d45; --dv-tmux-ink: #b8c3ea; --dv-nvim-bar: #141a2c; --dv-nvim-mode: #7f8cf0;
+  --dv-ed-bar: #1c2456; --dv-ed-ink: #c3cdf2;
+  --dv-well: rgba(4, 7, 16, .7); --dv-chip-bg: #0b1226;
+  /* the pill's own lamps: meaning only (live, level/done, cloud) */
+  --dv-live: var(--vaak-live-dark); --dv-level: var(--vaak-level-dark); --dv-cloud: var(--vaak-cloud-dark);
+  /* type and motion */
+  --dv-font: var(--font-sans); --dv-font-display: var(--font-brand); --dv-mono: var(--font-mono);
+  --dv-t: 280ms; --dv-t-micro: 160ms; --dv-rise: cubic-bezier(.16, .84, .24, 1);
+  display: grid; gap: 16px; font-family: var(--dv-font);
+}
+.dv .ic { width: 20px; height: 20px; flex: none; fill: currentColor; }
+.dv code { font: 500 .92em var(--dv-mono); color: var(--dv-pale); }
+.dv .swap { display: inline-grid; }
+.dv .swap > * { grid-area: 1 / 1; text-align: center; justify-self: center; transition: opacity var(--dv-t-micro); }
+.dv .swap > * + * { opacity: 0; }
+.dv .swap[data-on="true"] > :first-child { opacity: 0; }
+.dv .swap[data-on="true"] > * + * { opacity: 1; }
+
+/* R12: the spec bar (AI clean-up · License) is a grid item now, 9 columns wide, and Fast runs down beside it in the
+   right column (two rows), listing the local speech models above the speed stat. One rectangle, no holes. */
+.dv .bento { display: grid; gap: 16px; grid-template-columns: repeat(12, minmax(0, 1fr));
+  grid-template-rows: 232px 232px 228px 228px 246px;
+  grid-template-areas:
+    "term term term term term term term toml toml toml toml toml"
+    "term term term term term term term toml toml toml toml toml"
+    "rust rust rust rust rust rust clip clip clip never never never"
+    "rust rust rust rust rust rust clip clip clip fast fast fast"
+    "spec spec spec spec spec spec spec spec spec fast fast fast"; }
+.dv .t-term { grid-area: term; } .dv .t-toml { grid-area: toml; } .dv .t-rust { grid-area: rust; }
+.dv .t-clip { grid-area: clip; } .dv .t-never { grid-area: never; } .dv .t-fast { grid-area: fast; } .dv .specbar { grid-area: spec; }
+.dv .tile { position: relative; min-width: 0; min-height: 0; overflow: hidden; padding: 0; display: flex; flex-direction: column; isolation: isolate;
+  border-radius: var(--dv-radius); background: var(--dv-tile-bg);
+  box-shadow: inset 0 0 0 1px var(--dv-line), inset 0 1px 0 var(--dv-tile-hi); transition: box-shadow var(--dv-t); }
+.dv .tile:hover { box-shadow: inset 0 0 0 1px var(--dv-line-hover), inset 0 1px 0 var(--dv-tile-hi); }
+.dv .tile::after { content: ""; position: absolute; z-index: -1; right: -12%; bottom: -34%; width: 78%; height: 86%; pointer-events: none;
+  background: radial-gradient(closest-side, var(--dv-tile-glow), transparent); }
+.dv .t-head { flex: none; padding: 20px 24px 0; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px 16px; }
+.dv .t-head > p { grid-column: 1 / -1; margin: 0; color: var(--dv-ink-2); font-size: 14px; line-height: 1.5; }
+.dv .t-head h3 { margin: 0; font: 600 16px/1.3 var(--dv-font); color: var(--dv-ink-1); display: flex; align-items: center; gap: 8px; }
+.dv .t-head h3 .ic { width: 18px; height: 18px; color: var(--dv-accent); }
+.dv .said { flex: none; margin: 10px 24px 0; height: 20px; display: flex; align-items: center; gap: 7px; font-size: 13px; color: var(--dv-ink-3); font-style: italic; }
+.dv .said .ic { width: 13px; height: 13px; color: var(--dv-ink-3); }
+.dv .said + .win { margin-top: 10px; }
+
+/* a pill-like row whose app and mode chips change; each chip is a fixed-width stack of all its labels */
+.dv .mini { display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 6px 0 11px; border-radius: 999px; background: var(--dv-chip-bg);
+  box-shadow: 0 0 0 1px var(--dv-line-2) inset; width: max-content; max-width: 100%; }
+.dv .mini .lamp { width: 12px; height: 12px; border-radius: 50%; background: var(--dv-live); box-shadow: 0 0 0 3px color-mix(in srgb, var(--dv-live) 16%, transparent);
+  flex: none; transition: background var(--dv-t), box-shadow var(--dv-t); }
+.dv .mini .lamp.done { background: var(--dv-level); box-shadow: 0 0 0 3px color-mix(in srgb, var(--dv-level) 16%, transparent); }
+.dv .mini .cs { display: inline-grid; height: 24px; padding: 0 10px; border-radius: 999px; background: rgba(255,255,255,.05); box-shadow: 0 0 0 1px rgba(255,255,255,.12) inset;
+  font: 500 11.5px/24px var(--dv-mono); color: var(--dv-ink-1); }
+.dv .mini .cs > span { grid-area: 1 / 1; text-align: center; opacity: 0; transition: opacity var(--dv-t); white-space: nowrap; }
+.dv .mini .cs > span.on { opacity: 1; }
+
+/* a Windows 11 window: Mica-dark tab strip, rounded corners, caption buttons; it sits wholly inside the tile */
+.dv .win { position: relative; flex: 1 1 0; min-height: 0; margin: 14px 20px 20px; display: flex; flex-direction: column;
+  border-radius: var(--dv-radius-win); background: var(--dv-win); overflow: hidden;
+  box-shadow: inset 0 0 0 1px var(--dv-win-line), 0 18px 40px -24px rgba(0,0,0,.85); }
+.dv .wt-bar { flex: none; height: 32px; display: flex; align-items: flex-end; gap: 2px; padding-left: 8px; background: var(--dv-win-bar); overflow: hidden;
+  box-shadow: inset 0 -1px 0 rgba(196,214,245,.06); }
+.dv .win.sm .wt-bar { height: 28px; }
+.dv .wt-tab { height: 26px; min-width: 0; display: flex; align-items: center; gap: 7px; padding: 0 10px; border-radius: 7px 7px 0 0;
+  background: var(--dv-win); font: 400 11.5px/1 var(--dv-font); color: var(--dv-ink-1); white-space: nowrap; }
+.dv .win.sm .wt-tab { height: 23px; }
+.dv .wt-tab .ic { width: 13px; height: 13px; color: var(--dv-accent); }
+.dv .wt-tab .x { width: 10px; height: 10px; margin-left: 12px; color: var(--dv-ink-3); }
+.dv .wt-plus { height: 26px; width: 26px; display: grid; place-items: center; color: var(--dv-ink-3); font: 300 16px/1 var(--dv-font); }
+.dv .wt-plus + .wt-plus { width: 18px; }
+.dv .wt-plus .ic { width: 10px; height: 10px; }
+.dv .win.sm .wt-plus { height: 23px; }
+.dv .wt-caps { margin-left: auto; align-self: stretch; display: flex; }
+.dv .wt-caps i { width: 40px; display: grid; place-items: center; color: var(--dv-ink-2); }
+.dv .wt-caps i::before { content: ""; display: block; }
+.dv .wt-caps .mn::before { width: 10px; height: 1px; background: currentColor; }
+.dv .wt-caps .mx::before { width: 8px; height: 8px; border: 1px solid currentColor; border-radius: 2px; }
+.dv .wt-caps .ic { width: 11px; height: 11px; }
+
+/* terminal text */
+.dv .term { font: 400 11.5px/1.55 var(--dv-mono); color: var(--dv-term-ink); }
+.dv .term p { margin: 0; white-space: pre; overflow: hidden; text-overflow: clip; }
+.dv .term .dim { color: var(--dv-term-dim); }
+.dv .term .u { color: var(--dv-accent); font-weight: 600; }        /* user@host */
+.dv .term .d { color: var(--dv-path); font-weight: 600; }          /* path */
+.dv .blk { display: inline-block; width: .6em; height: 1.2em; vertical-align: -.25em; background: rgba(226,233,246,.9); animation: dv-blink 1.1s steps(1) infinite; }
+@keyframes dv-blink { 50% { opacity: 0; } }
+
+/* tmux: two panes left/right, the right one split; separators are the 1px gaps; the active pane's border is lit */
+.dv .tmux { flex: 1 1 0; min-height: 0; display: grid; grid-template-rows: minmax(0, 1fr) 20px; }
+.dv .tmux-panes { min-height: 0; display: grid; grid-template-columns: 54fr 46fr; grid-template-rows: 64fr 36fr; gap: 1px; background: var(--dv-win-line); }
+.dv .tp { position: relative; min-width: 0; min-height: 0; overflow: hidden; background: var(--dv-win); padding: 7px 10px; display: flex; flex-direction: column; }
+.dv .tp::after { content: ""; position: absolute; inset: 0; pointer-events: none; opacity: 0; transition: opacity var(--dv-t);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dv-accent) 85%, transparent), inset 0 0 26px -12px color-mix(in srgb, var(--dv-accent) 55%, transparent); }
+.dv .tp.on::after { opacity: 1; }
+.dv .tp:not(.on) .blk { visibility: hidden; }                  /* tmux shows the cursor in the active pane only */
+.dv .tp:not(.pasted) .paste { display: none; }                 /* a paste is instant: the words appear whole, on release */
+.dv .tp.claude { grid-row: 1 / 3; }
+.dv .tp.claude p { white-space: normal; }
+.dv .tp.claude b { font-weight: 500; color: var(--dv-agent); }
+.dv .cl-dot { color: var(--dv-accent); }
+.dv .cl-box { margin-top: auto; padding: 5px 9px; border-radius: 6px; box-shadow: inset 0 0 0 1px rgba(196,214,245,.3); white-space: normal; min-height: 3.3em; }
+.dv .cl-box .gt { color: var(--dv-ink-3); margin-right: .5em; }
+.dv .cl-hint { margin-top: 4px !important; padding-left: 10px; font-size: 10.5px; color: rgba(201,210,230,.42); }
+.dv .tp.nvim { padding: 0; }
+.dv .nv-code { flex: 1 1 0; min-height: 0; overflow: hidden; padding-top: 4px; }
+.dv .nv-code p { padding-right: 8px; }
+.dv .nv-code .n { display: inline-block; width: 3.2ch; padding-right: 1ch; text-align: right; color: rgba(201,210,230,.32); }
+.dv .nv-code .cur { background: var(--dv-cur-line); }
+.dv .nv-code .cur .n { color: var(--dv-cur-ink); }
+.dv .nv-code .tl { color: color-mix(in srgb, var(--dv-path) 42%, transparent); padding-left: .4ch; }
+.dv .kw { color: var(--dv-syn-kw); } .dv .fn { color: var(--dv-syn-fn); } .dv .ty { color: var(--dv-syn-ty); } .dv .st { color: var(--dv-syn-st); } .dv .pu { color: rgba(201,210,230,.55); }
+.dv .nv-status { flex: none; height: 18px; display: flex; align-items: center; gap: 8px; background: var(--dv-nvim-bar); font-size: 10.5px; color: var(--dv-ink-2); white-space: nowrap; overflow: hidden; }
+.dv .nv-status .m { align-self: stretch; display: grid; place-items: center; padding: 0 7px; background: var(--dv-nvim-mode); color: #0a0f22; font-weight: 700; letter-spacing: .04em; }
+.dv .nv-status .r { margin-left: auto; padding-right: 8px; color: var(--dv-ink-3); }
+.dv .tmux-status { display: flex; align-items: center; gap: 10px; padding-right: 8px; background: var(--dv-tmux-bg); color: var(--dv-tmux-ink); font: 500 10.5px/20px var(--dv-mono); white-space: nowrap; overflow: hidden; }
+.dv .tmux-status .s { padding: 0 8px; background: var(--dv-accent); color: var(--dv-on-accent); font-weight: 700; }
+.dv .tmux-status .w-on { color: #fff; }
+.dv .tmux-status .r { margin-left: auto; opacity: .7; }
+
+/* editor: tabs, breadcrumbs, gutter, current line, minimap and a status bar */
+.dv .ed-tabs { flex: none; height: 34px; display: flex; align-items: stretch; overflow: hidden; background: var(--dv-win-bar); box-shadow: inset 0 -1px 0 rgba(196,214,245,.07); }
+.dv .ed-tab { display: flex; align-items: center; gap: 7px; padding: 0 14px; font: 400 12px/1 var(--dv-font); color: var(--dv-ink-3); white-space: nowrap;
+  box-shadow: inset -1px 0 0 rgba(196,214,245,.06); }
+.dv .ed-tab .ic { width: 14px; height: 14px; color: color-mix(in srgb, var(--dv-syn-ty) 70%, transparent); }
+.dv .ed-tab.on { background: var(--dv-win); color: var(--dv-ink-1); box-shadow: inset 0 1px 0 var(--dv-accent-2), inset -1px 0 0 rgba(196,214,245,.06); }
+.dv .ed-tab .x { width: 10px; height: 10px; margin-left: 6px; color: var(--dv-ink-3); }
+.dv .ed-crumbs { flex: none; height: 24px; display: flex; align-items: center; gap: 5px; padding: 0 14px; font: 400 11.5px/1 var(--dv-font); color: var(--dv-ink-3); white-space: nowrap; overflow: hidden; }
+.dv .ed-crumbs .ic { width: 10px; height: 10px; opacity: .7; }
+.dv .ed-crumbs b { font-weight: 400; color: var(--dv-ink-2); }
+.dv .ed-body { flex: 1 1 0; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 54px; }
+.dv pre.ed-code { margin: 0; min-height: 0; overflow: auto; padding: 2px 0 12px; font: 400 12px/1.62 var(--dv-mono); color: var(--dv-term-ink); tab-size: 2; }
+.dv pre.ed-code:focus-visible { outline: 2px solid var(--dv-focus); outline-offset: -2px; border-radius: 0; }
+.dv .ed-code .l { display: block; padding-right: 16px; white-space: pre; }
+.dv .ed-code .l.cur { background: var(--dv-cur-line); box-shadow: inset 2px 0 0 color-mix(in srgb, var(--dv-path) 60%, transparent); }
+.dv .ed-code .n { display: inline-block; width: 5ch; padding-right: 2ch; text-align: right; color: rgba(201,210,230,.3); user-select: none; }
+.dv .ed-code .l.cur .n { color: var(--dv-cur-ink); }
+.dv .ed-code .h { color: var(--dv-path); } .dv .ed-code .k { color: var(--dv-syn-fn); } .dv .ed-code .s { color: var(--dv-syn-ty); }
+.dv .ed-code .v { color: var(--dv-syn-kw); } .dv .ed-code .c { color: rgba(201,210,230,.42); font-style: italic; }
+.dv .ed-map { position: relative; padding: 4px 8px 0 6px; overflow: hidden; box-shadow: inset 1px 0 0 rgba(196,214,245,.06); }
+.dv .ed-map i { display: block; height: 2px; margin-bottom: 1px; border-radius: 1px; background: rgba(159,196,240,.32); }
+.dv .ed-map i.h { background: color-mix(in srgb, var(--dv-path) 60%, transparent); } .dv .ed-map i.e { background: transparent; }
+.dv .ed-view { position: absolute; left: 0; right: 0; top: 4px; background: rgba(196,214,245,.07); box-shadow: inset 0 0 0 1px rgba(196,214,245,.08); pointer-events: none; }
+.dv .ed-status { flex: none; height: 22px; display: flex; align-items: center; gap: 14px; padding: 0 10px; background: var(--dv-ed-bar); color: var(--dv-ed-ink); font: 400 11px/1 var(--dv-font); white-space: nowrap; overflow: hidden; }
+.dv .ed-status span { display: inline-flex; align-items: center; gap: 5px; }
+.dv .ed-status .ic { width: 12px; height: 12px; }
+.dv .ed-status .r { margin-left: auto; }
+
+/* never auto-executes: a fresh prompt, the command typed and waiting */
+.dv .term.pad { flex: 1 1 0; min-height: 0; padding: 9px 12px; display: flex; flex-direction: column; gap: 2px; }
+.dv .prompt { display: flex; align-items: center; gap: 0; }
+.dv .prompt code { font: inherit; color: var(--dv-cur-ink); }
+.dv .icopy { margin-left: auto; flex: none; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 7px; display: grid; place-items: center; cursor: pointer;
+  color: var(--dv-ink-2); background: rgba(196,214,245,.06); box-shadow: inset 0 0 0 1px var(--dv-line-2); transition: color var(--dv-t-micro), background var(--dv-t-micro); }
+.dv .icopy:hover { color: var(--dv-ink-1); background: rgba(196,214,245,.12); }
+.dv .icopy:focus-visible { outline: 2px solid var(--dv-focus); outline-offset: 2px; }
+.dv .icopy .ic { width: 14px; height: 14px; }
+
+/* Built in Rust: the architecture in five labelled points (glyph · what · how), no terminal */
+.dv .arch { list-style: none; flex: 1 1 0; margin: 16px 24px 22px; padding: 0; display: flex; flex-direction: column; justify-content: space-between; gap: 10px; }
+.dv .arch li { display: grid; grid-template-columns: 20px minmax(0, 1fr); column-gap: 12px; }
+.dv .arch .ic { width: 18px; height: 18px; margin-top: 1px; color: var(--dv-accent); }
+.dv .arch b { display: block; font: 600 14px/20px var(--dv-font); color: var(--dv-ink-1); }
+.dv .arch span { display: block; font-size: 13.5px; line-height: 19px; color: var(--dv-ink-2); }
+.dv .arch code { font-size: 12.5px; }
+
+/* a clean clipboard: three states on one thread, lit in turn (your copy → vaak's paste, kept out of history → yours back) */
+.dv .cb { list-style: none; flex: 1 1 0; margin: 18px 24px 22px; padding: 0; display: grid; grid-template-rows: 1fr 1.35fr auto; }
+.dv .cb-step { position: relative; display: grid; grid-template-columns: 20px minmax(0, 1fr); column-gap: 12px; align-items: start; opacity: .42; transition: opacity var(--dv-t); }
+.dv .cb-step.on, .dv .cb.still .cb-step { opacity: 1; }
+.dv .cb-step:not(:last-child)::after { content: ""; position: absolute; left: 9.5px; top: 26px; bottom: 8px; width: 1px; background: var(--dv-line-2); }
+.dv .cb-step > .ic { width: 20px; height: 20px; color: var(--dv-accent); }
+.dv .cb-t { min-width: 0; }
+.dv .cb-t b { display: block; font: 600 14px/20px var(--dv-font); color: var(--dv-ink-1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dv .cb-t code { display: block; font-size: 12px; line-height: 18px; color: var(--dv-ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dv .cb-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.dv .cb-tags i { font-style: normal; display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px; border-radius: 999px;
+  font: 500 11.5px/1 var(--dv-font); color: var(--dv-ink-2); box-shadow: inset 0 0 0 1px var(--dv-line-2); white-space: nowrap; }
+.dv .cb-tags .ic { width: 12px; height: 12px; color: var(--dv-ink-3); }
+
+/* never / fast compact spacing so rows 3 & 4 stay tight without clipping */
+.dv .t-never .t-head, .dv .t-fast .t-head { padding: 18px 22px 0; }
+.dv .t-never .said { margin: 8px 22px 0; }
+.dv .t-never .win.sm { margin: 8px 18px 16px; }
+.dv .t-never .term.pad { padding: 8px 11px; justify-content: center; }
+
+/* fast: the local models (grouped by what they run on), then the one published speed figure */
+.dv .fast-body { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.dv .models { flex: none; margin: 14px 22px 0; display: grid; gap: 12px; align-content: start; }
+.dv .mg-h { margin: 0 0 6px; display: flex; align-items: center; gap: 6px; height: 16px; font: 500 11.5px/1 var(--dv-mono); color: var(--dv-ink-3); white-space: nowrap; }
+.dv .mg-h .ic { width: 13px; height: 13px; color: var(--dv-accent); }
+.dv .mg ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 5px; }
+.dv .mg li { display: grid; grid-template-rows: 17px 15px; padding-left: 19px; min-width: 0; }
+.dv .mg li b { font: 600 13px/17px var(--dv-font); color: var(--dv-ink-1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dv .mg li span { font-size: 12px; line-height: 15px; color: var(--dv-ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dv .speed { flex: none; margin-top: auto; padding: 6px 22px 18px; display: grid; gap: 4px; }
+.dv .speed b { font: 600 clamp(26px, 2.4vw, 32px)/1 var(--dv-font-display); letter-spacing: -.02em; color: var(--dv-strong); }
+.dv .speed span { font: 500 12px/16px var(--dv-font); color: var(--dv-ink-3); height: 32px; overflow: hidden; }
+.dv .range { position: relative; margin-top: 8px; height: 24px; }
+.dv .range::before { content: ""; position: absolute; left: 0; right: 0; top: 4px; height: 4px; border-radius: 2px; background: rgba(196,214,245,.1); }
+.dv .range i { position: absolute; top: 4px; height: 4px; border-radius: 2px; background: linear-gradient(90deg, var(--dv-accent), var(--dv-pale)); }
+.dv .range u { position: absolute; top: 12px; transform: translateX(-50%); text-decoration: none; font: 500 10px/1 var(--dv-mono); color: var(--dv-ink-3); white-space: nowrap; }
+.dv .range u:first-of-type { transform: none; } .dv .range u:last-of-type { transform: translateX(-100%); }
+
+/* the small facts: one spec bar of two (AI clean-up · License), each says what the thing IS, then shows it.
+   Rows are fixed (title · what it is · control · definition · footnote), so the columns line up and nothing resizes. */
+.dv .specbar { height: auto; min-height: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); border-radius: var(--dv-radius);
+  background: var(--dv-tile-bg); box-shadow: inset 0 0 0 1px var(--dv-line), inset 0 1px 0 var(--dv-tile-hi); overflow: hidden; }
+.dv .sb-col { --def-h: 38px; --foot-h: 36px; display: grid; grid-template-rows: 22px 36px 38px var(--def-h) var(--foot-h); gap: 10px; padding: 18px 24px; min-width: 0; }
+.dv .sb-col + .sb-col { box-shadow: inset 1px 0 0 var(--dv-line); }
+.dv .sb-col h3 { margin: 0; font: 600 15px/1.3 var(--dv-font); color: var(--dv-ink-1); display: flex; align-items: center; gap: 8px; }
+.dv .sb-col h3 .ic { width: 17px; height: 17px; color: var(--dv-accent); }
+.dv .sb-lead { margin: 0; font-size: 13.5px; line-height: 18px; color: var(--dv-ink-2); overflow: hidden; }
+.dv .sb-def { font-size: 13px; line-height: 19px; color: var(--dv-ink-1); align-self: center; }
+.dv .sb-def.stack { display: grid; }
+.dv .sb-def.stack > span { grid-area: 1 / 1; overflow: hidden; opacity: 0; transition: opacity var(--dv-t); }
+.dv .sb-def.stack > span.on { opacity: 1; }
+.dv .sb-foot { margin: 0; display: flex; align-items: flex-start; gap: 8px; font-size: 12.5px; line-height: 18px; color: var(--dv-ink-3); overflow: hidden; }
+.dv .sb-foot .ic { width: 14px; height: 14px; margin-top: 2px; color: var(--dv-accent); }
+.dv .seg3 { position: relative; align-self: center; justify-self: center; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); height: 36px; padding: 3px; max-width: 320px; width: 100%;
+  border-radius: 10px; background: var(--dv-well); box-shadow: 0 0 0 1px var(--dv-line-2) inset; }
+.dv .seg3 .seg-ind { position: absolute; top: 3px; left: 3px; height: calc(100% - 6px); width: calc((100% - 6px) / 3); border-radius: 7px;
+  background: linear-gradient(180deg, var(--ind-top), var(--ind-bot));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.07), 0 0 0 1px var(--edge-2), 0 3px 8px -3px rgba(0,0,0,.7);
+  transform: translateX(calc(var(--i, 0) * 100%)); transition: transform .38s var(--dv-rise); }
+.dv .seg3 button { position: relative; z-index: 1; border: 0; background: none; border-radius: 7px; color: var(--dv-ink-3); font: 500 13px/1 var(--dv-font);
+  cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 6px; transition: color var(--dv-t-micro); }
+.dv .seg3 button[aria-pressed="true"] { color: var(--dv-ink-1); }
+.dv .seg3 button:focus-visible { outline: 2px solid var(--dv-focus); outline-offset: 1px; }
+.dv .cloud-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--dv-cloud); }
+.dv .lic { align-self: center; justify-self: center; display: flex; align-items: center; gap: 10px; }
+.dv .lic-ic { width: 26px; height: 26px; color: var(--dv-ink-1); fill: currentColor; flex: none; }
+.dv .lic-t .lic-sub { font-weight: 500; color: var(--dv-ink-2); }
+.dv .lic-t { font: 600 16px/1.2 var(--dv-font-display); color: var(--dv-ink-1); }
+.dv .perm { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; justify-content: center; font-size: 12.5px; color: var(--dv-ink-2); }
+.dv .perm span { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px; border-radius: 999px; background: rgba(196,214,245,.045); box-shadow: inset 0 0 0 1px var(--dv-line); }
+.dv .perm .ic { width: 12px; height: 12px; color: var(--dv-accent); }
+.dv .sb-foot-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.dv .sb-note { font-size: 12.5px; color: var(--dv-ink-3); }
+.dv .sb-link { align-self: center; display: inline-flex; align-items: center; gap: 7px; height: 24px; font-size: 13px; font-weight: 500; color: var(--dv-ink-1); text-decoration: none; }
+.dv .sb-link:hover { color: var(--dv-pale); }
+.dv .sb-link:focus-visible { outline: 2px solid var(--dv-focus); outline-offset: 3px; border-radius: 4px; }
+.dv .sb-link .ic { width: 15px; height: 15px; }
+
+@media (max-width: 1180px) {
+  .dv .bento { grid-template-columns: repeat(6, minmax(0, 1fr)); grid-template-rows: 228px 228px 360px 228px 228px 340px 246px;
+    grid-template-areas: "term term term term term term" "term term term term term term" "toml toml toml toml toml toml"
+      "rust rust rust rust clip clip" "rust rust rust rust clip clip" "never never fast fast fast fast" "spec spec spec spec spec spec"; }
+  /* Fast is wide here: the models on the left, the speed figure on the right */
+  .dv .fast-body { flex-direction: row; align-items: stretch; }
+  .dv .models { flex: 1 1 0; min-width: 0; margin-bottom: 18px; }
+  .dv .speed { flex: 0 0 clamp(200px, 36%, 280px); margin-top: 0; align-self: flex-end; }
+}
+@media (max-width: 1040px) {
+  .dv .bento { grid-template-rows: 228px 228px 360px 228px 228px 340px 492px; }
+  .dv .specbar { height: auto; grid-template-columns: minmax(0, 1fr); grid-auto-rows: minmax(0, 1fr); }
+  .dv .sb-col + .sb-col { box-shadow: inset 0 1px 0 var(--dv-line); }
+}
+@media (max-width: 760px) {
+  .dv .bento { grid-template-rows: 228px 228px 360px 440px 360px 244px 340px 492px;
+    grid-template-areas: "term term term term term term" "term term term term term term" "toml toml toml toml toml toml"
+      "rust rust rust rust rust rust" "clip clip clip clip clip clip" "never never never never never never"
+      "fast fast fast fast fast fast" "spec spec spec spec spec spec"; }
+}
+@media (max-width: 640px) {
+  .dv .bento { grid-template-columns: minmax(0, 1fr); grid-template-rows: 480px 400px 600px 400px 250px 480px 680px;
+    grid-template-areas: "term" "toml" "rust" "clip" "never" "fast" "spec"; }
+  .dv .fast-body { flex-direction: column; }
+  .dv .models { flex: none; margin: 14px 20px 0; }
+  .dv .speed { flex: none; margin-top: auto; align-self: stretch; }
+  .dv .wt-caps i { width: 32px; }
+  .dv .t-head { grid-template-columns: minmax(0, 1fr); padding: 18px 20px 0; }
+  .dv .win { margin-left: 20px; margin-right: 20px; }
+  .dv .said { margin-inline: 20px; }
+  .dv .arch { margin-inline: 20px; }
+  .dv .cb { margin-inline: 20px; }
+  .dv .speed { padding-inline: 20px; }
+  .dv .tmux-panes { grid-template-columns: minmax(0, 1fr); grid-template-rows: 62fr 38fr; }
+  .dv .tp.claude { grid-row: auto; justify-content: flex-end; }   /* the newest lines stay, the oldest scroll off the top */
+  .dv .tp.nvim { display: none; }
+  .dv .ed-body { grid-template-columns: minmax(0, 1fr); }
+  .dv .ed-map { display: none; }
+  .dv .specbar { grid-auto-rows: minmax(0, 1fr); }
+  .dv .sb-col { --def-h: 60px; --foot-h: 54px; padding: 20px; grid-template-rows: 22px 60px minmax(0, 1fr) var(--def-h) var(--foot-h); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dv .blk { animation: none; }
+}
+/* ── developers: end ─────────────────────────────────────────────────────────────────────────────── */
+
+/* ── F's theming of the ported developer block (R11 phase 2). The block's own .dv defaults are option C's values;
+   Horizon keeps them (F's Horizon tokens equal C's), Studio maps them onto F's console tokens. F has no --sky / --dawn,
+   so those three are given here for both themes. The owner removed glows on F: the tile glow is transparent. ── */
+html[data-theme="horizon"] .dv {
+  --dv-pale: #bcd8ef; --dv-strong: #e6eef8; --dv-focus: #bcd8ef;
+  --dv-tile-glow: transparent;
+  --dv-font: var(--font-sans); --dv-font-display: var(--font-sans); --dv-mono: var(--font-mono);
+}
+html[data-theme="studio"] .dv {
+  --dv-ink-1: var(--ink-1); --dv-ink-2: var(--ink-2); --dv-ink-3: var(--ink-3);
+  --dv-line: var(--edge); --dv-line-2: var(--edge-2); --dv-line-hover: rgba(200,210,255,.11);
+  --dv-tile-bg: linear-gradient(180deg, rgba(160,172,255,.04), rgba(160,172,255,0) 46%), var(--panel);
+  --dv-tile-hi: rgba(190,200,255,.06); --dv-tile-glow: transparent;
+  --dv-accent: var(--teal); --dv-accent-2: var(--indigo); --dv-on-accent: #061018;
+  --dv-pale: #b9c3e6; --dv-strong: var(--ink-1); --dv-focus: var(--ink-1);
+  --dv-accent-wash: linear-gradient(180deg, rgba(47,179,196,.20), rgba(106,112,232,.14)); --dv-accent-ring: rgba(47,179,196,.45);
+  --dv-win: #0b0d13; --dv-win-bar: #1b1f2b; --dv-win-line: rgba(200,210,255,.11);
+  --dv-term-ink: #c9cede; --dv-term-dim: #8d93a0; --dv-path: #a5abff; --dv-agent: #c4c8f0;
+  --dv-cur-line: rgba(106,112,232,.16); --dv-cur-ink: var(--ink-1);
+  --dv-syn-kw: #a5abff; --dv-syn-fn: #8fd3ff; --dv-syn-ty: #86d4de; --dv-syn-st: #c5d9a8;
+  --dv-tmux-bg: #232847; --dv-tmux-ink: #c4c8f0; --dv-nvim-bar: #1b1f2b; --dv-nvim-mode: #6a70e8;
+  --dv-ed-bar: #232847; --dv-ed-ink: #c4c8f0;
+  --dv-well: var(--sunk); --dv-chip-bg: var(--sunk);
+  --dv-live: var(--vaak-live-dark); --dv-level: var(--vaak-level-dark); --dv-cloud: var(--vaak-cloud-dark);
+  --dv-font: var(--font-sans); --dv-font-display: var(--font-sans); --dv-mono: var(--font-mono);
+}
+/* keep F's page-wide rules out of the block: its stacks fade on opacity, and its code never breaks mid-token */
+.dv .stack > * { visibility: visible; }
+.dv code { overflow-wrap: normal; }
+
+/* ── One key (R11): option C's how-to-use, ported. Two columns of key rows on hairlines, one note under them. ── */
+.keys { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--s-16); }
+.key-row { display: grid; grid-template-columns: 230px 1fr; gap: var(--s-4); padding: var(--s-5) 0; border-top: 1px solid var(--edge); align-items: baseline; }
+.key-row .do { font-size: 15px; color: var(--ink-1); }
+.key-row .kbd { font-size: 13px; color: var(--ink-1); }
+.key-row p { margin: 0; color: var(--ink-2); font-size: 15px; }
+.keys-note { margin: var(--s-6) 0 0; font-size: var(--t-sm); color: var(--ink-3); }
+
+/* ── Control room: Settings screenshots (A) ──────────────────────────────── */
+/* Settings screens (R8.3 · R9): one slim segmented control on a sunk track, the app's own sidebar glyphs
+   (Home house · Models cpu · Modes magic-wand · Appearance palette); the lit glyph takes the teal. */
+.croom { display: grid; justify-items: center; gap: var(--s-5); }
+.seg4 { position: relative; height: 42px; display: grid; grid-template-columns: repeat(4, 136px); padding: 4px; border-radius: 12px;
+  background: var(--sunk); box-shadow: inset 0 0 0 1px var(--edge), inset 0 2px 8px rgba(0,0,0,.45), 0 1px 0 rgba(160,172,255,.05); }
+.seg4 button { position: relative; z-index: 1; display: inline-flex; align-items: center; justify-content: center; gap: 8px; border: 0; background: none; cursor: pointer;
+  border-radius: 8px; font: 500 13.5px/1 var(--font-sans); color: var(--ink-3); transition: color var(--d-micro); }
+.seg4 button .ico { width: 16px; height: 16px; transition: color var(--d-state); }
+.seg4 button:hover { color: var(--ink-1); }
+.seg4 button[aria-pressed="true"] { color: var(--ink-1); }
+.seg4 button[aria-pressed="true"] .ico { color: var(--teal); }
+.seg4 .seg-ind { position: absolute; top: 4px; bottom: 4px; left: 4px; width: 136px; border-radius: 8px;
+  background: linear-gradient(180deg, var(--ind-top), var(--ind-bot));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.07), 0 0 0 1px var(--edge-2), 0 6px 14px -6px rgba(0,0,0,.75);
+  transform: translateX(calc(var(--i, 0) * 100%)); transition: transform var(--d-state) var(--spring); }
+.screen { width: 100%; max-width: 1020px; border-radius: var(--r-md); background: #050608; padding: 10px; box-shadow: var(--e3), 0 30px 70px -40px rgba(92,98,226,.45); }
+.screen img { display: block; width: 100%; height: auto; aspect-ratio: 2040 / 1346; border-radius: 6px; background: #1b1e26; }
+.shot-cap { width: 100%; max-width: 1020px; height: 1.5em; text-align: center; color: var(--ink-2); font-size: 14.5px; }
+.shot-cap p { margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* ── Install (R10): an OS switch, then four steps on one straight hairline track ── */
+/* R11: the line sits just left of the OS switch, on one row whose bottom meets the title's bottom */
+.sec-h.inst { grid-template-columns: minmax(0, 1fr) auto; align-items: end; }
+.sec-side { display: flex; align-items: center; gap: var(--s-5); }
+.sec-h .sec-side p { white-space: nowrap; }
+.seg2 { position: relative; height: 40px; display: inline-grid; grid-template-columns: repeat(2, 128px); padding: 4px; border-radius: 11px;
+  background: var(--sunk); box-shadow: inset 0 0 0 1px var(--edge), inset 0 2px 8px rgba(0,0,0,.45), 0 1px 0 rgba(160,172,255,.05); }
+.seg2 button { position: relative; z-index: 1; display: inline-flex; align-items: center; justify-content: center; gap: 8px; border: 0; background: none; cursor: pointer;
+  border-radius: 8px; font: 500 13.5px/1 var(--font-sans); color: var(--ink-3); transition: color var(--d-micro); }
+.seg2 button .ico { width: 16px; height: 16px; }
+.seg2 button:hover, .seg2 button[aria-pressed="true"] { color: var(--ink-1); }
+.seg2 button[aria-pressed="true"] .ico { color: var(--teal); }
+.seg2 .seg-ind { position: absolute; top: 4px; bottom: 4px; left: 4px; width: calc((100% - 8px) / 2); border-radius: 8px;
+  background: linear-gradient(180deg, var(--ind-top), var(--ind-bot)); box-shadow: inset 0 1px 0 rgba(255,255,255,.07), 0 0 0 1px var(--edge-2), 0 6px 14px -6px rgba(0,0,0,.75);
+  transform: translateX(calc(var(--i, 0) * 100%)); transition: transform var(--d-state) var(--spring); }
+/* R11 stepper: four nodes spread edge to edge, so node 1's left edge meets the panel's left border and node 4's right
+   edge its right border; one straight track runs node centre to node centre and fills when the row is revealed.
+   Each step's text hangs off its node: first left-aligned, last right-aligned, the middle two centred. */
+.steps { --nd: 54px; position: relative; list-style: none; margin: 0; padding: 0; height: 144px; display: flex; justify-content: space-between; }
+.steps::before, .steps::after { content: ""; position: absolute; top: calc(var(--nd) / 2); left: calc(var(--nd) / 2); right: calc(var(--nd) / 2); height: 1px; pointer-events: none; }
+.steps::before { background: var(--edge-2); }
+.steps::after { background: color-mix(in srgb, var(--ink-1) 34%, transparent); transform-origin: 0 50%; }   /* R13: neutral, no gradient */
+html.js .steps::after { transform: scaleX(0); transition: transform 1.3s var(--ease-out) .35s; }
+html.js .steps.in::after { transform: none; }
+.stp { flex: none; width: var(--nd); height: 100%; }
+/* the text is placed against the whole track (the list is its containing block), so its width follows the node
+   spacing s = (100% - nd) / 3: a centred text may take at most (s + nd/2) / 1.5 before it would reach the first one */
+.stp-txt { position: absolute; top: calc(var(--nd) + 14px); width: min(250px, calc(((100% - var(--nd)) / 3 + var(--nd) / 2) / 1.5 - 12px)); display: grid; row-gap: 6px; }
+.stp:nth-child(1) .stp-txt { left: 0; }
+.stp:nth-child(2) .stp-txt { left: calc((100% - var(--nd)) / 3 + var(--nd) / 2); transform: translateX(-50%); text-align: center; }
+.stp:nth-child(3) .stp-txt { left: calc((100% - var(--nd)) * 2 / 3 + var(--nd) / 2); transform: translateX(-50%); text-align: center; }
+.stp:nth-child(4) .stp-txt { right: 0; text-align: right; }
+/* R13: the nodes wear the OS switch's own treatment (its picked segment): the same neutral surface, the same 1px
+   hairline, the same inner top highlight and soft drop. No tinted ring, no halo; the glyph in full ink. */
+.stp-n { position: relative; z-index: 1; width: var(--nd); height: var(--nd); border-radius: 50%; display: grid; place-items: center;
+  color: var(--ink-1);
+  background: linear-gradient(180deg, var(--ind-top), var(--ind-bot));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.07), 0 0 0 1px var(--edge-2), 0 6px 14px -6px rgba(0,0,0,.75); }
+.stp-n .ico { width: 24px; height: 24px; }
+.stp h3 { display: flex; align-items: baseline; gap: var(--s-2); font-size: 16px; white-space: nowrap; }
+.stp:nth-child(4) h3 { justify-content: flex-end; }
+.stp:nth-child(2) h3, .stp:nth-child(3) h3 { justify-content: center; }
+.stp h3 i { font: 500 12px/1 var(--font-mono); font-style: normal; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.stp p { margin: 0; color: var(--ink-2); font-size: 14px; line-height: 1.45; }
+.stp p.osv { display: grid; }
+.os-panel { grid-area: 1 / 1; min-width: 0; }
+/* two equal ways in — full-width rows of the same fixed height */
+.ways { display: grid; margin-top: var(--s-8); border-radius: var(--r-lg); background-color: var(--panel); background-image: var(--metal); box-shadow: var(--e2); overflow: hidden; }
+.way { height: 152px; display: grid; grid-template-columns: 46px minmax(0, 1fr) auto; column-gap: var(--s-6); row-gap: var(--s-4); align-items: center; align-content: center; padding: 0 var(--s-6); }
+.way.script { grid-template-columns: 46px minmax(0, 1fr); }
+.way.script .way-act { grid-column: 2; }      /* the command gets the row's full width: one line on desktop */
+.way + .way { border-top: 1px solid var(--edge); }
+.way-ic { width: 46px; height: 46px; display: grid; place-items: center; color: var(--ink-2); }   /* R11: a plain glyph, no tile */
+.way-ic .ico { width: 24px; height: 24px; }
+.way-txt { display: grid; gap: 4px; min-width: 0; }
+.way-txt h3 { font-size: 17px; }
+.way-txt p { margin: 0; color: var(--ink-2); font-size: 14.5px; }
+.way-act { display: flex; justify-content: flex-end; min-width: 0; }
+.way-act .cmd { width: 100%; }
+/* what it installs (R8.1): the panel's third row — same grid as Installer and PowerShell, four equal manifest cells */
+.way.manifest { height: 132px; grid-template-columns: 46px 180px minmax(0, 1fr); background: rgba(8,10,16,.35); }
+.mf { margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--s-4); }
+.mf li { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: var(--s-3); align-items: center; min-width: 0; }
+.mf .mf-g { width: 22px; height: 22px; color: var(--teal); }   /* R11: plain glyphs, no tiles (no card inside a card) */
+.mf-t { display: grid; gap: 4px; min-width: 0; }
+.mf-t b { display: flex; align-items: center; gap: 6px; font-weight: 600; font-size: 14px; color: var(--ink-1); white-space: nowrap; }
+.mf-t code { font-size: 11.5px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.opt { font: 500 10px/1 var(--font-mono); font-style: normal; letter-spacing: .04em; padding: 3px 6px; border-radius: 99px; color: var(--ink-2); box-shadow: inset 0 0 0 1px var(--edge-2); }
+.inst-foot { margin-top: var(--s-5); display: flex; justify-content: space-between; align-items: center; gap: var(--s-4); flex-wrap: wrap; }
+.upd { margin: 0; display: inline-flex; align-items: center; gap: 8px; color: var(--ink-3); font-size: var(--t-sm); }
+.upd .ico { width: 15px; height: 15px; color: var(--ink-2); }
+.req-chips { display: flex; flex-wrap: wrap; gap: var(--s-2); }
+.inst-foot .osv { display: grid; }
+.req-chips .ico { width: 13px; height: 13px; color: var(--ink-3); }
+.req-chips span { height: 28px; display: inline-flex; align-items: center; gap: 6px; padding: 0 12px; border-radius: 999px; font: 500 12.5px/1 var(--font-mono); color: var(--ink-2); box-shadow: inset 0 0 0 1px var(--edge-2); }
+.cmd { display: grid; grid-template-columns: minmax(0, 1fr) 96px; gap: var(--s-2); align-items: center; background: var(--sunk); border-radius: var(--r-sm); box-shadow: inset 0 0 0 1px var(--edge); padding: 6px 6px 6px var(--s-3); }
+.cmd code { font-size: 12.5px; color: var(--ink-1); white-space: pre-wrap; overflow-wrap: anywhere; display: block; padding: 6px 0; }
+/* Every command is shown whole (never scrolls, never truncates) and carries a fixed-size copy button. */
+.copy { width: 96px; justify-content: center; }
+.copy .ok { display: none; color: var(--level); }
+.copy.done .ok { display: block; }
+.copy.done .cp { display: none; }
+.copy > span { display: grid; } .copy > span > i { grid-area: 1 / 1; font-style: normal; } .copy > span > i + i { visibility: hidden; }
+.copy.done > span > i { visibility: hidden; } .copy.done > span > i + i { visibility: visible; }
+
+/* ── Closing + footer (R11): option C's, ported. A centred last line and two buttons; one quiet footer row. ── */
+.closing { max-width: var(--wrap); margin: 0 auto; text-align: center; padding: var(--s-24) var(--s-6) var(--s-16); }
+.closing h2 { margin-inline: auto; max-width: 16ch; }
+.closing .cta-row { margin-top: var(--s-10); justify-content: center; }
+footer { border-top: 1px solid var(--edge); font-size: var(--t-sm); color: var(--ink-3); }
+/* R13: one shared baseline. The wordmark's own baseline is its bottom edge (the SVG's letters sit on y=0, 98% down),
+   so baseline alignment puts its letters, the line and the links on exactly the same line. */
+.foot { max-width: var(--wrap); margin: 0 auto; padding: var(--s-10) var(--s-6) var(--s-12); display: flex; align-items: baseline; gap: var(--s-2) var(--s-6); flex-wrap: wrap; line-height: 1.5; }
+.foot img { height: 18px; width: auto; display: block; }
+.foot nav { margin-left: auto; display: flex; align-items: baseline; gap: var(--s-5); }
+.foot a { text-decoration: none; color: var(--ink-2); }
+.foot a:hover { color: var(--ink-1); }
+
+/* reveal */
+html.js .reveal { opacity: 0; transform: translateY(16px); transition: opacity .7s var(--ease-out), transform .7s var(--spring); }
+html.js .reveal.in { opacity: 1; transform: none; }
+/* blocks that hold a nav target (section headings, the languages heading) fade without the 16px rise: the browser
+   measures an anchor jump from where the block is drawn, so a lowered heading would land 16px short of its margin */
+html.js .sec-h.reveal, html.js .langs.reveal { transform: none; }
+
+/* ── Responsive ──────────────────────────────────────────────────────────── */
+.seg4 .seg-ind { width: calc((100% - 8px) / 4); }   /* the indicator is one segment wide at every width */
+@media (max-width: 1100px) {
+  .steps { height: 166px; }
+  .sec-h .sec-side p { white-space: normal; max-width: 15em; text-align: right; }
+  .way.manifest { height: 236px; grid-template-columns: 46px minmax(0, 1fr); row-gap: var(--s-4); }
+  .way.manifest .mf { grid-column: 1 / -1; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .langs { grid-template-columns: minmax(0, 1fr); gap: var(--s-4); }
+}
+@media (max-width: 900px) {
+  .hero-top { grid-template-columns: minmax(0, 1fr); }
+  .cta-col { justify-items: start; }
+  .cta-row { justify-content: flex-start; }
+  .hs-hang { height: 220px; }
+  .keys { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 860px) {
+  .nav a.link { display: none; }
+  .sec-h, .sec-h.inst { grid-template-columns: minmax(0, 1fr); }
+  .sec-h.inst { align-items: start; }
+  .sec-h .sec-side p { max-width: none; text-align: left; }
+  .theme-sw .tl { display: none; }
+  .theme-sw button { padding: 0 7px; }
+  .way { height: 196px; grid-template-columns: 46px minmax(0, 1fr); row-gap: var(--s-3); padding: 0 var(--s-5); }
+  .way-act, .way.script .way-act { grid-column: 1 / -1; justify-content: flex-start; }
+  /* the steps stack; the track turns vertical and runs between the nodes */
+  .steps { height: auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-4); }
+  .steps::before, .steps::after { top: calc(var(--nd) / 2); bottom: calc(78px - var(--nd) / 2); left: calc(var(--nd) / 2); right: auto; width: 1px; height: auto; }
+  .steps::after { transform-origin: 50% 0; }
+  html.js .steps::after { transform: scaleY(0); }
+  .stp { width: auto; height: 78px; display: grid; grid-template-columns: var(--nd) minmax(0, 1fr); column-gap: var(--s-4); align-items: start; }
+  .stp:nth-child(n) .stp-txt { padding-top: 6px; }
+  .stp:nth-child(n) .stp-txt { position: static; width: auto; transform: none; text-align: left; row-gap: 2px; }
+  .stp:nth-child(n) h3 { justify-content: flex-start; }
+}
+@media (max-width: 620px) {
+  /* hero: one screen on a phone. Shorter lede, one CTA, two rows of hanging words, a shorter take (JS), no caption */
+  .top .in { padding: 0 var(--s-4); }
+  .nav .btn { height: var(--c-sm); padding: 0 var(--s-3); font-size: 13px; }
+  .hero { padding: var(--s-4) var(--s-4) var(--s-4); }
+  .opener + .band > .sec { padding-top: var(--s-6); }
+  h1 { font-size: clamp(32px, 9.4vw, 40px); }
+  .lede { font-size: 16px; margin-top: var(--s-2); }
+  .lede .long { display: none; } .lede .short { display: inline; }
+  .hero-top { gap: var(--s-4); }
+  .cta-col { gap: var(--s-2); justify-items: stretch; }
+  .cta-row > .btn:not(.primary) { display: none; }
+  .cta-row .btn.primary { width: 100%; justify-content: center; }
+  .cta-row .split { width: 100%; }
+  .cta-row .split .split-main { width: auto; flex: 1 1 auto; }
+  .cta-row .split .btn.primary.split-caret { width: 52px; flex: none; }
+  .fine { font-size: 12px; }
+  .fine .os-fine { display: none; }
+  .hs { margin-top: var(--s-4); }
+  .hs-hang { height: 132px; padding-top: 14px; column-gap: 12px; row-gap: 16px; }
+  .hs-hang .w { font-size: 20px; }
+  .hs-out { row-gap: var(--s-1); }
+  .hs-plate { height: 88px; padding: 8px 14px; }
+  .hs-settled { font-size: 17px; }
+  .hs-pillslot { height: 44px; }
+  .hs-pillslot > div { transform: scale(.8); transform-origin: 50% 50%; }
+  .hs-caption { display: none; }
+  .hs-foot { margin-top: var(--s-2); padding-top: var(--s-2); justify-content: center; }
+  .hs-tabs { justify-content: center; gap: 2px; }
+  .hs-tab { padding: 0 7px; min-width: 0; font-size: 14px; }
+  .hs-tab[lang="en"] { font-size: 12.5px; }
+  .hs-tab[lang="hi"] { font-size: 15.5px; }
+  .hs-pause { margin-left: var(--s-1); }
+  .hero-brand .hero-wordmark { height: 28px; }
+  .hero-brand .hero-say { font-size: 14px; }
+  /* sections */
+  .sec { padding: var(--s-10) var(--s-4); }
+  .sec-h { margin-bottom: var(--s-6); }
+  .lang-strip { --item-w: 118px; }
+  /* one key */
+  .key-row { grid-template-columns: minmax(0, 1fr); gap: var(--s-2); }
+  /* settings: the switch spans the width, labels only */
+  .seg4 { width: 100%; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .seg4 button { font-size: 12px; gap: 5px; }
+  .seg4 button .ico { width: 14px; height: 14px; }
+  .shot-cap { height: 3em; }
+  .shot-cap p { white-space: normal; }
+  .screen { padding: 6px; }
+  /* install */
+  .seg2 { grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; }
+  .sec-side { display: grid; justify-items: stretch; gap: var(--s-3); }
+  .sec-h .sec-side p { white-space: normal; }
+  .way { height: 236px; }
+  .way.manifest { height: 340px; padding: 0 var(--s-5); }
+  .way.manifest .mf { grid-template-columns: minmax(0, 1fr); }
+  .cmd { grid-template-columns: minmax(0, 1fr) 40px; }
+  .cmd .copy { width: 40px; padding: 0; }
+  .cmd .copy > span { display: none; }
+  .foot { flex-direction: column; align-items: flex-start; gap: var(--s-3); }   /* phones: wordmark, line, links stacked on one left edge */
+  .foot nav { margin-left: 0; }
+  .closing { padding: var(--s-16) var(--s-4) var(--s-12); }
+  .closing .cta-row .btn { width: 100%; justify-content: center; }
+  .theme-sw { padding-left: 3px; }
+  .theme-sw .tsw-ic { display: none; }
+}
+@media (max-width: 400px) { .hs-tab { padding: 0 5px; } .hs-tab[lang="kn"] { font-size: 13.5px; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .hs-rule { animation: none; }
+  .hs.live .hs-rule::after { animation: none; }
+  .seg-ind { transition: none; }
+  html.js .steps::after { transition: none; transform: none; }
+}
+</style>
+</head>
+<body>
+
+<a class="sr skip" href="#main">Skip to content</a>
+<div class="sky" aria-hidden="true"><i data-k="night"></i><i data-k="indigo"></i><i data-k="deep"></i><i data-k="dev"></i><i data-k="dawn1"></i><i data-k="dawn"></i><b></b></div>
+<script src="./scripts/icons.js"></script>
+
+
+<header class="top">
+  <div class="in">
+    <a class="brand-lockup brand" href="#top" aria-label="vaak, home"><img class="appicon" src="./assets/vaak-mark.svg" alt="" width="28" height="28"><img src="./assets/vaak-wordmark-dark.svg" alt="vaak." width="70" height="21"></a>
+    <nav class="nav" aria-label="Page">
+      <a class="link" href="#h-features">Features</a>
+      <a class="link" href="#h-langs">Languages</a>
+      <a class="link" href="#h-dev">Developers</a>
+      <a class="link" href="#h-controls">Keys</a>
+      <div class="theme-sw" role="group" aria-label="Page theme" data-fixed="theme-switch">
+        <svg class="ico tsw-ic" aria-hidden="true"><use href="#ph-palette"/></svg>
+        <button type="button" data-theme-pick="studio" aria-pressed="true" aria-label="Studio theme" title="Studio"><i class="sw studio" aria-hidden="true"></i><span class="tl">Studio</span></button>
+        <button type="button" data-theme-pick="horizon" aria-pressed="false" aria-label="Horizon theme" title="Horizon"><i class="sw horizon" aria-hidden="true"></i><span class="tl">Horizon</span></button>
+      </div>
+      <a class="btn primary sm" href="#h-install"><span class="osi" aria-hidden="true"><svg class="ico" data-os="win"><use href="#ph-windows-logo"/></svg><svg class="ico" data-os="linux"><use href="#ph-linux-logo"/></svg></span><span>Download</span></a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+<!-- ═══ Hero — one idea: speak, and it lands ═══════════════════════════════ -->
+<section class="opener" id="top" data-sky-k="night" aria-labelledby="h-hero">
+  <div class="hero">
+    <div class="hero-top">
+      <div>
+        <p class="hero-brand">
+          <img class="hero-wordmark" src="./assets/vaak-wordmark-dark.svg" alt="vaak" width="119" height="36">
+          <span class="hero-say">(Sanskrit for “speech” · say “vaahk”)</span>
+        </p>
+        <h1 id="h-hero">Speak into any window.</h1>
+        <p class="lede"><strong class="def">Local-first dictation and AI voice commands.</strong> Hold <span class="kbd">Right Alt</span>, speak, let go. <span class="long">Your words land at your cursor, in your language.</span><span class="short">Words land at your cursor.</span></p>
+      </div>
+      <div class="cta-col">
+        <div class="cta-row">
+          <div class="split" data-fixed="hero-download">
+            <a class="btn primary lg split-main" href="#h-install"><span class="osi" aria-hidden="true"><svg class="ico" data-os="win"><use href="#ph-windows-logo"/></svg><svg class="ico" data-os="linux"><use href="#ph-linux-logo"/></svg></span><span class="osv"><span data-os="win">Download for Windows 11</span><span data-os="linux">Download for Linux</span></span></a>
+            <button class="btn primary lg split-caret" type="button" id="os-menu-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="os-menu" aria-label="Choose your system" title="Choose your system"><svg class="ico" aria-hidden="true"><use href="#ph-caret-down-bold"/></svg></button>
+            <div class="os-menu" id="os-menu" role="menu" aria-labelledby="os-menu-btn" hidden>
+              <button type="button" role="menuitemradio" aria-checked="false" data-os-pick="win" tabindex="-1"><svg class="ico" aria-hidden="true"><use href="#ph-windows-logo"/></svg><span>Windows 11</span><svg class="ico ck" aria-hidden="true"><use href="#ph-check-bold"/></svg></button>
+              <button type="button" role="menuitemradio" aria-checked="false" data-os-pick="linux" tabindex="-1"><svg class="ico" aria-hidden="true"><use href="#ph-linux-logo"/></svg><span>Linux</span><svg class="ico ck" aria-hidden="true"><use href="#ph-check-bold"/></svg></button>
+            </div>
+          </div>
+          <a class="btn lg" href="#h-features"><svg class="ico rot-down" aria-hidden="true"><use href="#ph-arrow-right"/></svg>What makes it different</a>
+        </div>
+        <p class="fine">Free · Open source, MIT · No account<span class="os-fine"> · <span class="osv"><span data-os="win">Windows 11 x64</span><span data-os="linux">Linux x64</span></span></span></p>
+      </div>
+    </div>
+
+    <!-- Signature: B's headstroke, as a lit metal rule. Motion ported intact. -->
+    <figure class="hs" id="hs" aria-labelledby="hs-cap">
+      <div class="hs-rule" aria-hidden="true"></div>
+      <div class="hs-hang" id="hs-hang" aria-hidden="true" data-fixed="hero-hang"></div>
+      <div class="hs-out">
+        <div class="hs-plate" data-fixed="hero-settled">
+          <p class="hs-settled" id="hs-settled" lang="en"></p>
+        </div>
+        <div class="hs-pillslot" data-fixed="hero-pill"><div id="hs-pill"></div></div>
+      </div>
+      <div class="hs-foot">
+        <div class="hs-caption stack" id="hs-cap" data-fixed="hero-caption"><p class="on">Heard in <b>English</b><br><i>Fillers out, your words kept. No AI rewriting.</i></p></div>
+        <div class="hs-tabs" role="group" aria-label="Choose a language to hear">
+          <button class="hs-tab" type="button" lang="en" data-i="0" aria-pressed="true">English</button>
+          <button class="hs-tab" type="button" lang="kn" data-i="1" aria-pressed="false">ಕನ್ನಡ</button>
+          <button class="hs-tab" type="button" lang="hi" data-i="2" aria-pressed="false">हिन्दी</button>
+          <button class="hs-tab" type="button" lang="bn" data-i="3" aria-pressed="false">বাংলা</button>
+          <button class="hs-tab" type="button" lang="ta" data-i="4" aria-pressed="false">தமிழ்</button>
+          <button class="hs-tab" type="button" lang="te" data-i="5" aria-pressed="false">తెలుగు</button>
+          <button class="hs-tab" type="button" lang="or" data-i="6" aria-pressed="false">ଓଡ଼ିଆ</button>
+          <button class="hs-pause" type="button" id="hs-pause" aria-label="Pause the demo" title="Pause" data-fixed="hero-pause"><svg class="ico" aria-hidden="true"><use href="#ph-pause"/></svg></button>
+        </div>
+      </div>
+    </figure>
+  </div>
+</section>
+
+<!-- ═══ What makes vaak different — index + one stage (shared/features.js; owner's pick, round 7) ═══ -->
+<div class="band tint-t" id="features" data-sky-k="indigo">
+<section class="sec" aria-labelledby="h-features">
+  <div class="sec-h reveal">
+    <h2 id="h-features">Everything you type goes through one key.</h2>
+    <p>Anywhere a cursor blinks, from Notepad to VS Code. AI runs only when you ask for it.</p>
+  </div>
+
+  <div class="feat reveal" data-features data-dark></div>
+
+  <!-- Indian languages (R11): option C's subsection, ported; not a section (COPY R3.2). The strip is filled by shared/r3.js
+       from shared/languages.js, not yet reviewed by a native reader. -->
+  <div class="langs reveal" id="languages" role="region" aria-labelledby="h-langs">
+    <div>
+      <h3 id="h-langs"><span>22</span> Indian languages, plus English</h3>
+      <p class="body">Every language of India’s Eighth Schedule (Hindi, Bengali, Tamil, Telugu, Marathi and the rest), plus English with Parakeet or Whisper.</p>
+    </div>
+    <ul class="credit">
+      <li><svg class="ico" aria-hidden="true"><use href="#ph-cpu"/></svg><span><strong>AI4Bharat IndicConformer 600M</strong> · on your CPU, offline</span></li>
+      <li><svg class="ico cloud" aria-hidden="true"><use href="#ph-cloud"/></svg><span><strong>Sarvam AI</strong> · optional cloud, your own key</span></li>
+    </ul>
+  </div>
+  <div class="lang-strip reveal" data-lang-strip data-fixed="lang-strip" aria-label="The 22 scheduled languages of India, in their own scripts"></div>
+  <noscript><p>Assamese, Bengali, Bodo, Dogri, Gujarati, Hindi, Kannada, Kashmiri, Konkani, Maithili, Malayalam, Manipuri, Marathi, Nepali, Odia, Punjabi, Sanskrit, Santali, Sindhi, Tamil, Telugu, Urdu.</p></noscript>
+</section>
+</div>
+
+<!-- ═══ Developers (R11 phase 2): option C's developer block, ported verbatim and themed by --dv-* (see CSS) ═══ -->
+<div class="band tint-i" id="developers" data-sky-k="dev">
+<section class="sec" aria-labelledby="h-dev">
+  <div class="sec-h reveal">
+    <h2 id="h-dev">For people who live in terminals.</h2>
+    <p>vaak reads the program in the focused pane, not just the window, and routes itself.</p>
+  </div>
+    <!-- ── developers: start ── (self-contained: .dv markup, CSS block and script; themed by --dv-* properties) -->
+    <div class="dv">
+    <div class="bento">
+      <article class="tile t-term" data-fixed="tile-terminal">
+        <div class="t-head">
+          <h3><svg class="ic" aria-hidden="true"><use href="#ph-terminal-window"/></svg>Knows your terminal</h3>
+          <div class="mini" aria-hidden="true" data-fixed="terminal-pill">
+            <i class="lamp done" id="paneLamp"></i>
+            <span class="cs" id="paneApp"><span class="on">claude</span><span>bash</span></span>
+            <span class="cs" id="paneMode"><span class="on">AGENT</span><span>SHELL</span></span>
+          </div>
+          <p>Pastes straight into the focused tmux, Zellij, herdr or Neovim pane, and the mode follows what runs there.</p>
+        </div>
+        <div class="win" aria-hidden="true">
+          <div class="wt-bar">
+            <span class="wt-tab"><svg class="ic"><use href="#ph-terminal-window"/></svg>Ubuntu<svg class="ic x"><use href="#ph-x-bold"/></svg></span>
+            <span class="wt-plus">+</span><span class="wt-plus"><svg class="ic"><use href="#ph-caret-down-bold"/></svg></span>
+            <span class="wt-caps"><i class="mn"></i><i class="mx"></i><i><svg class="ic"><use href="#ph-x"/></svg></i></span>
+          </div>
+          <div class="tmux term">
+            <div class="tmux-panes" id="panes">
+              <div class="tp claude on pasted" data-pane="0">
+                <p class="dim"><span class="cl-dot">●</span> Read src/auth/middleware.rs</p>
+                <p><span class="cl-dot">●</span> The token is checked in both <b>route()</b> and <b>guard()</b>. I’ll hoist it into one layer.</p>
+                <div class="cl-box"><span class="gt">&gt;</span><span class="paste">add a test for the expired-token case in auth/middleware.rs </span><i class="blk"></i></div>
+                <p class="cl-hint">? for shortcuts</p>
+              </div>
+              <div class="tp nvim">
+                <div class="nv-code">
+<p><span class="n">1</span><span class="kw">use</span> crate::claims::<span class="ty">Claims</span>;</p>
+<p><span class="n">2</span></p>
+<p><span class="n">3</span><span class="kw">pub fn</span> <span class="fn">check_token</span><span class="pu">(</span></p>
+<p><span class="n">4</span>    req: &amp;<span class="ty">Request</span>,</p>
+<p><span class="n">5</span><span class="pu">)</span> -&gt; <span class="ty">Result</span>&lt;<span class="ty">Claims</span>&gt; {</p>
+<p class="cur"><span class="n">6</span>    <span class="kw">let</span> t = <span class="fn">bearer</span>(req)?;</p>
+<p><span class="n">7</span>    <span class="fn">verify</span>(t, &amp;<span class="ty">KEYS</span>)</p>
+<p><span class="n">8</span>}</p>
+<p class="tl">~</p>
+<p class="tl">~</p>
+<p class="tl">~</p>
+                </div>
+                <div class="nv-status"><span class="m">NORMAL</span><span>middleware.rs</span><span class="r">rust  6:9</span></div>
+              </div>
+              <div class="tp bash" data-pane="1">
+                <p><span class="u">dev@wsl</span>:<span class="d">~/vaak</span>$ cargo build -q</p>
+                <p><span class="u">dev@wsl</span>:<span class="d">~/vaak</span>$ <span class="paste">git diff --stat</span><i class="blk"></i></p>
+              </div>
+            </div>
+            <div class="tmux-status"><span class="s">vaak</span><span class="w-on">0:dev*</span><span>1:logs-</span><span class="r">"wsl" 14:32</span></div>
+          </div>
+        </div>
+      </article>
+
+      <article class="tile t-toml" data-fixed="tile-plugins">
+        <div class="t-head">
+          <h3><svg class="ic" aria-hidden="true"><use href="#ph-puzzle-piece"/></svg>Plugins are plain TOML</h3>
+          <p>Match an app, list triggers and steps. Only read-only actions auto-submit.</p>
+        </div>
+        <div class="win ed">
+          <div class="ed-tabs" aria-hidden="true">
+            <span class="ed-tab on"><svg class="ic"><use href="#ph-file-code"/></svg>youtube.toml<svg class="ic x"><use href="#ph-x-bold"/></svg></span>
+            <span class="ed-tab"><svg class="ic"><use href="#ph-file-code"/></svg>slack-discord.toml</span>
+          </div>
+          <div class="ed-crumbs" aria-hidden="true">vaak<svg class="ic"><use href="#ph-caret-right-bold"/></svg>plugins<svg class="ic"><use href="#ph-caret-right-bold"/></svg><b>youtube.toml</b></div>
+          <div class="ed-body">
+            <pre class="ed-code" id="tomlCode" tabindex="0" aria-label="plugins/youtube.toml, the YouTube plugin that ships with vaak" data-cur="13">id = "youtube"
+label = "YouTube"
+enabled = true
+
+[match]
+processes = ["chrome.exe", "msedge.exe", "brave.exe", "firefox.exe"]
+window_title_contains = ["YouTube"]
+
+[[actions]]
+id = "search"
+label = "Search"
+triggers = ["search", "search for", "find"]
+safety = "read_only"
+allow_in_editable = false
+require_payload = true
+strip_trailing_punctuation = true
+auto_submit = true
+allow_mutating_auto_submit = false
+steps = [
+  { kind = "send_keys", keys = "/" },
+  { kind = "wait_ms", ms = 80 },
+  { kind = "send_keys", keys = "Ctrl+A" },
+  { kind = "paste_payload" },
+  { kind = "press_enter" },
+]
+
+[[actions]]
+id = "play_pause"
+label = "Play / Pause"
+triggers = ["pause", "play", "resume", "pause video", "play video"]
+safety = "read_only"
+allow_in_editable = false
+require_payload = false
+auto_submit = false
+steps = [{ kind = "send_keys", keys = "k" }]</pre>
+            <div class="ed-map" id="tomlMap" aria-hidden="true"><span class="ed-view" id="tomlView"></span></div>
+          </div>
+          <div class="ed-status" aria-hidden="true"><span><svg class="ic"><use href="#ph-git-branch"/></svg>main</span><span class="r">Ln 13, Col 20</span><span>Spaces: 2</span><span>UTF-8</span><span>TOML</span></div>
+        </div>
+      </article>
+
+      <article class="tile t-rust" data-fixed="tile-rust">
+        <div class="t-head">
+          <h3><svg class="ic" aria-hidden="true"><use href="#ph-gear"/></svg>Built in Rust</h3>
+          <p>A small native core, with every model in its own process.</p>
+        </div>
+        <ul class="arch">
+          <li><svg class="ic" aria-hidden="true"><use href="#ph-cpu"/></svg><div><b>Native, nothing extra to install</b><span>One small Rust daemon. No Electron, no runtime.</span></div></li>
+          <li><svg class="ic" aria-hidden="true"><use href="#ph-keyboard"/></svg><div><b>A real system hotkey</b><span>Right Alt is a low-level keyboard hook (<code>WH_KEYBOARD_LL</code>); audio comes in through <code>cpal</code>.</span></div></li>
+          <li><svg class="ic" aria-hidden="true"><use href="#ph-hard-drives"/></svg><div><b>Each model in its own process</b><span>whisper-server, ONNX Runtime and llama-server, each on <code>127.0.0.1</code>.</span></div></li>
+          <li><svg class="ic" aria-hidden="true"><use href="#ph-plug"/></svg><div><b>One pipe to Settings</b><span>The Tauri Settings app talks to the daemon over a Windows named pipe.</span></div></li>
+          <li><svg class="ic" aria-hidden="true"><use href="#ph-terminal-window"/></svg><div><b>Into WSL panes</b><span><code>vaak-bridge</code> types into tmux, Zellij and Neovim inside WSL.</span></div></li>
+        </ul>
+      </article>
+
+      <article class="tile t-clip" data-fixed="tile-clipboard">
+        <div class="t-head">
+          <h3><svg class="ic" aria-hidden="true"><use href="#ph-clipboard-text"/></svg>A clean clipboard</h3>
+          <p>Pastes through the clipboard, keeps that out of Win+V history and cloud sync, then puts yours back.</p>
+        </div>
+        <ol class="cb" id="clipFlow" aria-label="Your clipboard during a paste">
+          <li class="cb-step on"><svg class="ic" aria-hidden="true"><use href="#ph-clipboard-text"/></svg><span class="cb-t"><b>Your copy</b><code>INV-2291</code></span></li>
+          <li class="cb-step"><svg class="ic" aria-hidden="true"><use href="#ph-microphone"/></svg><span class="cb-t"><b>vaak pastes your words</b>
+            <span class="cb-tags"><i><svg class="ic" aria-hidden="true"><use href="#ph-eye-slash-bold"/></svg>Not in Win+V</i><i><svg class="ic" aria-hidden="true"><use href="#ph-cloud-slash-bold"/></svg>Not synced</i></span></span></li>
+          <li class="cb-step"><svg class="ic" aria-hidden="true"><use href="#ph-clock-counter-clockwise"/></svg><span class="cb-t"><b>Your copy is back</b><code>INV-2291</code></span></li>
+        </ol>
+      </article>
+
+      <article class="tile t-never" data-fixed="tile-never">
+        <div class="t-head">
+          <h3><svg class="ic" aria-hidden="true"><use href="#ph-terminal"/></svg>Never auto-executes</h3>
+          <p>Plain English becomes a shell command at your prompt. vaak never runs it.</p>
+        </div>
+        <p class="said"><svg class="ic" aria-hidden="true"><use href="#ph-microphone-bold"/></svg>“show me what changed”</p>
+        <div class="win sm">
+          <div class="wt-bar" aria-hidden="true">
+            <span class="wt-tab"><svg class="ic"><use href="#ph-terminal-window"/></svg>Ubuntu<svg class="ic x"><use href="#ph-x-bold"/></svg></span>
+            <span class="wt-plus">+</span>
+            <span class="wt-caps"><i class="mn"></i><i class="mx"></i><i><svg class="ic"><use href="#ph-x"/></svg></i></span>
+          </div>
+          <div class="term pad">
+            <p class="prompt"><span class="u" aria-hidden="true">dev@wsl</span><span aria-hidden="true">:</span><span class="d" aria-hidden="true">~/vaak</span><span aria-hidden="true">$ </span><code id="typed" aria-label="git status"></code><i class="blk" aria-hidden="true"></i></p>
+          </div>
+        </div>
+      </article>
+
+      <article class="tile t-fast" data-fixed="tile-fast">
+        <div class="t-head">
+          <h3><svg class="ic" aria-hidden="true"><use href="#ph-lightning"/></svg>Fast on a GPU, fine without</h3>
+          <p>One click each, in Settings.</p>
+        </div>
+        <div class="fast-body">
+        <div class="models" aria-label="Local speech models you can download">
+          <div class="mg">
+            <p class="mg-h"><svg class="ic" aria-hidden="true"><use href="#ph-lightning-bold"/></svg>NVIDIA GPU or CPU</p>
+            <ul><li><b>Whisper large-v3 turbo</b><span>99+ languages</span></li></ul>
+          </div>
+          <div class="mg">
+            <p class="mg-h"><svg class="ic" aria-hidden="true"><use href="#ph-cpu-bold"/></svg>CPU, no graphics card</p>
+            <ul>
+              <li><b>NVIDIA Parakeet v3</b><span>25 European languages</span></li>
+              <li><b>IndicConformer 600M</b><span>22 Indian languages</span></li>
+              <li><b>SenseVoice Small</b><span>Chinese, English, Japanese, Korean</span></li>
+              <li><b>Whisper small · base</b><span>English</span></li>
+            </ul>
+          </div>
+        </div>
+        <div class="speed">
+          <b>≈0.35–0.88 s</b>
+          <span>Whisper large-v3 turbo on an NVIDIA GPU</span>
+          <div class="range" aria-hidden="true"><i style="left: 23.3%; width: 35.3%"></i><u style="left: 0">0</u><u style="left: 33.3%">0.5</u><u style="left: 66.7%">1.0</u><u style="left: 100%">1.5 s</u></div>
+        </div>
+        </div>
+      </article>
+
+    <div class="specbar" data-fixed="specbar">
+      <div class="sb-col">
+        <h3><svg class="ic" aria-hidden="true"><use href="#ph-sparkle"/></svg>AI clean-up</h3>
+        <p class="sb-lead">Optional: a small language model tidies grammar, punctuation and self-corrections.</p>
+        <div class="seg3" role="group" aria-label="AI clean-up" data-fixed="cleanup-seg">
+          <span class="seg-ind" aria-hidden="true"></span>
+          <button type="button" data-clean="0" aria-pressed="true">Off</button>
+          <button type="button" data-clean="1" aria-pressed="false">This PC</button>
+          <button type="button" data-clean="2" aria-pressed="false"><i class="cloud-dot" aria-hidden="true"></i>Cloud</button>
+        </div>
+        <div class="sb-def stack" id="cleanCap" aria-live="polite" data-fixed="cleanup-caption">
+          <span class="on">Pure speech-to-text plus your Dictionary. The default.</span>
+          <span>Bundled Qwen3-1.7B, or your own Ollama. Nothing leaves your PC.</span>
+          <span>Your own key: OpenRouter, Groq, OpenAI, Gemini, Anthropic and more.</span>
+        </div>
+        <p class="sb-foot"><svg class="ic" aria-hidden="true"><use href="#ph-shield-check-bold"/></svg><span>If a rewrite drops your words, adds ones you never said or loops, vaak keeps what you said.</span></p>
+      </div>
+      <div class="sb-col">
+        <h3><svg class="ic" aria-hidden="true"><use href="#ph-scales"/></svg>License</h3>
+        <p class="sb-lead">MIT: free to use, change and share, commercially too.</p>
+        <div class="lic"><svg class="ph lic-ic" aria-hidden="true"><use href="#ph-certificate"/></svg><span class="lic-t">MIT License <span class="lic-sub">· Open source</span></span></div>
+        <div class="perm" aria-label="What the MIT License lets you do"><span><svg class="ic" aria-hidden="true"><use href="#ph-check-bold"/></svg>Use</span><span><svg class="ic" aria-hidden="true"><use href="#ph-check-bold"/></svg>Change</span><span><svg class="ic" aria-hidden="true"><use href="#ph-check-bold"/></svg>Share</span><span><svg class="ic" aria-hidden="true"><use href="#ph-check-bold"/></svg>Sell</span></div>
+        <div class="sb-foot-row"><a class="sb-link" href="https://github.com/amlan-pattnayak/vaak"><svg class="ic" aria-hidden="true"><use href="#ph-github-logo"/></svg>Source on GitHub</a><span class="sb-note">No account · No telemetry</span></div>
+      </div>
+    </div>
+    </div>
+    </div>
+    <!-- ── developers: end ── -->
+</section>
+</div>
+
+<!-- ═══ One key does nearly everything (R11: option C's how-to-use, ported) ═══ -->
+<div class="band tint-t" id="controls" data-sky-k="dawn1">
+<section class="sec" aria-labelledby="h-controls">
+  <div class="sec-h reveal">
+    <h2 id="h-controls">One key does nearly everything.</h2>
+  </div>
+  <div class="keys reveal">
+    <div>
+      <div class="key-row"><span class="do">Hold <span class="kbd">Right Alt</span>, speak, release</span><p>Push-to-talk. Text is pasted at your cursor.</p></div>
+      <div class="key-row"><span class="do">Double-tap <span class="kbd">Right Alt</span></span><p>Hands-free. Tap Right Alt again to stop.</p></div>
+      <div class="key-row"><span class="do">Hold <span class="kbd">Right Alt</span> + <span class="kbd">Shift</span></span><p>STRUCTURED: a clean prompt from rambling thoughts.</p></div>
+    </div>
+    <div>
+      <div class="key-row"><span class="do">Press <span class="kbd">Esc</span> while recording</span><p>Cancel. Nothing is pasted.</p></div>
+      <div class="key-row"><span class="do">Select text, hold <span class="kbd">Right Alt</span>, say an edit</span><p>The selection is rewritten in place, or explained in a popup.</p></div>
+      <div class="key-row"><span class="do"><span class="kbd">Ctrl</span> + <span class="kbd">K</span> in Settings</span><p>Quick Jump to any page or setting.</p></div>
+    </div>
+  </div>
+  <p class="keys-note reveal">Right Alt is AltGr on some layouts. Hotkeys are fixed in this alpha.</p>
+</section>
+</div>
+
+<!-- ═══ Control room: Settings screenshots ═════════════════════════════════ -->
+<div class="band" data-sky-k="deep">
+<section class="sec" aria-labelledby="h-croom">
+  <div class="sec-h reveal">
+    <h2 id="h-croom">Settings opens when you need it.</h2>
+    <p>vaak lives in the pill and the tray. Settings is where you set it up.</p>
+  </div>
+  <div class="croom reveal">
+    <div class="seg4" role="group" aria-label="Settings pages" data-fixed="shot-seg">
+      <span class="seg-ind" aria-hidden="true"></span>
+      <button type="button" data-shot="home" aria-pressed="true"><svg class="ico" aria-hidden="true"><use href="#ph-house"/></svg>Home</button>
+      <button type="button" data-shot="models" aria-pressed="false"><svg class="ico" aria-hidden="true"><use href="#ph-cpu"/></svg>Models</button>
+      <button type="button" data-shot="modes" aria-pressed="false"><svg class="ico" aria-hidden="true"><use href="#ph-magic-wand"/></svg>Modes</button>
+      <button type="button" data-shot="appearance" aria-pressed="false"><svg class="ico" aria-hidden="true"><use href="#ph-palette"/></svg>Appearance</button>
+    </div>
+    <div class="screen" data-fixed="shot-screen"><img id="shot" src="./assets/vaak-home.png" alt="vaak Settings, Home: setup rows, memory meters and recent dictations" width="2040" height="1346" loading="lazy"></div>
+    <div id="shot-cap" class="shot-cap stack" aria-live="polite" data-fixed="shot-caption"><p class="on">Your setup at a glance: mic, model, clean-up and memory.</p></div>
+  </div>
+</section>
+</div>
+
+<!-- ═══ Patch bay: install ═════════════════════════════════════════════════ -->
+<div class="band tint-i" id="install" data-sky-k="dawn">
+<section class="sec" aria-labelledby="h-install">
+  <div class="sec-h inst reveal">
+    <h2 id="h-install">Patch it in.</h2>
+    <div class="sec-side">
+      <p>Pick your system. Two ways in, the same result.</p>
+      <div class="seg2" role="group" aria-label="Your operating system" data-fixed="os-switch">
+        <span class="seg-ind" aria-hidden="true"></span>
+        <button type="button" data-pick="win" aria-pressed="true"><svg class="ico" aria-hidden="true"><use href="#ph-windows-logo"/></svg>Windows</button>
+        <button type="button" data-pick="linux" aria-pressed="false"><svg class="ico" aria-hidden="true"><use href="#ph-linux-logo"/></svg>Linux</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- R11: four nodes spread edge to edge (node 1 meets the panel's left border, node 4 its right); one track fills on reveal. -->
+  <ol class="steps reveal" data-fixed="steps">
+    <li class="stp"><span class="stp-n" aria-hidden="true"><svg class="ico"><use href="#ph-download-simple"/></svg></span>
+      <div class="stp-txt"><h3><i>1</i>Download</h3><p class="osv"><span data-os="win">The installer, or one PowerShell line.</span><span data-os="linux">The archive, or one shell line.</span></p></div></li>
+    <li class="stp"><span class="stp-n" aria-hidden="true"><svg class="ico"><use href="#ph-shield-check"/></svg></span>
+      <div class="stp-txt"><h3><i>2</i>Run it</h3><p class="osv"><span data-os="win">If Windows warns: More info, then Run anyway.</span><span data-os="linux">Paste it in a terminal. No sudo.</span></p></div></li>
+    <li class="stp"><span class="stp-n" aria-hidden="true"><svg class="ico"><use href="#ph-cpu"/></svg></span>
+      <div class="stp-txt"><h3><i>3</i>Pick a model</h3><p>One click in Settings.</p></div></li>
+    <li class="stp"><span class="stp-n" aria-hidden="true"><svg class="ico"><use href="#ph-keyboard"/></svg></span>
+      <div class="stp-txt"><h3><i>4</i>Hold Right Alt, talk</h3><p>Words land at your cursor.</p></div></li>
+  </ol>
+
+  <!-- Only the picked OS's ways show (both panels share one grid cell, so the panel never changes height). -->
+  <div class="ways reveal">
+    <div class="os-panel" data-os="win" role="group" aria-label="Install on Windows">
+      <div class="way" data-fixed="way-installer">
+        <img class="appicon" src="./assets/vaak-mark.svg" alt="" width="44" height="44" style="--appicon:44px">
+        <div class="way-txt">
+          <h3>Installer</h3>
+          <p><code>vaak-setup-x64.exe</code></p>
+        </div>
+        <div class="way-act"><a class="btn primary lg" href="https://github.com/amlan-pattnayak/vaak/releases"><svg class="ico" aria-hidden="true"><use href="#ph-windows-logo"/></svg>Download for Windows 11</a></div>
+      </div>
+      <div class="way script" data-fixed="way-script">
+        <span class="way-ic" aria-hidden="true"><svg class="ico"><use href="#ph-terminal-window"/></svg></span>
+        <div class="way-txt"><h3>PowerShell</h3></div>
+        <div class="way-act">
+          <div class="cmd" title="Fetches the latest release, then opens vaak’s Settings."><code id="cmd-irm">irm https://raw.githubusercontent.com/amlan-pattnayak/vaak/main/scripts/install.ps1 | iex</code>
+            <button class="btn sm copy" type="button" data-copy="#cmd-irm" data-fixed="copy-cmd-irm" aria-label="Copy the PowerShell command"><svg class="ico cp" aria-hidden="true"><use href="#ph-copy"/></svg><svg class="ico ok" aria-hidden="true"><use href="#ph-check"/></svg><span><i>Copy</i><i>Copied</i></span></button></div>
+        </div>
+      </div>
+      <div class="way manifest" data-fixed="way-manifest" role="group" aria-labelledby="h-installs">
+        <span class="way-ic" aria-hidden="true"><svg class="ico"><use href="#ph-package"/></svg></span>
+        <div class="way-txt"><h3 id="h-installs">What it installs</h3></div>
+        <ul class="mf">
+          <li><svg class="ico mf-g" aria-hidden="true"><use href="#ph-folder"/></svg><span class="mf-t"><b>vaak</b><code>%LOCALAPPDATA%\vaak</code></span></li>
+          <li><svg class="ico mf-g" aria-hidden="true"><use href="#ph-windows-logo"/></svg><span class="mf-t"><b>Start Menu</b><code>shortcut</code></span></li>
+          <li><svg class="ico mf-g" aria-hidden="true"><use href="#ph-plug"/></svg><span class="mf-t"><b>WSL bridge <i class="opt">Optional</i></b><code>~/.local/bin/vaak-bridge</code></span></li>
+          <li><svg class="ico mf-g" aria-hidden="true"><use href="#ph-power"/></svg><span class="mf-t"><b>Start with Windows <i class="opt">Optional</i></b><code>installer only</code></span></li>
+        </ul>
+      </div>
+    </div>
+    <div class="os-panel" data-os="linux" role="group" aria-label="Install on Linux">
+      <div class="way" data-fixed="way-archive">
+        <img class="appicon" src="./assets/vaak-mark.svg" alt="" width="44" height="44" style="--appicon:44px">
+        <div class="way-txt">
+          <h3>Archive</h3>
+          <p><code>vaak-linux-x64.tar.gz</code></p>
+        </div>
+        <div class="way-act"><a class="btn primary lg" href="https://github.com/amlan-pattnayak/vaak/releases"><svg class="ico" aria-hidden="true"><use href="#ph-linux-logo"/></svg>Download for Linux</a></div>
+      </div>
+      <div class="way script" data-fixed="way-shell">
+        <span class="way-ic" aria-hidden="true"><svg class="ico"><use href="#ph-terminal-window"/></svg></span>
+        <div class="way-txt"><h3>Shell</h3></div>
+        <div class="way-act">
+          <div class="cmd" title="Fetches the latest release into your home folder, then opens vaak’s Settings."><code id="cmd-curl">curl -fsSL https://raw.githubusercontent.com/amlan-pattnayak/vaak/main/scripts/install.sh | sh</code>
+            <button class="btn sm copy" type="button" data-copy="#cmd-curl" data-fixed="copy-cmd-curl" aria-label="Copy the shell command"><svg class="ico cp" aria-hidden="true"><use href="#ph-copy"/></svg><svg class="ico ok" aria-hidden="true"><use href="#ph-check"/></svg><span><i>Copy</i><i>Copied</i></span></button></div>
+        </div>
+      </div>
+      <div class="way manifest" data-fixed="way-manifest-linux" role="group" aria-labelledby="h-installs-linux">
+        <span class="way-ic" aria-hidden="true"><svg class="ico"><use href="#ph-package"/></svg></span>
+        <div class="way-txt"><h3 id="h-installs-linux">What it installs</h3></div>
+        <ul class="mf">
+          <li><svg class="ico mf-g" aria-hidden="true"><use href="#ph-folder"/></svg><span class="mf-t"><b>vaak</b><code>~/.local/share/vaak</code></span></li>
+          <li><svg class="ico mf-g" aria-hidden="true"><use href="#ph-terminal"/></svg><span class="mf-t"><b>vaak command</b><code>~/.local/bin/vaak</code></span></li>
+          <li><svg class="ico mf-g" aria-hidden="true"><use href="#ph-squares-four"/></svg><span class="mf-t"><b>App menu</b><code>vaak.desktop</code></span></li>
+          <li><svg class="ico mf-g" aria-hidden="true"><use href="#ph-power"/></svg><span class="mf-t"><b>Start on login <i class="opt">Optional</i></b><code>~/.config/autostart</code></span></li>
+        </ul>
+      </div>
+    </div>
+  </div>
+  <div class="inst-foot reveal">
+    <p class="upd"><svg class="ico" aria-hidden="true"><use href="#ph-arrows-clockwise"/></svg>Updates in Settings → About, each download SHA-256 verified.</p>
+    <div class="osv">
+      <div class="req-chips" data-os="win"><span><svg class="ico" aria-hidden="true"><use href="#ph-windows-logo-bold"/></svg>Windows 11 x64</span><span><svg class="ico" aria-hidden="true"><use href="#ph-cpu-bold"/></svg>NVIDIA GPU optional</span></div>
+      <div class="req-chips" data-os="linux"><span><svg class="ico" aria-hidden="true"><use href="#ph-linux-logo-bold"/></svg>Linux x64</span><span><svg class="ico" aria-hidden="true"><use href="#ph-cpu-bold"/></svg>NVIDIA GPU optional</span></div>
+    </div>
+  </div>
+
+</section>
+</div>
+
+<!-- ═══ Closing (R11: option C's, ported) ═══ -->
+<section class="closing" data-sky-k="dawn" aria-labelledby="close-h">
+  <h2 id="close-h">Say it once. It lands where you’re looking.</h2>
+  <div class="cta-row">
+    <a class="btn primary lg" href="#h-install"><span class="osi" aria-hidden="true"><svg class="ico" data-os="win"><use href="#ph-windows-logo"/></svg><svg class="ico" data-os="linux"><use href="#ph-linux-logo"/></svg></span><span class="osv"><span data-os="win">Download for Windows 11</span><span data-os="linux">Download for Linux</span></span></a>
+    <a class="btn lg" href="https://github.com/amlan-pattnayak/vaak"><svg class="ico" aria-hidden="true"><use href="#ph-github-logo"/></svg>View on GitHub</a>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="foot">
+    <img src="./assets/vaak-wordmark-dark.svg" alt="vaak." width="60" height="18">
+    <span>Private, offline speech-to-text for Windows 11 · MIT licence · Made in Bengaluru, Karnataka, India</span>
+    <nav aria-label="Footer">
+      <a href="https://github.com/amlan-pattnayak/vaak">GitHub</a>
+      <a href="https://github.com/amlan-pattnayak/vaak/blob/main/docs/HELP.md">User guide</a>
+      <a href="https://github.com/amlan-pattnayak/vaak/releases">Releases</a>
+    </nav>
+  </div>
+</footer>
+
+<script src="./scripts/pill.js"></script>
+<script src="./scripts/features.js"></script>
+<script src="./scripts/languages.js"></script>
+<script src="./scripts/r3.js"></script>
+<script>
+(function () {
+  "use strict";
+  const reduced = window.VaakPill ? VaakPill.reduced : matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const $ = (s, r = document) => r.querySelector(s);
+  const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+
+  /* ── reveal on scroll ─────────────────────────────────────────────────── */
+  const io = new IntersectionObserver((es) => es.forEach((e) => {
+    if (e.isIntersecting) { e.target.classList.add("in"); io.unobserve(e.target); }
+  }), { rootMargin: "0px 0px -8% 0px" });
+  $$(".reveal").forEach((el) => io.observe(el));
+
+  /* ── Signature: the headstroke (ported intact from option B) ────────────
+     Each utterance: words drop and hang from the rule on threads while the pill
+     listens, fillers are struck and fall away, then (R9) each kept word flies
+     off the rule into the field — FLIP: measure where it hangs, place its copy
+     in the field, start the copy from the hanging spot and let it travel home —
+     so the rule ends empty and the sentence is never on screen twice. The pill
+     says Writing during the flight and Pasted once it lands. Indian-language
+     lines get no punctuation because the model doesn't add it; no model
+     names in the hero (R10). On a phone the English take is shorter. The rule glints while the mic is live. */
+  (function hero() {
+    const U = [
+      { lang: "en", cls: "latin", label: "English", app: "Notepad",
+        heard: "um let's meet near the station at 4:30 uh and bring the launch notes", fillers: ["um", "uh"],
+        clean: "Let's meet near the station at 4:30 and bring the launch notes.",
+        // R10 mobile: a shorter take, so the words hang on two rows and the hero fits one phone screen
+        heardN: "um let's meet near the station at 4:30", cleanN: "Let's meet near the station at 4:30.",
+        gloss: "Fillers out, your words kept. No AI rewriting." },
+      // R13: Kannada second (owner). "ಅಂದ್ರೆ" (I mean) is the filler that drops; no punctuation, like the other Indic takes.
+      { lang: "kn", cls: "indic", label: "ಕನ್ನಡ · Kannada", app: "Slack",
+        heard: "ಅಂದ್ರೆ ನಾಲ್ಕೂವರೆಗೆ ನಿಲ್ದಾಣದ ಹತ್ತಿರ ಸಿಗೋಣ ಲಾಂಚ್ ನೋಟ್ಸ್ ತನ್ನಿ", fillers: ["ಅಂದ್ರೆ"],
+        clean: "ನಾಲ್ಕೂವರೆಗೆ ನಿಲ್ದಾಣದ ಹತ್ತಿರ ಸಿಗೋಣ ಲಾಂಚ್ ನೋಟ್ಸ್ ತನ್ನಿ",
+        heardN: "ಅಂದ್ರೆ ನಾಲ್ಕೂವರೆಗೆ ನಿಲ್ದಾಣದ ಹತ್ತಿರ ಸಿಗೋಣ", cleanN: "ನಾಲ್ಕೂವರೆಗೆ ನಿಲ್ದಾಣದ ಹತ್ತಿರ ಸಿಗೋಣ",
+        gloss: "“Let's meet near the station at four-thirty, bring the launch notes.”" },
+      { lang: "hi", cls: "deva", label: "हिन्दी · Hindi", app: "Slack",
+        heard: "कल सुबह दस बजे मिलते हैं", clean: "कल सुबह दस बजे मिलते हैं", gloss: "“See you tomorrow at ten in the morning.”" },
+      { lang: "bn", cls: "indic", label: "বাংলা · Bengali", app: "Chrome",
+        heard: "আমি পাঁচ মিনিটে আসছি", clean: "আমি পাঁচ মিনিটে আসছি", gloss: "“I'm coming in five minutes.”" },
+      { lang: "ta", cls: "indic", label: "தமிழ் · Tamil", app: "Slack",
+        heard: "நாளை காலை பத்து மணிக்கு சந்திப்போம்", clean: "நாளை காலை பத்து மணிக்கு சந்திப்போம்", gloss: "“Let's meet tomorrow at ten in the morning.”" },
+      { lang: "te", cls: "indic", label: "తెలుగు · Telugu", app: "Notepad",
+        heard: "రేపు ఉదయం పది గంటలకు కలుద్దాం", clean: "రేపు ఉదయం పది గంటలకు కలుద్దాం", gloss: "“Let's meet tomorrow at ten in the morning.”" },
+      { lang: "or", cls: "indic", label: "ଓଡ଼ିଆ · Odia", app: "Chrome",
+        heard: "ମୁଁ ପାଞ୍ଚ ମିନିଟରେ ଆସୁଛି", clean: "ମୁଁ ପାଞ୍ଚ ମିନିଟରେ ଆସୁଛି", gloss: "“I'm coming in five minutes.”" },
+    ];
+
+    const hang = document.getElementById("hs-hang");
+    const settled = document.getElementById("hs-settled");
+    const capBox = document.getElementById("hs-cap");   // F: one stacked caption per utterance (fixed size)
+    capBox.innerHTML = "";
+    const caps = U.map((u) => {
+      const p = document.createElement("p");
+      p.append("Heard in ");
+      const b = document.createElement("b"); b.textContent = u.label; p.append(b, document.createElement("br"));
+      const g = document.createElement("i"); g.textContent = u.gloss; p.append(g);
+      capBox.appendChild(p); return p;
+    });
+    const narrow = matchMedia("(max-width: 620px)");
+    const heardOf = (u) => (narrow.matches && u.heardN) || u.heard;
+    const cleanOf = (u) => (narrow.matches && u.cleanN) || u.clean;
+    const tabs = Array.from(document.querySelectorAll(".hs-tab[data-i]"));
+    const pauseBtn = document.getElementById("hs-pause");
+    const figure = document.getElementById("hs");
+    const plate = settled.parentElement;
+    const pill = window.VaakPill ? VaakPill.mount(document.getElementById("hs-pill"), { app: "Notepad", mode: "PROSE", dark: true }) : null;
+
+    let token = 0, idx = 0, visible = true, paused = false, listening = false, flights = [];
+
+    function onAir() {                // the lit rule follows the listening phase
+      figure.classList.toggle("live", listening && visible && !paused && !document.hidden);
+    }
+    function setPill(state, x) {
+      if (pill) pill.set(state, x);
+      listening = state === "listening"; onAir();
+    }
+
+    function sleep(ms, tk) {
+      return new Promise((res) => {
+        let left = ms, last = performance.now();
+        const iv = setInterval(() => {
+          const now = performance.now();
+          if (visible && !paused && !document.hidden) left -= now - last;
+          last = now;
+          if (tk !== token) { clearInterval(iv); res(false); }
+          else if (left <= 0) { clearInterval(iv); res(true); }
+        }, 50);
+      });
+    }
+
+    function setThread(w) {
+      // thread length = distance from the rule (top of the hang box) to the word's top
+      w.style.setProperty("--th", w.offsetTop + "px");
+    }
+
+    function wordSpan(text, u, isFiller, delayJitter) {
+      const s = document.createElement("span");
+      s.className = "w " + (isFiller ? (u.cls === "latin" ? "latin" : u.cls) + " filler" : u.cls);
+      s.lang = u.lang;
+      s.textContent = text;
+      s.style.marginTop = delayJitter + "px";
+      s.style.setProperty("--hang-dur", (1.05 + Math.random() * 0.4).toFixed(2) + "s");
+      return s;
+    }
+
+    function header(u, i) {
+      caps.forEach((p, j) => p.classList.toggle("on", j === i));
+      tabs.forEach((t, j) => t.setAttribute("aria-pressed", String(j === i)));
+      settled.lang = u.lang;
+      settled.className = "hs-settled" + (u.cls === "deva" ? " deva" : u.cls === "indic" ? " indic" : "");
+      if (pill) pill.update({ app: u.app, mode: "PROSE" });
+    }
+
+    function renderStatic(i) {       // reduced motion: the landed state only — the rule is empty, the text is in the field
+      const u = U[i];
+      header(u, i);
+      hang.innerHTML = "";
+      settled.textContent = cleanOf(u);
+      setPill("pasted", { words: cleanOf(u).split(" ").length });
+    }
+
+    function clearFlights() { flights.forEach((a) => a.cancel()); flights = []; plate.classList.remove("flying"); }
+
+    /* FLIP each kept hanging word into its place in the field. Returns false when the words can't be paired
+       one-to-one (then the field simply fades in and the rule is cleared). */
+    function fly(u, out) {
+      const kept = Array.from(hang.querySelectorAll(".w:not(.filler)"));
+      settled.innerHTML = "";
+      const spans = out.map((t, k) => {
+        const s = document.createElement("span");
+        s.textContent = t + (k < out.length - 1 ? " " : "");
+        settled.appendChild(s);
+        return s;
+      });
+      if (kept.length !== out.length || typeof settled.animate !== "function") {
+        spans.forEach((s, k) => { s.classList.add("fade"); s.style.setProperty("--d", k * 55 + "ms"); });
+        kept.forEach((w) => w.classList.add("flown"));
+        return false;
+      }
+      plate.classList.add("flying");
+      const fs = parseFloat(getComputedStyle(settled).fontSize) || 20;
+      spans.forEach((s, k) => {
+        const from = kept[k].getBoundingClientRect(), to = s.getBoundingClientRect();
+        const sc = (parseFloat(getComputedStyle(kept[k]).fontSize) || fs) / fs;
+        const delay = k * 60;
+        const a = s.animate([
+          { transform: `translate(${from.left - to.left}px, ${from.top - to.top}px) scale(${sc})` },
+          { transform: "none" },
+        ], { duration: 760, delay, easing: "cubic-bezier(.22,.9,.24,1)", fill: "backwards" });
+        if (paused) a.pause();
+        flights.push(a);
+        kept[k].classList.add("flown");   // its copy sits on the same spot now, so the original can go
+      });
+      return true;
+    }
+
+    async function play(i, tk) {
+      const u = U[i];
+      header(u, i);
+      clearFlights();
+      hang.innerHTML = "";
+      settled.innerHTML = "";
+      setPill("listening");
+
+      const words = heardOf(u).split(" ");
+      for (let k = 0; k < words.length; k++) {
+        const f = u.fillers && u.fillers.includes(words[k]);
+        const s = wordSpan(words[k], u, f, Math.round(Math.random() * 16));
+        hang.appendChild(s);
+        hang.querySelectorAll(".w").forEach(setThread);
+        if (!(await sleep(f ? 330 : 250, tk))) return;
+      }
+      if (!(await sleep(650, tk))) return;
+      hang.querySelectorAll(".filler").forEach((s) => s.classList.add("drop"));
+      if (!(await sleep(u.fillers ? 700 : 150, tk))) return;
+
+      setPill("writing");
+      const out = cleanOf(u).split(" ");
+      fly(u, out);
+      if (!(await sleep(780 + out.length * 60, tk))) return;
+      plate.classList.remove("flying"); flights = [];
+      setPill("pasted", { words: out.length });
+      if (!(await sleep(3000, tk))) return;
+      next(tk);
+    }
+
+    function next(tk) {
+      if (tk !== token) return;
+      idx = (idx + 1) % U.length;
+      play(idx, tk);
+    }
+
+    function start(i) {
+      token++;
+      idx = i;
+      clearFlights();
+      if (reduced) { renderStatic(i); return; }
+      play(i, token);
+    }
+
+    tabs.forEach((t) => t.addEventListener("click", () => start(Number(t.dataset.i))));
+    pauseBtn.addEventListener("click", () => {
+      paused = !paused;
+      pauseBtn.setAttribute("aria-label", paused ? "Play the demo" : "Pause the demo");
+      pauseBtn.title = paused ? "Play" : "Pause";
+      pauseBtn.querySelector("use").setAttribute("href", paused ? "#ph-play" : "#ph-pause");
+      flights.forEach((a) => (paused ? a.pause() : a.play()));
+      onAir();
+    });
+    if (reduced) pauseBtn.hidden = true;
+    if ("IntersectionObserver" in window) {
+      new IntersectionObserver((es) => { visible = es[0].isIntersecting; onAir(); }).observe(figure);
+    }
+    document.addEventListener("visibilitychange", onAir);
+    addEventListener("resize", () => hang.querySelectorAll(".w").forEach(setThread));
+    start(0);
+  })();
+
+  /* ── R11 theme switch: Studio · Horizon on the root; kept in localStorage (the head script applies it before paint) ── */
+  const themeBtns = $$("[data-theme-pick]");
+  const setTheme = (t) => {
+    document.documentElement.dataset.theme = t;
+    themeBtns.forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.themePick === t)));
+    try { localStorage.setItem("vaak-theme", t); } catch (_) {}
+  };
+  themeBtns.forEach((b) => b.addEventListener("click", () => setTheme(b.dataset.themePick)));
+  themeBtns.forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.themePick === document.documentElement.dataset.theme)));
+  /* the Horizon sky follows the section at the middle of the window (as on option C) */
+  const skyObs = new IntersectionObserver((es) => {
+    es.forEach((e) => { if (e.isIntersecting) document.body.dataset.sky = e.target.dataset.skyK; });
+  }, { rootMargin: "-48% 0px -48% 0px" });
+  $$("[data-sky-k]").forEach((el) => skyObs.observe(el));
+
+  /* ── control room screenshots ─────────────────────────────────────────── */
+  const SHOTS = {
+    home: ["./assets/vaak-home.png", "vaak Settings, Home: setup rows, memory meters and recent dictations", "Your setup at a glance: mic, model, clean-up and memory."],
+    models: ["./assets/vaak-models.png", "vaak Settings, Models: one-click local speech models and memory use", "Download or switch speech models in one click."],
+    modes: ["./assets/vaak-modes.png", "vaak Settings, Modes: routing rules and voice actions", "Which app or pane gets which mode, and your voice-action packs."],
+    appearance: ["./assets/vaak-appearance.png", "vaak Settings, Appearance: window theme and a live pill preview", "Light, Dark or Auto, and the pill’s finish."],
+  };
+  const shotBtns = $$("[data-shot]"), shot = $("#shot"), shotCap = $("#shot-cap");
+  shotCap.innerHTML = "";
+  const shotStates = {};
+  Object.keys(SHOTS).forEach((k) => {
+    const p = document.createElement("p"); p.textContent = SHOTS[k][2];
+    shotCap.appendChild(p); shotStates[k] = p;
+  });
+  const shotSeg = $(".seg4"), shotKeys = Object.keys(SHOTS);
+  const showShot = (k) => {
+    const [src, alt] = SHOTS[k];
+    shotBtns.forEach((x) => x.setAttribute("aria-pressed", String(x.dataset.shot === k)));
+    shotSeg.style.setProperty("--i", shotKeys.indexOf(k));
+    shot.src = src; shot.alt = alt;
+    Object.keys(shotStates).forEach((x) => shotStates[x].classList.toggle("on", x === k));
+  };
+  shotBtns.forEach((b) => b.addEventListener("click", () => showShot(b.dataset.shot)));
+  // ← → move between pages, like a tab strip
+  shotSeg.addEventListener("keydown", (e) => {
+    const d = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0; if (!d) return;
+    e.preventDefault();
+    const cur = shotKeys.indexOf(($('.seg4 [aria-pressed="true"]') || shotBtns[0]).dataset.shot);
+    const k = shotKeys[(cur + d + shotKeys.length) % shotKeys.length];
+    showShot(k); $(`.seg4 [data-shot="${k}"]`).focus();
+  });
+  showShot("home");
+
+  /* ── install: the OS switch (R10.3). The head script preselected data-os from the user agent; the switch only
+     flips the root attribute, and CSS shows that OS's labels and panel (both share one cell, so nothing resizes). ── */
+  const seg2 = $(".seg2"), osBtns = $$(".seg2 [data-pick]");
+  const osItems = $$("#os-menu [data-os-pick]");
+  const setOS = (os) => {
+    document.documentElement.dataset.os = os;
+    osBtns.forEach((b, j) => { const on = b.dataset.pick === os; b.setAttribute("aria-pressed", String(on)); if (on) seg2.style.setProperty("--i", j); });
+    osItems.forEach((b) => b.setAttribute("aria-checked", String(b.dataset.osPick === os)));
+  };
+
+  /* ── hero split Download (R12.2): the caret is a menu button for the same page-wide OS state ── */
+  (function osMenu() {
+    const btn = document.getElementById("os-menu-btn"), menu = document.getElementById("os-menu");
+    if (!btn || !menu) return;
+    const open = (focusIdx) => {
+      menu.hidden = false; btn.setAttribute("aria-expanded", "true");
+      const cur = osItems.findIndex((b) => b.getAttribute("aria-checked") === "true");
+      const i = focusIdx === "last" ? osItems.length - 1 : focusIdx === "first" ? 0 : Math.max(0, cur);
+      osItems[i].focus();
+    };
+    const close = (refocus) => {
+      if (menu.hidden) return;
+      menu.hidden = true; btn.setAttribute("aria-expanded", "false");
+      if (refocus) btn.focus();
+    };
+    btn.addEventListener("click", () => (menu.hidden ? open() : close(true)));
+    btn.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowDown") { e.preventDefault(); open("first"); }
+      else if (e.key === "ArrowUp") { e.preventDefault(); open("last"); }
+    });
+    osItems.forEach((b) => b.addEventListener("click", () => { setOS(b.dataset.osPick); close(true); }));
+    menu.addEventListener("keydown", (e) => {
+      const i = osItems.indexOf(document.activeElement);
+      const go = (k) => { e.preventDefault(); osItems[(k + osItems.length) % osItems.length].focus(); };
+      if (e.key === "ArrowDown") go(i + 1);
+      else if (e.key === "ArrowUp") go(i - 1);
+      else if (e.key === "Home") go(0);
+      else if (e.key === "End") go(osItems.length - 1);
+      else if (e.key === "Escape") { e.preventDefault(); close(true); }
+      else if (e.key === "Tab") close(false);
+    });
+    document.addEventListener("pointerdown", (e) => { if (!menu.hidden && !btn.contains(e.target) && !menu.contains(e.target)) close(false); });
+  })();
+  osBtns.forEach((b) => b.addEventListener("click", () => setOS(b.dataset.pick)));
+  seg2.addEventListener("keydown", (e) => {
+    const d = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0; if (!d) return;
+    e.preventDefault();
+    const cur = osBtns.findIndex((b) => b.getAttribute("aria-pressed") === "true");
+    const b = osBtns[(cur + d + osBtns.length) % osBtns.length];
+    setOS(b.dataset.pick); b.focus();
+  });
+  setOS(document.documentElement.dataset.os === "linux" ? "linux" : "win");
+
+  /* ── copy buttons (fixed width: Copy / Copied swap in place) ──────────── */
+  $$("[data-copy]").forEach((b) => b.addEventListener("click", async () => {
+    const src = $(b.dataset.copy), text = src.textContent;
+    try { await navigator.clipboard.writeText(text); }
+    catch (_) {
+      const r = document.createRange(); r.selectNodeContents(src);
+      const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); document.execCommand("copy"); sel.removeAllRanges();
+    }
+    b.classList.add("done");                          // "Copy"/"Copied" are stacked: the button never resizes
+    setTimeout(() => b.classList.remove("done"), 1600);
+  }));
+})();
+</script>
+<script>
+/* ── developers: start ── self-contained: needs only shared/icons.js (glyphs) and, optionally, shared/pill.js
+   (VaakPill.typeInto); every cycle runs only while on screen and not at all under reduced motion. */
+(function () {
+  "use strict";
+  const dv = document.querySelector(".dv");
+  if (!dv) return;
+  const $ = (s, r = dv) => r.querySelector(s);
+  const $$ = (s, r = dv) => [...r.querySelectorAll(s)];
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  // Labels are stacked in one grid cell, so chips never change width.
+  const showStack = (el, i) => $$(":scope > span", el).forEach((sp, k) => sp.classList.toggle("on", k === i));
+  function cycler(root, steps, ms, onStep) {
+    let i = 0, timer = 0;
+    if (reduced) return;
+    new IntersectionObserver((es) => {
+      clearInterval(timer); timer = 0;
+      if (es[0].isIntersecting) timer = setInterval(() => { i = (i + 1) % steps; onStep(i); }, ms);
+    }, { threshold: 0.4 }).observe(root);
+  }
+
+  // Terminal: focus moves to a pane → the pill follows (app + mode) and listens (red) → on release the words paste
+  // whole into that pane and the lamp turns green. Only the agent pane and the shell pane take turns.
+  const panes = $$("#panes [data-pane]"), paneApp = $("#paneApp"), paneMode = $("#paneMode"), paneLamp = $("#paneLamp");
+  let pasteT = 0;
+  cycler($("#panes"), 2, 3400, (i) => {
+    clearTimeout(pasteT);
+    panes.forEach((p, k) => { p.classList.toggle("on", k === i); p.classList.remove("pasted"); });
+    showStack(paneApp, i); showStack(paneMode, i);
+    paneLamp.classList.remove("done");
+    pasteT = setTimeout(() => { panes[i].classList.add("pasted"); paneLamp.classList.add("done"); }, 1300);
+  });
+
+  // Clean clipboard: the three states light in turn; under reduced motion all three show at once.
+  const clip = $("#clipFlow"), clipSteps = $$(".cb-step", clip);
+  if (reduced) clip.classList.add("still");
+  cycler(clip, clipSteps.length, 1700, (i) => clipSteps.forEach((s, k) => s.classList.toggle("on", k === i)));
+
+  // Never auto-executes: the command types itself once, then waits at the prompt.
+  const typed = $("#typed");
+  let typedOnce = false;
+  new IntersectionObserver((es) => {
+    if (!es[0].isIntersecting || typedOnce) return;
+    typedOnce = true;
+    const text = "git status";
+    if (reduced || !window.VaakPill || !VaakPill.typeInto) { typed.textContent = text; return; }
+    setTimeout(() => VaakPill.typeInto(typed, text, { cps: 18 }), 500);
+  }, { threshold: 0.6 }).observe(typed.closest(".tile"));
+
+  // The plugin file in an editor: TOML highlighting, a line-number gutter, the current line, a minimap.
+  const tomlCode = $("#tomlCode"), tomlMap = $("#tomlMap"), tomlView = $("#tomlView");
+  const esc = (t) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  function hlToml(line) {
+    if (/^\s*\[\[?[\w.-]+\]\]?\s*$/.test(line)) return `<span class="h">${esc(line)}</span>`;
+    return line.replace(/("(?:[^"\\]|\\.)*")|(#.*$)|\b(true|false)\b|(\b\d+\b)|([A-Za-z_][\w-]*)(?=\s*=)|([^"#A-Za-z_\d]+|[A-Za-z_\d]+)/g,
+      (m, str, com, bool, num, key, rest) =>
+        str ? `<span class="s">${esc(str)}</span>` : com ? `<span class="c">${esc(com)}</span>` :
+        bool || num ? `<span class="v">${m}</span>` : key ? `<span class="k">${key}</span>` : esc(rest));
+  }
+  const tomlLines = tomlCode.textContent.split("\n"), cur = Number(tomlCode.dataset.cur);
+  tomlCode.innerHTML = tomlLines.map((l, k) =>
+    `<span class="l${k + 1 === cur ? " cur" : ""}"><span class="n" aria-hidden="true">${k + 1}</span>${hlToml(l) || " "}</span>`).join("");
+  tomlMap.insertAdjacentHTML("afterbegin", tomlLines.map((l) => {
+    const w = Math.min(100, Math.round(l.replace(/\s+$/, "").length * 1.6));
+    return `<i class="${!l.trim() ? "e" : /^\s*\[/.test(l) ? "h" : ""}" style="width:${w}%;margin-left:${(l.length - l.trimStart().length) * 1.6}%"></i>`;
+  }).join(""));
+  function syncMap() {   // the minimap's viewport follows the scroll position
+    const mapH = tomlLines.length * 3, k = tomlCode.clientHeight / tomlCode.scrollHeight;
+    tomlView.style.height = (mapH * Math.min(1, k) + 4).toFixed(1) + "px";
+    tomlView.style.transform = `translateY(${(tomlCode.scrollTop / tomlCode.scrollHeight * mapH).toFixed(1)}px)`;
+  }
+  tomlCode.addEventListener("scroll", syncMap, { passive: true });
+  new ResizeObserver(syncMap).observe(tomlCode);
+
+  // AI clean-up: a 3-way switch whose caption swaps in one fixed slot.
+  const cleanBtns = $$("[data-clean]"), cleanSeg = $(".seg3"), cleanCap = $("#cleanCap");
+  function setClean(n) {
+    cleanBtns.forEach((b, k) => b.setAttribute("aria-pressed", String(k === n)));
+    cleanSeg.style.setProperty("--i", n);
+    showStack(cleanCap, n);
+  }
+  cleanBtns.forEach((b, i) => {
+    b.addEventListener("click", () => setClean(i));
+    b.addEventListener("keydown", (e) => {
+      const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+      if (!d) return;
+      e.preventDefault();
+      const n = (i + d + cleanBtns.length) % cleanBtns.length; cleanBtns[n].focus(); setClean(n);
+    });
+  });
+
+  // Icon copy buttons (icon swap in one grid cell).
+  $$("[data-dv-copy]").forEach((b) => b.addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(b.dataset.dvCopy); } catch (_) { /* file:// may block the clipboard; the icon still confirms */ }
+    const sw = $(".swap", b); sw.dataset.on = "true";
+    setTimeout(() => { sw.dataset.on = "false"; }, 1600);
+  }));
+})();
+/* ── developers: end ── */
+</script>
+<script>
+/* nav jumps: --header-h follows the sticky header's real height (it changes with width, fonts and the theme switch),
+   so every scroll-margin-top lands the heading 32px clear of it */
+(function () {
+  const h = document.querySelector("header"); if (!h) return;
+  const set = () => document.documentElement.style.setProperty("--header-h", Math.ceil(h.getBoundingClientRect().height) + "px");
+  set(); new ResizeObserver(set).observe(h);
+})();
+</script>
+<script src="./scripts/scrollbars.js"></script>
+</body>
+</html>

@@ -1,0 +1,77 @@
+/* Round 3 shared structure: carousel, bento grid, Indian-languages strip.
+   Structure only — sizes, snapping, spans. Each page themes colours, type, surfaces and the slide/tile visuals.
+   Every size here is fixed: no slide, tile or strip grows with its content (owner's rule). */
+
+/* ── Carousel ─────────────────────────────────────────────────────────────── */
+[data-carousel] { --car-w: 380px; --car-h: 360px; --car-gap: 20px; position: relative; }
+.car-track {
+  display: flex; gap: var(--car-gap);
+  overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain;
+  scroll-snap-type: x mandatory; scroll-behavior: smooth;
+  scrollbar-width: none; padding-bottom: 2px;
+}
+.car-track::-webkit-scrollbar { display: none; }
+/* End spacer: lets the last slide snap to the start, so the counter can reach "8 / 8" on wide screens. */
+.car-track::after { content: ""; flex: 0 0 calc(100% - var(--car-w) - var(--car-gap)); }
+.car-track:focus-visible { outline: 2px solid currentColor; outline-offset: 6px; }
+.car-slide {
+  flex: 0 0 var(--car-w); width: var(--car-w); height: var(--car-h);
+  scroll-snap-align: start; overflow: hidden; box-sizing: border-box; position: relative;
+}
+.car-controls { display: flex; align-items: center; gap: 12px; }
+[data-car-count] {
+  display: inline-block; width: 4.5em; text-align: center;
+  font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+[data-car-prev], [data-car-next] { width: 44px; height: 44px; flex: none; }
+[data-car-prev]:disabled, [data-car-next]:disabled { opacity: .35; cursor: default; }
+@media (max-width: 640px) { [data-carousel] { --car-w: min(82vw, 340px); --car-h: 380px; --car-gap: 14px; } }
+
+/* ── Bento ────────────────────────────────────────────────────────────────── */
+.bento {
+  --bento-row: 210px; --bento-gap: 16px;
+  display: grid; grid-template-columns: repeat(12, minmax(0, 1fr));
+  grid-auto-rows: var(--bento-row); gap: var(--bento-gap);
+}
+.bento > * { min-width: 0; min-height: 0; overflow: hidden; box-sizing: border-box; position: relative; }
+.b-6x2 { grid-column: span 6; grid-row: span 2; }
+.b-4x2 { grid-column: span 4; grid-row: span 2; }
+.b-3x1 { grid-column: span 3; }
+.b-4x1 { grid-column: span 4; }
+.b-6x1 { grid-column: span 6; }
+.b-12x1 { grid-column: 1 / -1; }
+.b-third { grid-column: span 4; }
+/* 1180, not 1020: the board's iframe at 1440 is ~1100 px wide, too narrow for 3- and 4-span tiles at a fixed row height. */
+@media (max-width: 1180px) {
+  .bento { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .b-6x2, .b-4x2, .b-6x1, .b-12x1 { grid-column: span 6; }
+  .b-3x1, .b-4x1 { grid-column: span 3; }
+  .b-third { grid-column: span 2; }
+}
+@media (max-width: 640px) {
+  .bento { grid-template-columns: minmax(0, 1fr); --bento-row: 200px; }
+  .b-6x2, .b-4x2, .b-6x1, .b-12x1, .b-3x1, .b-4x1, .b-third { grid-column: auto; }
+}
+
+/* ── Indian-languages strip ───────────────────────────────────────────────── */
+/* Every item is the same fixed cell: the native name centred in a fixed-height row, the English name in a fixed row
+   under it. Mixed scripts have very different baselines and ascenders, so baseline alignment looks ragged; equal
+   cells centred on one axis read as one aligned row. Pages theme fonts and may change --item-w / --name-h. */
+.lang-strip { --strip-h: 80px; --item-w: 150px; --name-h: 40px; --en-h: 16px;
+  height: var(--strip-h); overflow: hidden; position: relative; }
+.lang-run { display: flex; width: max-content; animation: lang-marquee 70s linear infinite; }
+.lang-strip:hover .lang-run, .lang-strip:focus-within .lang-run, .lang-strip.is-offscreen .lang-run { animation-play-state: paused; }
+.lang-strip .lang-row { display: flex; align-items: center; gap: 0; margin: 0; padding: 0; list-style: none; height: var(--strip-h); }
+.lang-strip .lang-row li { flex: 0 0 var(--item-w); width: var(--item-w); display: grid;
+  grid-template-rows: var(--name-h) var(--en-h); row-gap: 4px; justify-items: center; align-items: center; white-space: nowrap; }
+.lang-strip .lang-row li::before, .lang-strip .lang-row li::after { content: none; }
+.lang-strip .lang-row bdi { display: flex; align-items: center; justify-content: center; height: var(--name-h); max-width: calc(var(--item-w) - 12px); }
+.lang-strip .lang-en { display: block; height: var(--en-h); line-height: var(--en-h); font-size: 11.5px; opacity: .6; }
+.lang-strip.is-static { overflow-x: auto; overflow-y: hidden; scrollbar-width: none; } /* floating thumb from scrollbars.js */
+.lang-strip.is-static .lang-row { width: max-content; }
+@keyframes lang-marquee { from { transform: translateX(0); } to { transform: translateX(-50%); } }
+
+/* ── The real app icon (shared/vaak-mark.svg = apps/vaak-settings/src-tauri/icons, व. on graphite) ───────────── */
+.appicon { display: block; flex: none; width: var(--appicon, 28px); height: var(--appicon, 28px); border-radius: 22.3%;
+  box-shadow: 0 0 0 1px var(--appicon-ring, rgba(255, 255, 255, .14)), 0 6px 16px -8px rgba(0, 0, 0, .45); }
+.brand-lockup { display: inline-flex; align-items: center; gap: 10px; }

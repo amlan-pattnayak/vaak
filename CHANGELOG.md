@@ -2,7 +2,7 @@
 
 All notable changes to **vaak** are documented here.
 
-## [Unreleased]
+## [0.2.0-alpha.1] - 2026-12-14
 
 ### Added
 - **Native Linux Desktop Support (x64, X11 + Wayland — `crates/vaak-linux`):**

@@ -1,14 +1,29 @@
 const REPO = "amlan-pattnayak/vaak";
 const RELEASES_PAGE = `https://github.com/${REPO}/releases`;
 const RELEASES_API = `https://api.github.com/repos/${REPO}/releases?per_page=10`;
-const CACHE_TTL_SECS = 300;
+const RELEASES_ATOM = `https://github.com/${REPO}/releases.atom`;
+const EDGE_CACHE_TTL_SECS = 300;
 
 const TARGETS = {
-  "/download/windows": "vaak-setup-x64.exe",
-  "/download/linux": "vaak-linux-x64.tar.gz",
+  "/download/windows": {
+    asset: "vaak-setup-x64.exe",
+    fallback: `https://github.com/${REPO}/releases/download/v0.1.0-alpha.1/vaak-setup-x64.exe`,
+  },
+  "/download/vaak-setup-x64.exe": {
+    asset: "vaak-setup-x64.exe",
+    fallback: `https://github.com/${REPO}/releases/download/v0.1.0-alpha.1/vaak-setup-x64.exe`,
+  },
+  "/download/linux": {
+    asset: "vaak-linux-x64.tar.gz",
+    fallback: RELEASES_PAGE,
+  },
+  "/download/vaak-linux-x64.tar.gz": {
+    asset: "vaak-linux-x64.tar.gz",
+    fallback: RELEASES_PAGE,
+  },
 };
 
-async function resolveAssetUrl(assetName) {
+async function resolveFromApi(assetName) {
   try {
     const res = await fetch(RELEASES_API, {
       headers: {
@@ -26,9 +41,31 @@ async function resolveAssetUrl(assetName) {
         return asset.browser_download_url;
       }
     }
-  } catch (_) {
-    // Fall back to the releases page if GitHub is unreachable.
-  }
+  } catch (_) {}
+  return null;
+}
+
+// GitHub's Atom feed is not subject to api.github.com's 60 req/hr shared-IP limit.
+async function resolveFromAtom(assetName) {
+  try {
+    const res = await fetch(RELEASES_ATOM, {
+      headers: { "User-Agent": "vaak-site-downloader" },
+    });
+    if (!res.ok) return null;
+    const xml = await res.text();
+    const tags = [...xml.matchAll(/\/releases\/tag\/([^"'<>\s]+)/g)].map((m) => m[1]);
+    for (const tag of tags.slice(0, 5)) {
+      const candidate = `https://github.com/${REPO}/releases/download/${tag}/${assetName}`;
+      const head = await fetch(candidate, {
+        method: "HEAD",
+        redirect: "manual",
+        headers: { "User-Agent": "vaak-site-downloader" },
+      });
+      if (head.status === 200 || head.status === 302) {
+        return candidate;
+      }
+    }
+  } catch (_) {}
   return null;
 }
 
@@ -39,37 +76,53 @@ export default {
     }
     const url = new URL(request.url);
     const normalized = url.pathname.replace(/\/+$/, "");
-    const assetName = TARGETS[normalized];
-    if (!assetName) {
+    const target = TARGETS[normalized];
+    if (!target) {
       return new Response("Not Found", { status: 404 });
     }
 
-    const cacheKey = new Request(`https://vaak.amlan.io${normalized}`, { method: "GET" });
+    const cacheKey = new Request(`https://vaak.amlan.io/_dl-cache/${target.asset}`, { method: "GET" });
     const cache = caches.default;
     const cached = await cache.match(cacheKey);
     if (cached) {
-      return request.method === "HEAD"
-        ? new Response(null, { status: cached.status, headers: cached.headers })
-        : cached;
+      const location = cached.headers.get("Location");
+      if (location) {
+        return new Response(null, {
+          status: 302,
+          headers: {
+            Location: location,
+            "Cache-Control": "no-store",
+          },
+        });
+      }
     }
 
-    const assetUrl = await resolveAssetUrl(assetName);
+    const assetUrl =
+      (await resolveFromApi(target.asset)) ||
+      (await resolveFromAtom(target.asset));
+
     if (assetUrl) {
-      const response = new Response(null, {
+      const cacheEntry = new Response(null, {
         status: 302,
         headers: {
           Location: assetUrl,
-          "Cache-Control": `public, max-age=${CACHE_TTL_SECS}`,
+          "Cache-Control": `public, max-age=${EDGE_CACHE_TTL_SECS}`,
         },
       });
-      ctx.waitUntil(cache.put(cacheKey, response.clone()));
-      return response;
+      ctx.waitUntil(cache.put(cacheKey, cacheEntry));
+      return new Response(null, {
+        status: 302,
+        headers: {
+          Location: assetUrl,
+          "Cache-Control": "no-store",
+        },
+      });
     }
 
     return new Response(null, {
       status: 302,
       headers: {
-        Location: RELEASES_PAGE,
+        Location: target.fallback,
         "Cache-Control": "no-store",
       },
     });

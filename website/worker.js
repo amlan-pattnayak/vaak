@@ -7,19 +7,19 @@ const EDGE_CACHE_TTL_SECS = 300;
 const TARGETS = {
   "/download/windows": {
     asset: "vaak-setup-x64.exe",
-    fallback: `https://github.com/${REPO}/releases/download/v0.1.0-alpha.1/vaak-setup-x64.exe`,
+    fallback: `https://github.com/${REPO}/releases/download/v0.2.0-alpha.1/vaak-setup-x64.exe`,
   },
   "/download/vaak-setup-x64.exe": {
     asset: "vaak-setup-x64.exe",
-    fallback: `https://github.com/${REPO}/releases/download/v0.1.0-alpha.1/vaak-setup-x64.exe`,
+    fallback: `https://github.com/${REPO}/releases/download/v0.2.0-alpha.1/vaak-setup-x64.exe`,
   },
   "/download/linux": {
     asset: "vaak-linux-x64.tar.gz",
-    fallback: RELEASES_PAGE,
+    fallback: `https://github.com/${REPO}/releases/download/v0.2.0-alpha.1/vaak-linux-x64.tar.gz`,
   },
   "/download/vaak-linux-x64.tar.gz": {
     asset: "vaak-linux-x64.tar.gz",
-    fallback: RELEASES_PAGE,
+    fallback: `https://github.com/${REPO}/releases/download/v0.2.0-alpha.1/vaak-linux-x64.tar.gz`,
   },
 };
 

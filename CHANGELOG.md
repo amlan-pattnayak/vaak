@@ -2,7 +2,7 @@
 
 All notable changes to **vaak** are documented here.
 
-## [0.1.0-alpha.1] - Unreleased
+## [0.1.0-alpha.1] - 2026-12-14
 
 ### Highlights
 - **Windows 11 + WSL2 Voice Dictation Daemon (`vaak.exe`):** Push-to-talk (`Right Alt`), hands-free double-tap, `Right Alt + Shift` Structured Prompt override, `Esc` cancel, warm WASAPI capture, synthesized listening sound cues, and `Win+V`-clean clipboard injection with cross-window focus guards.

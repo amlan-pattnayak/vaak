@@ -59,32 +59,54 @@ pub fn get_context() -> Result<WslContext> {
     Ok(WslContext::default())
 }
 
-/// Queries terminal context scoped to a focused Linux terminal emulator PID when available,
-/// falling back to global multiplexer / PTY discovery.
+/// Queries terminal context strictly scoped to a focused Linux terminal emulator PID.
+///
+/// Unlike global [`get_context`] (used in WSL2 where Windows cannot see Linux window PIDs),
+/// this walks the focused terminal's descendant process subtree and only queries `herdr`,
+/// `tmux`, or `zellij` when that multiplexer is actually running inside the focused terminal.
+/// If `terminal_pid == 0` or no matching descendant exists, returns `WslContext::default()` so
+/// dictation never hijacks an unrelated terminal window.
 pub fn get_context_for_pid(terminal_pid: u32) -> Result<WslContext> {
+    if terminal_pid == 0 {
+        return Ok(WslContext::default());
+    }
     #[cfg(unix)]
-    if terminal_pid > 0 {
-        if let Some((leaf_pid, leaf_cmd)) = find_leaf_process(terminal_pid) {
-            let lower = leaf_cmd.to_ascii_lowercase();
-            if lower.contains("herdr") {
-                if let Some(ctx) = get_herdr_context() {
-                    return Ok(ctx);
+    {
+        let descendants = collect_descendants(terminal_pid);
+        if descendants.is_empty() {
+            return Ok(WslContext::default());
+        }
+
+        // Check if a multiplexer client actually lives inside this focused terminal's subtree.
+        for &pid in &descendants {
+            if let Some(cmd) = read_proc_command(pid) {
+                let lower = cmd.to_ascii_lowercase();
+                if lower.contains("herdr") {
+                    if let Some(ctx) = get_herdr_context() {
+                        return Ok(ctx);
+                    }
+                } else if lower == "tmux" || lower.starts_with("tmux:") {
+                    if let Some(ctx) = get_tmux_context_for_client(pid) {
+                        return Ok(ctx);
+                    }
+                } else if lower.contains("zellij") {
+                    if let Some(ctx) = get_zellij_context() {
+                        return Ok(ctx);
+                    }
                 }
-            } else if lower.contains("tmux") {
-                if let Some(ctx) = get_tmux_context() {
-                    return Ok(ctx);
-                }
-            } else if lower.contains("zellij") {
-                if let Some(ctx) = get_zellij_context() {
-                    return Ok(ctx);
-                }
-            } else if leaf_pid != terminal_pid {
+            }
+        }
+
+        // Plain terminal (no multiplexer in this window): inspect its deepest foreground process.
+        if let Some(&leaf_pid) = descendants.last() {
+            if let Some(leaf_cmd) = read_proc_command(leaf_pid) {
                 let cwd = std::fs::read_link(format!("/proc/{leaf_pid}/cwd"))
                     .ok()
                     .map(|p| p.to_string_lossy().to_string())
                     .unwrap_or_default();
                 let (git_branch, repo_terms) = harvest_git_context(&cwd);
-                let (nvim_socket, nvim_mode) = detect_nvim_for_process(leaf_pid, &leaf_cmd, &leaf_cmd);
+                let (nvim_socket, nvim_mode) =
+                    detect_nvim_for_process(leaf_pid, &leaf_cmd, &leaf_cmd);
                 return Ok(WslContext {
                     in_tmux: false,
                     multiplexer: Some("direct".to_string()),
@@ -100,9 +122,39 @@ pub fn get_context_for_pid(terminal_pid: u32) -> Result<WslContext> {
             }
         }
     }
-    #[cfg(not(unix))]
-    let _ = terminal_pid;
-    get_context()
+    Ok(WslContext::default())
+}
+
+#[cfg(unix)]
+fn collect_descendants(root_pid: u32) -> Vec<u32> {
+    let mut visited = HashSet::new();
+    visited.insert(root_pid);
+    let mut queue = std::collections::VecDeque::new();
+    queue.push_back(root_pid);
+    let mut out = Vec::new();
+
+    while let Some(pid) = queue.pop_front() {
+        if out.len() >= 128 {
+            break;
+        }
+        let task_dir = format!("/proc/{pid}/task");
+        let Ok(tasks) = std::fs::read_dir(&task_dir) else {
+            continue;
+        };
+        for entry in tasks.flatten() {
+            let children_path = entry.path().join("children");
+            let Ok(raw) = std::fs::read_to_string(&children_path) else {
+                continue;
+            };
+            for child in raw.split_whitespace().filter_map(|s| s.parse::<u32>().ok()) {
+                if visited.insert(child) {
+                    out.push(child);
+                    queue.push_back(child);
+                }
+            }
+        }
+    }
+    out
 }
 
 /// Parsed `herdr pane current`: pane id, the agent herdr reports (if any), a program name
@@ -239,9 +291,40 @@ fn get_herdr_context() -> Option<WslContext> {
 }
 
 fn get_tmux_context() -> Option<WslContext> {
-    let out = Command::new("tmux")
+    get_tmux_context_target(None)
+}
+
+#[cfg(unix)]
+fn get_tmux_context_for_client(client_pid: u32) -> Option<WslContext> {
+    if let Ok(out) = Command::new("tmux")
+        .args(["list-clients", "-F", "#{client_pid}\t#{client_tty}"])
+        .output()
+    {
+        if out.status.success() {
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            for line in stdout.lines() {
+                let mut parts = line.split('\t');
+                let pid = parts.next().and_then(|s| s.trim().parse::<u32>().ok());
+                let tty = parts.next().map(str::trim).filter(|s| !s.is_empty());
+                if pid == Some(client_pid) {
+                    if let Some(tty) = tty {
+                        return get_tmux_context_target(Some(tty));
+                    }
+                }
+            }
+        }
+    }
+    get_tmux_context_target(None)
+}
+
+fn get_tmux_context_target(target_client: Option<&str>) -> Option<WslContext> {
+    let mut cmd = Command::new("tmux");
+    cmd.arg("display-message");
+    if let Some(target) = target_client {
+        cmd.args(["-t", target]);
+    }
+    let out = cmd
         .args([
-            "display-message",
             "-p",
             "#{pane_id}\t#{pane_pid}\t#{pane_current_command}\t#{pane_current_path}",
         ])
@@ -860,5 +943,14 @@ mod tests {
             classify_script_arg("/usr/bin/opencode").as_deref(),
             Some("opencode")
         );
+    }
+
+    #[test]
+    fn get_context_for_pid_zero_does_not_leak_global_multiplexer() {
+        let ctx = get_context_for_pid(0).expect("pid 0 returns empty context");
+        assert!(!ctx.in_tmux);
+        assert!(ctx.multiplexer.is_none());
+        assert!(ctx.pane_id.is_none());
+        assert!(!ctx.can_bridge_inject());
     }
 }

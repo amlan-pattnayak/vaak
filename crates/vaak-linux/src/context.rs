@@ -36,6 +36,7 @@ impl ContextDetector for LinuxContextDetector {
             wsl: None,
             focus_editable: false,
             hwnd: info.handle,
+            pid: info.pid,
         })
     }
 }

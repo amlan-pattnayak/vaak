@@ -1527,9 +1527,12 @@ async fn run_daemon(
                             && !is_windows_shell_title(&active_ctx.window_title)
                         {
                             let bridge = Arc::clone(&wsl_bridge);
+                            let target_pid = active_ctx.pid;
                             active_ctx.wsl = tokio::time::timeout(
                                 Duration::from_millis(800),
-                                tokio::task::spawn_blocking(move || bridge.get_context()),
+                                tokio::task::spawn_blocking(move || {
+                                    bridge.get_context_for_target(target_pid)
+                                }),
                             )
                             .await
                             .ok()

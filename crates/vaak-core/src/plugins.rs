@@ -707,6 +707,7 @@ mod tests {
             wsl: None,
             focus_editable,
             hwnd: 1234,
+            pid: 0,
         }
     }
 
@@ -856,6 +857,7 @@ mod tests {
             // UI Automation reports terminals as not editable (227 of 230 terminal dictations in the log).
             focus_editable: false,
             hwnd: 42,
+            pid: 0,
         }
     }
 
@@ -867,6 +869,7 @@ mod tests {
             wsl: None,
             focus_editable,
             hwnd: 7,
+            pid: 0,
         }
     }
 

@@ -25,6 +25,9 @@ pub struct TargetContext {
     /// Native foreground window handle (HWND on Windows) captured at key-down to prevent cross-window injection.
     #[serde(default)]
     pub hwnd: isize,
+    /// Native foreground window process ID (0 when unknown), used on Linux to scope terminal/mux discovery.
+    #[serde(default)]
+    pub pid: u32,
 }
 
 impl Default for TargetContext {
@@ -36,6 +39,7 @@ impl Default for TargetContext {
             wsl: None,
             focus_editable: false,
             hwnd: 0,
+            pid: 0,
         }
     }
 }

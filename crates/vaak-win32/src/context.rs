@@ -117,6 +117,7 @@ impl ContextDetector for Win32ContextDetector {
                 wsl: None,
                 focus_editable,
                 hwnd: hwnd.0 as isize,
+                pid,
             })
         }
     }

@@ -93,30 +93,59 @@ pub fn write_clipboard_only(text: &str) -> Result<()> {
         ]
     };
 
+    write_clipboard_with_candidates(text, candidates)
+}
+
+fn write_clipboard_with_candidates(text: &str, candidates: &[(&str, &[&str])]) -> Result<()> {
+    let mut last_err: Option<String> = None;
+
     for (bin, args) in candidates {
         if !has_bin(bin) {
             continue;
         }
-        let Ok(mut child) = Command::new(bin)
+        let mut child = match Command::new(bin)
             .args(*args)
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
-        else {
-            continue;
+        {
+            Ok(c) => c,
+            Err(e) => {
+                last_err = Some(format!("{bin} failed to spawn: {e}"));
+                continue;
+            }
         };
-        if let Some(mut stdin) = child.stdin.take() {
-            let _ = stdin.write_all(text.as_bytes());
+
+        let write_ok = if let Some(mut stdin) = child.stdin.take() {
+            stdin.write_all(text.as_bytes()).is_ok() && stdin.flush().is_ok()
+        } else {
+            false
+        };
+        if !write_ok {
+            let _ = child.kill();
+            let _ = child.wait();
+            last_err = Some(format!("{bin} failed writing clipboard bytes to stdin"));
+            continue;
         }
-        // Note: `xclip` and `wl-copy` daemonize in the background to serve paste requests;
-        // wait briefly for immediate exit status without hanging if stdout/stderr are closed.
-        let _ = child.wait();
-        return Ok(());
+
+        match child.wait() {
+            Ok(status) if status.success() => return Ok(()),
+            Ok(status) => {
+                last_err = Some(format!("{bin} exited with {status}"));
+            }
+            Err(e) => {
+                last_err = Some(format!("failed waiting on {bin}: {e}"));
+            }
+        }
     }
 
     Err(anyhow!(
-        "no Linux clipboard tool found (install `wl-clipboard` on Wayland or `xclip`/`xsel` on X11)"
+        "{}",
+        last_err.unwrap_or_else(|| {
+            "no Linux clipboard tool found (install `wl-clipboard` on Wayland or `xclip`/`xsel` on X11)"
+                .to_string()
+        })
     ))
 }
 
@@ -363,5 +392,19 @@ impl TextInjector for LinuxClipboardInjector {
         Ok(InjectOutcome::Injected {
             method: method.to_string(),
         })
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clipboard_writer_falls_back_on_helper_failure_and_errors_when_all_fail() {
+        // First candidate (`false`) exits non-zero; second (`cat`) consumes stdin and exits 0.
+        assert!(write_clipboard_with_candidates("hello", &[("false", &[]), ("cat", &[])]).is_ok());
+
+        // When every candidate fails, an error is returned rather than falsely reporting Ok(()).
+        assert!(write_clipboard_with_candidates("hello", &[("false", &[])]).is_err());
     }
 }

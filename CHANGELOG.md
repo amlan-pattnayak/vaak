@@ -1,0 +1,15 @@
+# Changelog
+
+All notable changes to **vaak** are documented here.
+
+## [0.1.0-alpha.1] - Unreleased
+
+### Highlights
+- **Windows 11 + WSL2 Voice Dictation Daemon (`vaak.exe`):** Push-to-talk (`Right Alt`), hands-free double-tap, `Right Alt + Shift` Structured Prompt override, `Esc` cancel, warm WASAPI capture, synthesized listening sound cues, and `Win+V`-clean clipboard injection with cross-window focus guards.
+- **Tally Light Ceramic & Dark Ceramic Floating Pill (`vaak-hud-rune`):** CPU-only 0-VRAM floating overlay and live status system tray, configurable independently of the Settings window theme.
+- **Multi-Language Offline & Cloud Speech-to-Text (`vaak-stt-onnx.exe` + `whisper-server`):** One-click download, switch, and delete for Whisper large-v3 turbo (GPU/CPU), NVIDIA Parakeet v3 (25 European languages), AI4Bharat IndicConformer 600M (all 22 official Indian languages), and FunASR SenseVoice Small (Chinese, English, Japanese, Korean), plus opt-in BYOK cloud STT (Sarvam AI, ElevenLabs, Groq, OpenAI, Hugging Face Router, Mistral Voxtral, Fireworks, Together).
+- **On-Demand AI Clean-up & Transforms:** Everyday dictation stays pure local STT + Tier-0 Dictionary by default; opt-in local (`Qwen3-1.7B`, local Ollama) or cloud providers (OpenRouter, Cloudflare AI Gateway, Ollama Cloud, Groq, OpenAI, Google Gemini, Anthropic, Custom) power Selection Voice Editing (*"fix grammar"*, *"make this concise"*, *"explain this"* popup), `STRUCTURED` prompts, and shell-aware `SHELL` mode (PowerShell, `cmd.exe`, WSL `bash`/`zsh`/`fish`, never auto-executes).
+- **Voice-Calibrated Personal Dictionary:** Teach names, accents, and technical terms with 1–3 voice samples and verify live with **Test sentence**.
+- **8 Declarative Voice Action Plugin Packs:** YouTube, GitHub, Gmail, Slack/Discord, VS Code/Cursor, Spotify, Selection Editing, and Global launcher/media/snippets with UI Automation focus safety.
+- **Multi-Terminal & WSL2 Bridge (`vaak-bridge`):** Native `herdr`, `tmux`, `Zellij`, direct PTY, git filename priming, and Neovim MessagePack-RPC injection.
+- **Custom Windows Installer & In-App Updater (`vaak-setup-x64.exe`):** Per-user Tally installer with Start Menu & Uninstall registration, 2-step First-Run Welcome, and SHA-256 verified in-app updates with rollback under **Settings → About**.

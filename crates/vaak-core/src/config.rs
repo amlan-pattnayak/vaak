@@ -1490,7 +1490,7 @@ mod tests {
         for agent in ["claude", "codex", "agy", "herdr", "opencode"] {
             let wsl_agent = TargetContext {
                 process_name: "wezterm-gui.exe".into(),
-                window_title: "wsl /home/apatt/projects/vaak".into(),
+                window_title: "wsl /home/dev/projects/vaak".into(),
                 wsl: Some(WslContext {
                     leaf_command: Some(agent.into()),
                     ..Default::default()
@@ -1514,7 +1514,7 @@ mod tests {
         //    (beats the terminal emulator's agent-light process rule).
         for title in [
             "Windows PowerShell",
-            "pwsh - C:\\Users\\apatt",
+            "pwsh - C:\\Users\\dev",
             "Command Prompt",
         ] {
             let wt_ps = TargetContext {
@@ -1535,7 +1535,7 @@ mod tests {
         for (proc_name, title) in [
             ("chrome.exe", "PowerShell Documentation - Google Chrome"),
             ("msedge.exe", "pwsh commands - Microsoft Edge"),
-            ("notepad.exe", "C:\\Users\\apatt\\notes.txt - Notepad"),
+            ("notepad.exe", "C:\\Users\\dev\\notes.txt - Notepad"),
         ] {
             let browser = TargetContext {
                 kind: crate::ports::TargetKind::WindowsNative,

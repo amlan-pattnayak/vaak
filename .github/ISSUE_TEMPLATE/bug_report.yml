@@ -1,0 +1,49 @@
+name: Bug report
+description: Report a crash, dictation issue, or unexpected behavior in vaak
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: >
+        Thanks for reporting a bug! Tip: open **Settings → Diagnostics → Copy a report** to copy a redacted diagnostic report (it never includes your dictations or audio).
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: A clear description of what went wrong and what you expected instead.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open ...
+        2. Hold Right Alt and say "..."
+        3. Observe ...
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: vaak version & OS
+      placeholder: "e.g. v0.1.0-alpha.1, Windows 11 24H2 (RTX 4050 / CPU only)"
+    validations:
+      required: true
+
+  - type: input
+    id: models
+    attributes:
+      label: Active Speech & Clean-up models
+      placeholder: "e.g. Whisper large-v3 turbo / Parakeet v3 / IndicConformer · Clean-up: Off / This PC / OpenRouter"
+
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostic report (optional)
+      description: Paste output from Settings → Diagnostics → Copy a report (dictations are automatically redacted).
+      render: text

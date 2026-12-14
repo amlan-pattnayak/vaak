@@ -50,13 +50,12 @@ Known gaps and unfinished work are tracked in [`docs/OPEN_ITEMS.md`](OPEN_ITEMS.
 
 | Area | Details |
 | :--- | :--- |
-| **Repo Location (WSL2)** | `/home/apatt/projects/vaak` (graduated from `/home/apatt/projects/Research_Project/01_projects/vaak/vaak`) |
 | **GitHub Remote** | `https://github.com/amlan-pattnayak/vaak` (`main` branch) |
-| **Host OS & GPU** | Windows 11 + WSL2 Ubuntu · NVIDIA RTX 4050 Laptop (6 GB VRAM) · Driver `546.18` (CUDA `12.3`) |
-| **Frontend Toolchain (WSL)** | `pnpm` + Node.js ARE installed in WSL — always run `pnpm --dir apps/vaak-settings build` (~1 s) locally before committing any TypeScript/React/CSS edits. |
-| **Rust Toolchain** | Rust (`cargo`) is **NOT** installed in WSL (intentional to keep laptop RAM free). All Rust/Tauri compilation and `cargo test` runs happen on **GitHub Actions CI**. |
-| **Windows Runtime Dir** | `C:\Users\apatt\vaak-alpha\` (`vaak.exe`, `vaak-settings.exe`, `vaak-stt-onnx.exe`, `DirectML.dll`) |
-| **Windows AppData Dir** | `C:\Users\apatt\AppData\Roaming\vaak\` (`/mnt/c/Users/apatt/AppData/Roaming/vaak/` from WSL) — holds `config.toml`, `dictionary.toml`, `modes/`, `plugins/`, `models/`, `bin/`, `history.json`, `logs/daemon.log`. |
+| **Target OS** | Windows 11 x64 + optional WSL2 (native Linux desktop support planned for the immediate post-alpha release) |
+| **Frontend Toolchain** | `pnpm` + Node.js 22 — always run `pnpm --dir apps/vaak-settings build` locally before committing any TypeScript/React/CSS edits. |
+| **Rust Toolchain** | Rust `stable` (Windows MSVC + Linux `x86_64-unknown-linux-musl`). All Rust/Tauri compilation and `cargo test` runs are verified on **GitHub Actions CI**. |
+| **Windows Install Dir** | `%LOCALAPPDATA%\vaak\` (`vaak.exe`, `vaak-settings.exe`, `vaak-stt-onnx.exe`, `DirectML.dll`) |
+| **Windows AppData Dir** | `%APPDATA%\vaak\` — holds `config.toml`, `dictionary.toml`, `modes/`, `plugins/`, `models/`, `bin/`, `history.json`, `logs/daemon.log`. |
 | **WSL2 Bridge Binary** | `~/.local/bin/vaak-bridge` (preferred; no `sudo` needed). |
 
 ---
@@ -72,71 +71,44 @@ Every `git push origin main` triggers `.github/workflows/build.yml` (and pushing
 
 There is no `cargo test --workspace` run. Not tested in CI: `vaak-cli` and `vaak-hud-rune` (no tests; only compiled as part of `vaak.exe`), the Settings & Installer Tauri crates (`apps/vaak-settings/src-tauri`, `apps/vaak-installer/src-tauri`, no tests), and the TypeScript/React app (no test suite; `pnpm build` only typechecks).
 
-### Standard Build → Download → Verify Commands (WSL bash)
+### Standard Build → Download → Verify Commands (from repo root)
 ```bash
 # 1. Local frontend typecheck & bundle (whenever apps/vaak-settings/ changes)
-pnpm --dir /home/apatt/projects/vaak/apps/vaak-settings build
+pnpm --dir apps/vaak-settings build
 
 # 2. Commit on a branch & push, then start CI for that branch
-git -C /home/apatt/projects/vaak push -u origin <branch>
+git push -u origin <branch>
 gh workflow run build.yml --repo amlan-pattnayak/vaak --ref <branch>
 
 # 3. Watch CI run (read a failed job's log with: gh api repos/amlan-pattnayak/vaak/actions/jobs/<JOB_ID>/logs)
 gh run list --repo amlan-pattnayak/vaak --branch <branch> --limit 1 --json databaseId,status,displayTitle
 gh run watch <RUN_ID> --repo amlan-pattnayak/vaak --exit-status
 
-# 4. Clean old artifacts & download fresh ones into bin/alpha-alpha/ (gitignored)
-rm -f /home/apatt/projects/vaak/bin/alpha-alpha/vaak-windows-x64/vaak.exe \
-      /home/apatt/projects/vaak/bin/alpha-alpha/vaak-settings-windows-x64/vaak-settings.exe \
-      /home/apatt/projects/vaak/bin/alpha-alpha/vaak-bridge-linux-x64/vaak-bridge
+# 4. Download the packaged installer or individual artifacts into bin/ (gitignored)
+gh run download <RUN_ID> --repo amlan-pattnayak/vaak --name vaak-installer-windows-x64 --dir bin/release
 
-gh run download <RUN_ID> --repo amlan-pattnayak/vaak --name vaak-windows-x64 --dir /home/apatt/projects/vaak/bin/alpha-alpha/vaak-windows-x64
-gh run download <RUN_ID> --repo amlan-pattnayak/vaak --name vaak-settings-windows-x64 --dir /home/apatt/projects/vaak/bin/alpha-alpha/vaak-settings-windows-x64
-gh run download <RUN_ID> --repo amlan-pattnayak/vaak --name vaak-bridge-linux-x64 --dir /home/apatt/projects/vaak/bin/alpha-alpha/vaak-bridge-linux-x64
-
-# 5. ALWAYS verify exact byte sizes (guard against truncated downloads!)
-stat -c "%s bytes %n" \
-  /home/apatt/projects/vaak/bin/alpha-alpha/vaak-windows-x64/vaak.exe \
-  /home/apatt/projects/vaak/bin/alpha-alpha/vaak-settings-windows-x64/vaak-settings.exe \
-  /home/apatt/projects/vaak/bin/alpha-alpha/vaak-bridge-linux-x64/vaak-bridge
+# 5. Verify exact byte sizes (guard against truncated downloads)
+stat -c "%s bytes %n" bin/release/vaak-setup-x64.exe bin/release/vaak-win-x64.zip
 ```
 
-A download of `vaak.exe` can take over 2 minutes; give `gh run download` a long timeout or run it in the background.
-
 ### Branches & Pull Requests
-- Work on a branch, never on `main`. Each fix gets a branch, a CI build, a hands-on check on Windows against `daemon.log`, then a PR.
+- Work on a branch, never on `main`. Each fix gets a branch, a CI build, hands-on verification on Windows against `daemon.log`, then a PR.
 - PRs may be stacked (each based on the previous branch). The repo deletes a branch when its PR merges (`delete_branch_on_merge = true`), and GitHub then retargets the next PR in the stack to `main`. Merge a stack in order.
 - Stage files by explicit path (`git add <file>…`), never a folder, so work in progress stays out of a commit.
 
-### Installing & Launching Updated Binaries
-
-**WSL2 Bridge (bash, only needed when `vaak-bridge` changes):**
-```bash
-mkdir -p ~/.local/bin
-cp /home/apatt/projects/vaak/bin/alpha-alpha/vaak-bridge-linux-x64/vaak-bridge ~/.local/bin/vaak-bridge
-chmod +x ~/.local/bin/vaak-bridge
-```
-
-**Windows Binaries:** first keep the installed pair, so a bad build can be rolled back by copying the backups over the same names (WSL bash):
-```bash
-cd /mnt/c/Users/apatt/vaak-alpha && cp -p vaak.exe vaak.exe.bak-<label> && cp -p vaak-settings.exe vaak-settings.exe.bak-<label>
-```
-Then install (PowerShell — copy from the WSL UNC path):
+### Installing & Testing Builds on Windows
+Copy `vaak-setup-x64.exe` out of any WSL UNC path to a native Windows folder first (for example `$env:USERPROFILE\Downloads\vaak-setup-x64.exe`), then run it:
 ```powershell
-Get-Process vaak, vaak-settings, vaak-stt-onnx, whisper-server, llama-server -ErrorAction SilentlyContinue | Stop-Process -Force
-Copy-Item -Force "\\wsl.localhost\Ubuntu\home\apatt\projects\vaak\bin\alpha-alpha\vaak-windows-x64\vaak.exe" "C:\Users\apatt\vaak-alpha\vaak.exe"
-Copy-Item -Force "\\wsl.localhost\Ubuntu\home\apatt\projects\vaak\bin\alpha-alpha\vaak-settings-windows-x64\vaak-settings.exe" "C:\Users\apatt\vaak-alpha\vaak-settings.exe"
-Copy-Item -Force "\\wsl.localhost\Ubuntu\home\apatt\projects\vaak\bin\alpha-alpha\vaak-stt-onnx-windows-x64\*" "C:\Users\apatt\vaak-alpha\"
-Start-Process "C:\Users\apatt\vaak-alpha\vaak-settings.exe"
+Copy-Item "\\wsl.localhost\Ubuntu\<repo>\bin\release\vaak-setup-x64.exe" "$env:USERPROFILE\Downloads\vaak-setup-x64.exe" -Force
+Start-Process "$env:USERPROFILE\Downloads\vaak-setup-x64.exe"
 ```
-*(For frontend-only `vaak-settings.exe` updates, only stop `vaak-settings` and copy `vaak-settings.exe` — the daemon stays running.)*
 
 ---
 
 ## 4. Critical Rules & Hard-Won Gotchas
 
-1. **Never execute a Windows `.exe` directly from a `\\wsl.localhost\...` 9p path** — Windows SmartScreen/Defender will hang. Always copy to `C:\Users\apatt\vaak-alpha\` first.
-2. **Always verify downloaded binary sizes** with `stat -c "%s bytes %n"` (`vaak.exe` ≈ 31.3 MB, `vaak-settings.exe` ≈ 16.8 MB, `vaak-stt-onnx.exe` ≈ 23.9 MB, `vaak-bridge` ≈ 1.05 MB).
+1. **Never execute a Windows `.exe` directly from a `\\wsl.localhost\...` 9p path** — Windows SmartScreen/Defender will hang. Always copy to a native Windows path (such as `$env:USERPROFILE\Downloads\` or `%LOCALAPPDATA%\vaak\`) first.
+2. **Always verify downloaded binary sizes** with `stat -c "%s bytes %n"` before installing.
 3. **Follow `apps/vaak-settings/DESIGN.md` strictly:** Tally direction, vendored Gesso components only (`src/components/ui/`), `--spring` motion, ink accent + 3 reserved hues ONLY (red `--vaak-live`, green `--vaak-level`, amber `--vaak-cloud` strictly when data leaves this PC). **Keep the existing sidebar layout and theme switcher untouched.** API keys live strictly on the **Providers & API keys** sub-page (never on main pages) and are shown only as a write-only prefix+suffix masked fingerprint.
 4. **Never straitjacket to one terminal/multiplexer/OS:** Keep `vaak-core` 100% OS-agnostic and support any terminal/multiplexer (`Rex`, `Ghostty`, `WezTerm`, `Windows Terminal`, `herdr`, `tmux`, `Zellij`, direct PTY).
 5. **Respect safety & stability invariants:**
@@ -147,26 +119,23 @@ Start-Process "C:\Users\apatt\vaak-alpha\vaak-settings.exe"
    - Paste only into the window that was focused at key-down (`TargetContext.hwnd`); otherwise copy and say so.
    - History's Play, the `PasteAgain` IPC request and the tray's Replay copy to the clipboard; they never paste into the window in front (that is usually Settings).
    - Ctrl+C for a selection command is never sent to a terminal or an unidentified window (it interrupts the running program).
-6. **Live logs for debugging:** Inspect `/mnt/c/Users/apatt/AppData/Roaming/vaak/logs/daemon.log` to see exact `[REC]` target badges, window titles, STT/LLM latencies, and injection methods. Tags: `[REC]`, `[RAW]`, `[DONE]`, `[LLM]`, `[EDIT]`, `[PLUG]`, `[Plugin]`, `[IPC]`, `[TRAY]`, `[VAD]`, `[WARN]`, `[ERR]`, `[SKIP]`. Find a session's start with the last `Booting vaak sidecars` line. Log lines from builds before Slice E label every WSL window "WSL · tmux"; don't read them as tmux data.
-7. **Checking local-LLM behavior without Rust:** while vaak runs with `provider = "local"`, its llama-server answers on `http://127.0.0.1:18172/v1/chat/completions`, reachable from WSL. POST the body `cleanup_text_checked` builds (`crates/vaak-core/src/sidecar.rs`) to see what a mode or guard does. Never start llama-server yourself (over 1 GB of RAM); use it only while vaak is already running, for a handful of requests.
-8. **The laptop has 7.6 GB of RAM.** Never run more than one heavy job at a time (a CI-sized build, a browser, a model), and never install Rust locally.
+6. **Live logs for debugging:** Inspect `%APPDATA%\vaak\logs\daemon.log` to see exact `[REC]` target badges, window titles, STT/LLM latencies, and injection methods. Tags: `[REC]`, `[RAW]`, `[DONE]`, `[LLM]`, `[EDIT]`, `[PLUG]`, `[Plugin]`, `[IPC]`, `[TRAY]`, `[VAD]`, `[WARN]`, `[ERR]`, `[SKIP]`. Find a session's start with the last `Booting vaak sidecars` line.
+7. **Checking local-LLM behavior without Rust:** while vaak runs with `provider = "local"`, its llama-server answers on `http://127.0.0.1:18172/v1/chat/completions`, reachable from WSL. POST the body `cleanup_text_checked` builds (`crates/vaak-core/src/sidecar.rs`) to see what a mode or guard does.
 
 ---
 
 ## 5. Documentation Index
 
-### Inside This Repo (`/home/apatt/projects/vaak/`)
 | File | Purpose |
 | :--- | :--- |
-| [`README.md`](../README.md) | Repository overview, highlights, workspace layout, CI artifacts |
-| [`docs/HANDOFF.md`](HANDOFF.md) | This file — fast agent onboarding, env, CI, deploy paths, gotchas |
-| [`docs/TECHNICAL_ARCHITECTURE.md`](TECHNICAL_ARCHITECTURE.md) | Deep engineering & software architecture reference (for architects/engineers) |
-| [`docs/PRODUCT_VISION.md`](PRODUCT_VISION.md) | Product thesis, competitive positioning, open-source GTM, roadmap |
+| [`README.md`](../README.md) | Repository overview, highlights, installation, workspace layout |
+| [`CONTRIBUTING.md`](../CONTRIBUTING.md) | Contributor setup, PR workflow, and plugin authoring |
+| [`SECURITY.md`](../SECURITY.md) | Security model, credential storage, and vulnerability reporting |
+| [`CHANGELOG.md`](../CHANGELOG.md) | Release notes and version history |
+| [`docs/HANDOFF.md`](HANDOFF.md) | This file — contributor onboarding, CI, invariants |
+| [`docs/TECHNICAL_ARCHITECTURE.md`](TECHNICAL_ARCHITECTURE.md) | Deep engineering & software architecture reference |
 | [`docs/HELP.md`](HELP.md) | Complete user manual: install, hotkeys, multi-STT/LLM models, 8 plugin packs, Dictionary, Modes, troubleshooting |
 | [`docs/modes-test-guide.md`](modes-test-guide.md) | Spoken prompt playbook & expected outputs for verifying every mode and voice action |
 | [`docs/OPEN_ITEMS.md`](OPEN_ITEMS.md) | Open-items tracker: known gaps and unfinished work, each with risk, work size and value |
 | [`apps/vaak-settings/DESIGN.md`](../apps/vaak-settings/DESIGN.md) | Locked visual & UX design rules (Tally tokens, Gesso, motion, unhappy states) |
 | [`apps/vaak-settings/README.md`](../apps/vaak-settings/README.md) | Frontend dev workflow (`pnpm dev`, mock scenarios, review sheets) |
-
-### Historical Research Archive (Outside Repo)
-Original planning specs, ADRs, and competitive research notes remain archived at `/home/apatt/projects/Research_Project/01_projects/vaak/` (`SPEC.md`, `docs/ARCHITECTURE.md`, `docs/01-*` through `docs/06-plugin-seam-adr.md`, `docs/research/`).

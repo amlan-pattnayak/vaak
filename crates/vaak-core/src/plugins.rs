@@ -850,7 +850,7 @@ mod tests {
         TargetContext {
             kind: TargetKind::TerminalWsl,
             process_name: "rex.exe".into(),
-            window_title: "wsl /home/apatt/projects/vaak - Rex".into(),
+            window_title: "wsl /home/dev/projects/vaak - Rex".into(),
             wsl: None,
             // UI Automation reports terminals as not editable (227 of 230 terminal dictations in the log).
             focus_editable: false,

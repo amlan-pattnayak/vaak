@@ -1,11 +1,14 @@
 /target
 **/*.rs.bk
-apps/vaak-desktop/src-tauri/target
+**/__pycache__/
+*.pyc
 apps/vaak-settings/src-tauri/target
 apps/vaak-installer/src-tauri/target
 apps/vaak-settings/node_modules
 apps/vaak-settings/dist
 apps/vaak-settings/dist-installer
+apps/vaak-web/node_modules
+apps/vaak-web/dist
 models/
 bin/
 .DS_Store

@@ -382,9 +382,9 @@ mod tests {
     fn detects_windows_shell_titles_inside_multiplexed_terminals() {
         assert!(is_windows_shell_title("vaak-settings ~\\vaak-alpha"));
         assert!(is_windows_shell_title("Windows PowerShell"));
-        assert!(is_windows_shell_title("pwsh - C:\\Users\\apatt"));
+        assert!(is_windows_shell_title("pwsh - C:\\Users\\dev"));
         assert!(is_windows_shell_title("Command Prompt"));
-        assert!(!is_windows_shell_title("wsl /home/apatt/projects/Research_Project"));
+        assert!(!is_windows_shell_title("wsl /home/dev/projects/vaak"));
         assert!(!is_windows_shell_title("agy --conversation=123"));
         assert!(!is_windows_shell_title("Rex"));
     }

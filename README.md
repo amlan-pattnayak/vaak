@@ -57,6 +57,8 @@
 Once installed, `vaak` checks for updates inside **Settings → About**, so you can upgrade in one click without hunting for downloads.
 
 > **Using WSL2 terminals?** Install the optional static `vaak-bridge` binary in your WSL distro (`~/.local/bin/vaak-bridge`) for live `herdr`, `tmux`, `Zellij`, and `Neovim` awareness. See the [User Guide](docs/HELP.md#8-modes--multi-terminal--wsl2-awareness) for setup details.
+>
+> **On Linux?** Native Linux desktop support (X11 + Wayland, packaged as `vaak-linux-x64.tar.gz` + `curl | sh`) is planned for the immediate post-alpha release.
 
 ### 2. Core Controls
 
@@ -146,10 +148,11 @@ Highlight text in any regular app (browser, Notepad, Slack, VS Code), hold **`Ri
 | :--- | :--- |
 | [**User Guide & Shortcuts (`docs/HELP.md`)**](docs/HELP.md) | Everyday usage, voice commands, dictionary tips, and troubleshooting |
 | [**Modes & Voice Actions Test Guide (`docs/modes-test-guide.md`)**](docs/modes-test-guide.md) | Spoken prompts and expected results for testing every mode |
-| [**Product Vision (`docs/PRODUCT_VISION.md`)**](docs/PRODUCT_VISION.md) | Design principles, roadmap, and positioning |
 | [**Technical Architecture (`docs/TECHNICAL_ARCHITECTURE.md`)**](docs/TECHNICAL_ARCHITECTURE.md) | System architecture, IPC, sidecars, and crate boundaries |
 | [**UI Design Rules (`apps/vaak-settings/DESIGN.md`)**](apps/vaak-settings/DESIGN.md) | Tally / Gesso visual system and component standards |
-| [**Developer Handoff (`docs/HANDOFF.md`)**](docs/HANDOFF.md) | Current implementation status and contributor notes |
+| [**Contributing (`CONTRIBUTING.md`)**](CONTRIBUTING.md) | Development workflow, PR expectations, and plugin authoring |
+| [**Security (`SECURITY.md`)**](SECURITY.md) | Local-first privacy model, credential storage, and reporting issues |
+| [**Changelog (`CHANGELOG.md`)**](CHANGELOG.md) | Release notes and version history |
 
 <details>
 <summary><strong>Building from source &amp; workspace layout (for developers)</strong></summary>
@@ -172,5 +175,5 @@ Pushing to GitHub runs [`.github/workflows/build.yml`](.github/workflows/build.y
 ---
 
 <p align="center">
-  Made with ❤️ in Bengaluru, Karnataka, India · MIT License
+  Made with ❤️ in Bengaluru, Karnataka, India · <a href="LICENSE">MIT License</a>
 </p>

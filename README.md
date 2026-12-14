@@ -1,10 +1,12 @@
 <div align="center">
   <img src="docs/brand/dist/icon-128.png" alt="vaak logo" width="76" height="76" />
   <h1>vaak</h1>
-  <p><strong>Private, offline speech-to-text, voice editing, and smart terminal commands for Windows 11.</strong></p>
+  <p><strong>Private, offline speech-to-text, voice editing, and smart terminal commands for Windows 11 &amp; Linux.</strong></p>
 
   <p>
+    <a href="https://vaak.amlan.io"><img src="https://img.shields.io/badge/Website-vaak.amlan.io-2fb3c4?style=flat-square" alt="vaak.amlan.io" /></a>
     <a href="https://github.com/amlan-pattnayak/vaak/releases"><img src="https://img.shields.io/badge/Windows%2011-x64-16171a?style=flat-square" alt="Windows 11 x64" /></a>
+    <a href="https://github.com/amlan-pattnayak/vaak/releases"><img src="https://img.shields.io/badge/Linux-x64%20(X11%20%2B%20Wayland)-16171a?style=flat-square" alt="Linux x64 (X11 + Wayland)" /></a>
     <img src="https://img.shields.io/badge/Local%20First-Offline%20Default-1b9a4e?style=flat-square" alt="Local First" />
     <img src="https://img.shields.io/badge/License-MIT-4d4f57?style=flat-square" alt="MIT License" />
   </p>
@@ -26,10 +28,10 @@
 
 ## Why vaak?
 
-- **Private and free by default:** Your voice stays on your PC. Everyday dictation runs 100% locally with zero subscriptions or accounts. Cloud providers are completely optional, and API keys are stored in Windows Credential Manager.
+- **Private and free by default:** Your voice stays on your PC. Everyday dictation runs 100% locally with zero subscriptions or accounts. Cloud providers are completely optional, and API keys are stored in Windows Credential Manager or Linux Secret Service (`libsecret`).
 - **Fast and faithful:** Everyday dictation uses pure speech-to-text plus your personal Dictionary (~450 ms, zero AI drift). AI rewriting only runs when you explicitly ask for it.
 - **Speaks your language:** Download, switch, or remove local speech models in one click, including Whisper, NVIDIA Parakeet v3 (25 European languages), AI4Bharat IndicConformer 600M (all 22 official Indian languages), and SenseVoice Small (Chinese, Japanese, Korean, English).
-- **Built for everyday apps and terminals:** Works across Notepad, Chrome, Slack, Gmail, and VS Code, and automatically adapts inside Windows PowerShell, `cmd.exe`, and WSL2 terminals (`herdr`, `tmux`, `Zellij`, `Neovim`, `Claude Code`).
+- **Built for everyday apps and terminals:** Works across browsers, notes, Slack, Gmail, and VS Code, and automatically adapts inside Windows PowerShell, `cmd.exe`, WSL2, and native Linux terminals (`herdr`, `tmux`, `Zellij`, `Neovim`, `Claude Code`).
 
 ---
 
@@ -57,10 +59,22 @@
 Once installed, `vaak` checks for updates inside **Settings → About**, so you can upgrade in one click without hunting for downloads.
 
 > **Using WSL2 terminals?** Install the optional static `vaak-bridge` binary in your WSL distro (`~/.local/bin/vaak-bridge`) for live `herdr`, `tmux`, `Zellij`, and `Neovim` awareness. See the [User Guide](docs/HELP.md#8-modes--multi-terminal--wsl2-awareness) for setup details.
->
-> **On Linux?** Native Linux desktop support (X11 + Wayland, packaged as `vaak-linux-x64.tar.gz` + `curl | sh`) is planned for the immediate post-alpha release.
 
-### 2. Core Controls
+### 2. Install on Linux (x64, X11 + Wayland)
+
+Install directly into your home directory (no `sudo` required, SHA-256 verified):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/amlan-pattnayak/vaak/main/scripts/install.sh | sh
+```
+
+Or download **`vaak-linux-x64.tar.gz`** from [GitHub Releases](https://github.com/amlan-pattnayak/vaak/releases) (or [vaak.amlan.io](https://vaak.amlan.io)) and extract it into `~/.local/share/vaak`.
+
+- **Recommended desktop tools:** `wl-clipboard` + `wtype` (or `ydotool`) on Wayland; `xclip` (or `xsel`) + `xdotool` on X11.
+- **Global `Right Alt` hotkey on Wayland:** Add your user to the `input` group (`sudo usermod -aG input "$USER"` and log back in) so `vaak` can read `evdev` key events across compositors.
+- **Default offline STT on Linux:** Starts with **NVIDIA Parakeet v3 INT8** on CPU out of the box (no CUDA toolkit required), with IndicConformer 600M, SenseVoice Small, Whisper, and cloud STT available in **Settings → Models**.
+
+### 3. Core Controls
 
 | Shortcut | What It Does |
 | :--- | :--- |
@@ -137,7 +151,7 @@ Highlight text in any regular app (browser, Notepad, Slack, VS Code), hold **`Ri
 - **Independent Light & Dark Themes:** Run Light or Dark Settings paired with either the **Tally Light Ceramic** or **Tally Dark Ceramic** floating pill.
 - **Voice-Calibrated Dictionary:** Teach `vaak` local names, jargon, or product terms using 1–3 quick voice samples and verify them live with **Test sentence**.
 - **Searchable History:** Filter past dictations by app or mode, copy with instant confirmation, or replay audio clips.
-- **Screen-Share Safe API Keys:** Keys are hidden on their own sub-page, masked after saving, and stored in Windows Credential Manager (never written to plaintext config files).
+- **Screen-Share Safe API Keys:** Keys are hidden on their own sub-page, masked after saving, and stored in Windows Credential Manager or Linux Secret Service (never written to plaintext config files).
 - **Subtle Sound Cues & Idle Sleep:** Optional start/stop chime cues, plus automatic GPU memory unloading when idle so your VRAM stays free for other apps.
 
 ---
@@ -157,18 +171,20 @@ Highlight text in any regular app (browser, Notepad, Slack, VS Code), hold **`Ri
 <details>
 <summary><strong>Building from source &amp; workspace layout (for developers)</strong></summary>
 
-`vaak` is a Rust + Tauri v2 workspace producing four binaries plus a custom Windows installer:
+`vaak` is a Rust + Tauri v2 workspace targeting both Windows 11 and Linux (x64):
 
-- **`crates/vaak-core/`:** OS-agnostic pipeline, config/mode router, declarative plugin engine, Tier-0 dictionary, persistent history, and local/cloud model clients.
+- **`crates/vaak-core/`:** OS-agnostic pipeline, config/mode router, declarative plugin engine, Tier-0 dictionary, persistent history, shared sound/IPC/WAV utilities, and local/cloud model clients.
 - **`crates/vaak-win32/`:** Windows adapters (WASAPI audio, global keyboard hook, UI Automation focus safety, `Win+V`-clean clipboard, named-pipe IPC, Windows Credential Manager).
-- **`crates/vaak-hud-rune/`:** CPU-only Rune floating pill overlay (0 VRAM) and system tray.
-- **`crates/vaak-cli/`:** Always-on `vaak.exe` daemon (`vaak run`, `vaak doctor`, `vaak test-record`).
-- **`crates/vaak-stt-onnx/`:** Local ONNX INT8 STT sidecar (`vaak-stt-onnx.exe` for Parakeet v3, IndicConformer 600M, SenseVoice Small).
-- **`crates/vaak-bridge/`** & **`crates/vaak-bridge-proto/`:** Static Linux musl binary (`vaak-bridge`) for WSL2 `herdr` / `tmux` / `Zellij` / `Neovim` integration.
-- **`apps/vaak-settings/`:** Tauri v2 + React 19 settings app (`vaak-settings.exe`) and guided First-Run Welcome.
+- **`crates/vaak-linux/`:** Native Linux adapters (`cpal` warm capture, `evdev` + X11 global hotkeys, Hyprland/Sway/i3/X11 window detection, Wayland/X11 clipboard & keystroke injection, Unix-socket IPC, in-process terminal bridge).
+- **`crates/vaak-hud-rune/`:** CPU-only Rune floating pill overlay (0 VRAM) and system tray (Windows + Linux).
+- **`crates/vaak-cli/`:** Always-on `vaak` daemon (`vaak run`, `vaak doctor`, `vaak test-record`).
+- **`crates/vaak-stt-onnx/`:** Local ONNX INT8 STT sidecar (`vaak-stt-onnx` for Parakeet v3, IndicConformer 600M, SenseVoice Small on Windows + Linux).
+- **`crates/vaak-bridge/`** & **`crates/vaak-bridge-proto/`:** Shared `herdr` / `tmux` / `Zellij` / `Neovim` library (called in-process on Linux, and built as a static `musl` binary for WSL2).
+- **`apps/vaak-settings/`:** Tauri v2 + React 19 settings app (`vaak-settings`) and guided First-Run Welcome (Windows + Linux).
 - **`apps/vaak-installer/`:** Custom Tally Windows installer (`vaak-setup-x64.exe`).
+- **`scripts/install.sh`:** SHA-256 verified per-user Linux installer (`~/.local/share/vaak`, `~/.local/bin/{vaak,vaak-settings}`, `vaak.desktop`).
 
-Pushing to GitHub runs [`.github/workflows/build.yml`](.github/workflows/build.yml), which executes unit tests on Linux and Windows, typechecks the React frontend, and packages `vaak-setup-x64.exe` and the portable zip.
+Pushing to GitHub runs [`.github/workflows/build.yml`](.github/workflows/build.yml) across 9 Linux (`ubuntu-24.04`) and Windows jobs, running unit tests, typechecking the React frontend, and packaging `vaak-setup-x64.exe`, `vaak-win-x64.zip`, and `vaak-linux-x64.tar.gz`.
 
 </details>
 

@@ -1,17 +1,19 @@
 # Contributing to vaak
 
-Thanks for your interest in contributing to **vaak**! Whether you want to fix a bug, add a voice-action plugin pack, improve language/STT support, or help with the upcoming Linux port, contributions are welcome.
+Thanks for your interest in contributing to **vaak**! Whether you want to fix a bug, add a voice-action plugin pack, improve language/STT support, or refine Windows and Linux desktop integrations, contributions are welcome.
 
 ## Project Layout
 
-- `crates/vaak-core/` — OS-agnostic pipeline, config/mode router, Tier-0 dictionary, plugin engine, history, and STT/LLM clients.
+- `crates/vaak-core/` — OS-agnostic pipeline, config/mode router, Tier-0 dictionary, plugin engine, history, shared sound/IPC/WAV utilities, and STT/LLM clients.
 - `crates/vaak-win32/` — Windows adapters (WASAPI, global hotkey hook, UIA focus safety, clipboard, named-pipe IPC, Credential Manager).
-- `crates/vaak-hud-rune/` — CPU-only Rune floating pill overlay and system tray.
-- `crates/vaak-cli/` — `vaak.exe` daemon (`vaak run`, `vaak doctor`, `vaak test-record`).
-- `crates/vaak-stt-onnx/` — Local CPU INT8 ONNX STT HTTP sidecar (Parakeet v3, IndicConformer 600M, SenseVoice Small).
-- `crates/vaak-bridge/` & `crates/vaak-bridge-proto/` — Static Linux musl binary for WSL2 `herdr` / `tmux` / `Zellij` / `Neovim` integration.
-- `apps/vaak-settings/` — Tauri v2 + React 19 settings app and First-Run Welcome (excluded from root workspace).
+- `crates/vaak-linux/` — Native Linux adapters (`cpal` audio, `evdev`/X11 global hotkeys, Hyprland/Sway/i3/X11 context, Wayland/X11 clipboard & actions, Unix-socket IPC, in-process terminal bridge).
+- `crates/vaak-hud-rune/` — CPU-only Rune floating pill overlay and system tray (Windows + Linux).
+- `crates/vaak-cli/` — Always-on `vaak` daemon (`vaak run`, `vaak doctor`, `vaak test-record`).
+- `crates/vaak-stt-onnx/` — Local CPU INT8 ONNX STT HTTP sidecar (Parakeet v3, IndicConformer 600M, SenseVoice Small on Windows + Linux).
+- `crates/vaak-bridge/` & `crates/vaak-bridge-proto/` — `herdr` / `tmux` / `Zellij` / `Neovim` integration library (in-process on Linux, static `musl` binary for WSL2).
+- `apps/vaak-settings/` — Tauri v2 + React 19 settings app and First-Run Welcome (Windows + Linux, excluded from root workspace).
 - `apps/vaak-installer/` — Custom Tally Windows installer (`vaak-setup-x64.exe`).
+- `scripts/install.sh` — SHA-256 verified per-user Linux installer.
 - `defaults/` — Shipped `config.toml`, `dictionary.toml`, `modes/*.toml`, and `plugins/*.toml`.
 
 See [`docs/TECHNICAL_ARCHITECTURE.md`](docs/TECHNICAL_ARCHITECTURE.md) and [`docs/HANDOFF.md`](docs/HANDOFF.md) for architecture details and invariants.
@@ -28,8 +30,8 @@ Please follow [`apps/vaak-settings/DESIGN.md`](apps/vaak-settings/DESIGN.md) whe
 
 ### Rust Crates
 ```bash
-# OS-agnostic core & bridge tests (Linux or Windows)
-cargo test -p vaak-core -p vaak-bridge-proto -p vaak-bridge
+# OS-agnostic core, bridge & Linux adapter tests (Linux)
+cargo test -p vaak-core -p vaak-bridge-proto -p vaak-bridge -p vaak-linux
 
 # Windows daemon & ONNX sidecar tests (Windows)
 cargo test -p vaak-core -p vaak-bridge-proto -p vaak-win32

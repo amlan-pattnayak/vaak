@@ -6,17 +6,17 @@ Read this file first when starting a new coding session on **`vaak`**. It gives 
 
 ## 1. What `vaak` Is
 
-**`vaak`** is a local-first, developer-focused voice dictation, selection voice-editing, and contextual voice-action app. It is currently shipped and live-verified on **Windows 11 + WSL2** (`Rex`, `Ghostty`, `WezTerm`, `Windows Terminal`, `herdr`, `tmux`, `Zellij`, `Neovim`, CLI coding agents + everyday Windows apps), with an OS-agnostic Rust core (`crates/vaak-core`: config, Tier-0, plugin matching, pipeline policies). The orchestration that drives it (`run_daemon` in `crates/vaak-cli/src/main.rs`) is `#[cfg(windows)]` and built on concrete Win32 types, so bare Linux or macOS support needs new adapters **and** a port of that loop.
+**`vaak`** is a local-first, developer-focused voice dictation, selection voice-editing, and contextual voice-action app targeting **Windows 11 + WSL2** and **Native Linux (x64, X11 + Wayland)**, built around an OS-agnostic Rust core (`crates/vaak-core`), platform adapters (`crates/vaak-win32` + `crates/vaak-linux`), CPU-only Rune pill (`crates/vaak-hud-rune`), ONNX INT8 STT sidecar (`crates/vaak-stt-onnx`), and Tauri v2 Settings app (`apps/vaak-settings`). The public website is live at **`https://vaak.amlan.io`** (Cloudflare Workers Static Assets from `website/`).
 
-### Four-Binary Runtime + Custom Windows Installer
-1. **`vaak.exe`** (always-on Windows daemon): `WH_KEYBOARD_LL` hotkey hook (`Right Alt`; keys hard-coded in `vaak-win32/src/hotkey.rs`, only `hotkeys.double_tap_ms` is read from config; Right Alt passes through to Windows while vaak is paused), warm WASAPI capture, synthesized listening sound cues (`vaak-win32/src/sound.rs`), local `whisper-server.exe` (CUDA) / `vaak-stt-onnx.exe` (CPU INT8 ONNX) / cloud STT providers + on-demand `llama-server.exe` (Vulkan) or external LLM providers (OpenRouter, Cloudflare AI Gateway, Ollama, Groq, OpenAI, Gemini, Anthropic, LM Studio, custom), single-pass Tier-0 Dictionary, 8 declarative TOML plugin packs, CPU-only **Rune** Tally Light & Dark Ceramic floating pill (0 VRAM) + tray, named-pipe IPC (`\\.\pipe\vaak-ipc`), `tracing-subscriber` logging to stderr/log, and `WslBridgeClient`.
-2. **`vaak-settings.exe`** (on-demand Tauri v2 + React 19 + vendored Gesso UI): Opened from the tray and exits on close; also serves the guided 2-step **First-Run Welcome**, frameless always-on-top Explain popup (`vaak-settings.exe --answer`), one-click model downloader/deleter, in-app GitHub Releases updater (`updater.rs`) with **About / Release history** and **Help & guide**, and screen-share-safe **Providers & API keys** sub-page (backed by Windows Credential Manager via `keyring` `windows-native`).
-3. **`vaak-stt-onnx.exe`** + **`DirectML.dll`** (on-demand local ONNX STT HTTP sidecar): Speaks the same `/health` + `/inference` API as `whisper-server.exe`, running **NVIDIA Parakeet TDT 0.6B v3**, **AI4Bharat IndicConformer 600M Multilingual** (all 22 Indian languages), and **FunASR SenseVoice-Small** offline on CPU INT8 (keeping GPU VRAM free).
-4. **`vaak-bridge`** (static Linux `x86_64-unknown-linux-musl` binary in WSL2): Spawned over `wsl.exe --stdio` (resolving `~/.local/bin/vaak-bridge` first) for native `herdr`, `tmux`, `Zellij`, direct PTY, git repo term priming, and Neovim MessagePack-RPC injection.
-5. **`vaak-setup-x64.exe`** (`apps/vaak-installer`, Tauri v2): Custom Tally Windows installer embedding the offline payload zip, Start Menu shortcuts, Add/Remove Programs uninstall registration (reusing `InstallLocation` on upgrades), and optional WSL2 `vaak-bridge` installation.
+### Multi-Platform Runtime & Installers
+1. **`vaak` (`vaak.exe` / `vaak`)** (always-on daemon): Global `Right Alt` hotkey (`WH_KEYBOARD_LL` on Windows; `evdev` + X11 fallback on Linux), warm audio capture (WASAPI / `cpal`), synthesized listening chimes (`vaak-core/src/sound.rs`), local `whisper-server` / `vaak-stt-onnx` / cloud STT + on-demand `llama-server` or external LLM providers, single-pass Tier-0 Dictionary, 8 declarative TOML plugin packs, CPU-only **Rune** Tally Light & Dark Ceramic floating pill (0 VRAM) + tray, IPC (`\\.\pipe\vaak-ipc` / `$XDG_RUNTIME_DIR/vaak.sock`), `tracing-subscriber` logging, and terminal bridge (`WslBridgeClient`).
+2. **`vaak-settings` (`vaak-settings.exe` / `vaak-settings`)** (on-demand Tauri v2 + React 19 + vendored Gesso UI): Opened from the tray and exits on close; serves the 2-step **First-Run Welcome**, frameless Explain popup (`--answer`), one-click model downloader/deleter, SHA-256 verified GitHub Releases updater (`updater.rs` for Windows & Linux), **About / Release history**, **Help & guide**, and screen-share-safe **Providers & API keys** sub-page (Windows Credential Manager / Linux Secret Service).
+3. **`vaak-stt-onnx`** (on-demand local ONNX STT HTTP sidecar): Speaks `/health` + `/inference`, running **NVIDIA Parakeet TDT 0.6B v3** (default on Linux), **AI4Bharat IndicConformer 600M Multilingual**, and **FunASR SenseVoice-Small** offline on CPU INT8 (bundled with `DirectML.dll` on Windows and `libonnxruntime.so` + `$ORIGIN` rpath on Linux).
+4. **`vaak-bridge`** (`crates/vaak-bridge`): Used as a Rust library in-process by `vaak-linux` (strictly scoped to the focused terminal PID subtree) and built as a static `x86_64-unknown-linux-musl` binary for Windows WSL2 (`~/.local/bin/vaak-bridge`).
+5. **Installers:** Custom Tally Windows installer (`apps/vaak-installer` → `vaak-setup-x64.exe` + `vaak-win-x64.zip`) and SHA-256 verified Linux shell installer (`scripts/install.sh` + `vaak-linux-x64.tar.gz`).
 
-### Current Status (2026-12-13)
-**PRs #1–#15 are all merged into `main` (`2d37ed2`).**
+### Current Status (2026-12-14)
+**Repo is PUBLIC, `v0.1.0-alpha.1` is published, `https://vaak.amlan.io` is live, and PRs #1–#18 are all merged into `main`.**
 
 | PR | Branch | What it changes |
 | :--- | :--- | :--- |
@@ -34,6 +34,8 @@ Read this file first when starting a new coding session on **`vaak`**. It gives 
 | #13 | merged | Custom Tally Windows installer (`apps/vaak-installer` -> `vaak-setup-x64.exe`), 2-step **First-Run Welcome** with While-Downloading Tour and mic check, automatic `whisper-server` / `llama-server` engine bootstrapping with CUDA runtime verification, Start Menu / Uninstall registry integration (reusing `InstallLocation` on upgrades), and `.github/workflows/release.yml`. |
 | #14 | merged | Fixed Explorer `open_folder`, wired synthesized listening sound cues (`vaak-win32/src/sound.rs`, closing `OI-14`), added in-app GitHub Releases updater (`updater.rs`) with strict SHA-256 verification, scoped process stops, rollback on copy failure, and daemon restart; added **About / Release history** and **Help & guide** pages; added independent **Tally Light Ceramic & Tally Dark Ceramic** pill themes with 1:1 Rune parity; History **Show less** + Copy confirmation; collapsed sidebar icon alignment. |
 | #15 | merged | Fixed `SHELL` and `STRUCTURED` transform judge (`judge_transform`, `strip_code_fences`, `strip_outer_code_fence`), Windows PowerShell / `cmd.exe` / terminal-tab `SHELL` routing + active-shell system prompt hint, added `docs/modes-test-guide.md`, and refreshed `README.md` + `docs/HELP.md` with 2x Retina screenshots (`docs/assets/`). |
+| #16, #17 | merged | Resolved reviewer bug sweep (Privacy STT provider overwrite, `ensure_started` empty/disabled provider local fallback, longest-trigger plugin matching for GitHub `find file`, Replay shell hint, Reset settings semantics, Diagnostics report log tail, Mode edited badge persistence, Tray Quit sidecar cleanup, daemon `tracing-subscriber` logging, Welcome mic-level retry), refreshed docs, cleaned public-repo files (`LICENSE`, `SECURITY.md`, `CONTRIBUTING.md`, `CHANGELOG.md`), and published `v0.1.0-alpha.1` + `vaak.amlan.io` website (`website/`). |
+| #18 | merged | Phase 2 Native Linux Desktop Support: `crates/vaak-linux` (X11 + Wayland), shared `vaak-core` IPC/sound/resampler/ports, `vaak-bridge` library extraction with focused-PID subtree scoping & per-client `tmux` targeting, Linux `vaak-hud-rune` + `vaak-stt-onnx` (`$ORIGIN` rpath) + `vaak-settings` (Unix socket IPC, `xdg-open`, `.tar.gz` updater), `scripts/install.sh`, and 9-job Linux (`ubuntu-24.04`) + Windows CI/Release workflows. |
 
 Known gaps and unfinished work are tracked in [`docs/OPEN_ITEMS.md`](OPEN_ITEMS.md) (IDs `OI-01` …), not in GitHub issues.
 
@@ -51,23 +53,27 @@ Known gaps and unfinished work are tracked in [`docs/OPEN_ITEMS.md`](OPEN_ITEMS.
 | Area | Details |
 | :--- | :--- |
 | **GitHub Remote** | `https://github.com/amlan-pattnayak/vaak` (`main` branch) |
-| **Target OS** | Windows 11 x64 + optional WSL2 (native Linux desktop support planned for the immediate post-alpha release) |
+| **Target OS** | Windows 11 x64 (+ optional WSL2) & Native Linux x64 (X11 + Wayland) |
 | **Frontend Toolchain** | `pnpm` + Node.js 22 — always run `pnpm --dir apps/vaak-settings build` locally before committing any TypeScript/React/CSS edits. |
-| **Rust Toolchain** | Rust `stable` (Windows MSVC + Linux `x86_64-unknown-linux-musl`). All Rust/Tauri compilation and `cargo test` runs are verified on **GitHub Actions CI**. |
-| **Windows Install Dir** | `%LOCALAPPDATA%\vaak\` (`vaak.exe`, `vaak-settings.exe`, `vaak-stt-onnx.exe`, `DirectML.dll`) |
-| **Windows AppData Dir** | `%APPDATA%\vaak\` — holds `config.toml`, `dictionary.toml`, `modes/`, `plugins/`, `models/`, `bin/`, `history.json`, `logs/daemon.log`. |
-| **WSL2 Bridge Binary** | `~/.local/bin/vaak-bridge` (preferred; no `sudo` needed). |
+| **Rust Toolchain** | Rust `stable` (Windows MSVC, Linux `ubuntu-24.04` gnu, Linux `x86_64-unknown-linux-musl`). All Rust/Tauri compilation and `cargo test` runs are verified on **GitHub Actions CI**. |
+| **Install Dirs** | Windows: `%LOCALAPPDATA%\vaak\` · Linux: `~/.local/share/vaak/` + symlinks in `~/.local/bin/{vaak,vaak-settings}` |
+| **Config / Data Dirs** | Windows: `%APPDATA%\vaak\` · Linux: `~/.config/vaak/` — holds `config.toml`, `dictionary.toml`, `modes/`, `plugins/`, `models/`, `bin/`, `history.json`, `logs/daemon.log`. |
+| **Public Website** | `https://vaak.amlan.io` (`website/` deployed via Wrangler to Cloudflare Workers; auto-deploy workflow in `.github/workflows/website.yml`). |
 
 ---
 
 ## 3. GitHub Actions CI & Deployment Flow
 
-Every `git push origin main` triggers `.github/workflows/build.yml` (and pushing a `v*` tag triggers `.github/workflows/release.yml`, which also publishes `SHA256SUMS.txt` and GitHub Release assets). On any other branch, start `build.yml` by hand: `gh workflow run build.yml --repo amlan-pattnayak/vaak --ref <branch>`. It runs 5 jobs (4 parallel build/test jobs followed by installer packaging):
+Every `git push origin main` or PR triggers `.github/workflows/build.yml` (and pushing a `v*` tag triggers `.github/workflows/release.yml`, which also publishes `SHA256SUMS.txt` and GitHub Release assets; avoid `[skip ci]` on tagged commits). It runs 9 jobs across `windows-latest` and `ubuntu-24.04`:
 1. **Windows daemon (`vaak.exe`)** — runs `cargo test -p vaak-core -p vaak-bridge-proto -p vaak-win32` + builds `vaak-windows-x64/vaak.exe`.
-2. **Windows ONNX STT sidecar (`vaak-stt-onnx.exe`)** — runs `cargo test -p vaak-stt-onnx` + builds `vaak-stt-onnx-windows-x64/` (`vaak-stt-onnx.exe` + `DirectML.dll` / runtime DLLs).
-3. **Windows settings app (`vaak-settings.exe`)** — runs `pnpm build` (`tsc -b && vite build` for both Settings and Installer UIs) + Tauri v2 release build → `vaak-settings-windows-x64/vaak-settings.exe` and `vaak-installer-ui`.
-4. **Linux WSL2 bridge (`vaak-bridge`)** — runs `cargo test -p vaak-core -p vaak-bridge-proto -p vaak-bridge` + builds static musl `vaak-bridge-linux-x64/vaak-bridge`.
-5. **Windows installer (`vaak-setup-x64.exe` + `vaak-win-x64.zip`)** — stages all four binaries into `vaak-win-x64.zip` and compiles the custom Tally Tauri v2 installer `vaak-setup-x64.exe` (`vaak-installer-windows-x64`).
+2. **Windows ONNX STT sidecar (`vaak-stt-onnx.exe`)** — runs `cargo test -p vaak-stt-onnx` + builds `vaak-stt-onnx-windows-x64/`.
+3. **Windows settings app (`vaak-settings.exe`)** — runs `pnpm build` + Tauri v2 release build → `vaak-settings-windows-x64/vaak-settings.exe` and `vaak-installer-ui`.
+4. **Windows installer (`vaak-setup-x64.exe` + `vaak-win-x64.zip`)** — stages Windows binaries + `vaak-bridge` into `vaak-win-x64.zip` and compiles `vaak-setup-x64.exe`.
+5. **Linux WSL2 bridge (`vaak-bridge`)** — runs `cargo test -p vaak-core -p vaak-bridge-proto -p vaak-bridge` + builds static musl `vaak-bridge-linux-x64/vaak-bridge`.
+6. **Linux daemon (`vaak`)** — runs `cargo test -p vaak-core -p vaak-bridge-proto -p vaak-bridge -p vaak-linux` + builds `vaak-linux-daemon-x64/vaak`.
+7. **Linux ONNX STT sidecar (`vaak-stt-onnx`)** — runs `cargo test -p vaak-stt-onnx` + stages `vaak-stt-onnx` + `libonnxruntime.so`.
+8. **Linux settings app (`vaak-settings`)** — runs `pnpm build` + Tauri v2 release build → `vaak-settings-linux-x64/vaak-settings`.
+9. **Linux archive (`vaak-linux-x64.tar.gz`)** — runs `sh -n scripts/install.sh` and packages the Linux release tarball.
 
 There is no `cargo test --workspace` run. Not tested in CI: `vaak-cli` and `vaak-hud-rune` (no tests; only compiled as part of `vaak.exe`), the Settings & Installer Tauri crates (`apps/vaak-settings/src-tauri`, `apps/vaak-installer/src-tauri`, no tests), and the TypeScript/React app (no test suite; `pnpm build` only typechecks).
 

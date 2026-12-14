@@ -1,22 +1,32 @@
 # vaak User Guide
 
-Welcome to **vaak**, your private, offline-first voice dictation, voice editing, and smart terminal assistant for Windows 11 and WSL2.
+Welcome to **vaak**, your private, offline-first voice dictation, voice editing, and smart terminal assistant for Windows 11, WSL2, and Linux (X11 + Wayland).
 
 ---
 
 ## 1. Installing & Updating
 
-### First-Time Setup
-1. Download **`vaak-setup-x64.exe`** from [GitHub Releases](https://github.com/amlan-pattnayak/vaak/releases) and run it.
+### First-Time Setup (Windows 11)
+1. Download **`vaak-setup-x64.exe`** from [vaak.amlan.io](https://vaak.amlan.io) or [GitHub Releases](https://github.com/amlan-pattnayak/vaak/releases) and run it.
 2. Pick your install folder (or keep the default) and let the installer place `vaak`, add your Start Menu shortcut, and launch the **First-Run Welcome**.
 3. Follow the 2-step welcome guide:
    - **Step 1:** Downloads your starter speech model while showing quick tips on hotkeys, modes, and the dictionary.
    - **Step 2:** Lets you pick your microphone and try a live test dictation right inside the window.
 
+### First-Time Setup (Linux x64, X11 + Wayland)
+1. Run the per-user installer (no `sudo`, SHA-256 verified):
+   ```sh
+   curl -fsSL https://raw.githubusercontent.com/amlan-pattnayak/vaak/main/scripts/install.sh | sh
+   ```
+   Or download **`vaak-linux-x64.tar.gz`** from [vaak.amlan.io](https://vaak.amlan.io) / [GitHub Releases](https://github.com/amlan-pattnayak/vaak/releases) and extract it to `~/.local/share/vaak`.
+2. **Wayland / X11 helper tools:** Install `wl-clipboard` + `wtype` (or `ydotool`) on Wayland, or `xclip`/`xsel` + `xdotool` on X11 for clipboard and paste support.
+3. **Global `Right Alt` hotkey on Wayland:** Add your user to the `input` group (`sudo usermod -aG input "$USER"`, then log out and back in) so `vaak` can listen to `evdev` input devices across Wayland compositors.
+4. Launch `vaak-settings` (or the **vaak** app menu entry) to download your starter speech model (Parakeet v3 INT8 is the Linux default — fast on CPU with no CUDA setup required) and test your microphone.
+
 ### Updating vaak
 You do not need to manually download installers for future updates:
 - Open **Settings → About** and click **Check for updates** (or click the update banner in the bottom-left sidebar whenever a new version is available).
-- Click **Install update** to download and launch the new installer while preserving your settings, dictionary, modes, and history.
+- Click **Install update** to download, SHA-256 verify, and apply the update (launching the Windows installer or updating `~/.local/share/vaak` on Linux) while preserving your settings, dictionary, modes, and history.
 - View full release notes for past and current versions under **Settings → About → Release history**.
 
 ---
@@ -80,7 +90,7 @@ Optional **Cloud Speech-to-Text** providers are also supported (BYOK): **Sarvam 
 - **This PC:** Use the bundled local `Qwen3-1.7B` model or point to a local **Ollama** server (`http://localhost:11434`).
 - **Cloud (BYOK):** Connect **OpenRouter**, **Cloudflare AI Gateway**, **Groq**, **OpenAI**, **Google Gemini**, **Anthropic**, **Ollama Cloud**, or any custom OpenAI-compatible provider.
 
-> **Screen-share safe API keys:** All API keys live on their own sub-page (**Settings → Models → Providers & API keys** or **Settings → Privacy & cloud**). Once saved, keys are stored in **Windows Credential Manager** (never written to `config.toml`) and displayed only in masked format (first/last few characters) so you can verify which key is active without exposing it on screen.
+> **Screen-share safe API keys:** All API keys live on their own sub-page (**Settings → Models → Providers & API keys** or **Settings → Privacy & cloud**). Once saved, keys are stored in **Windows Credential Manager** (Windows) or **Secret Service / `libsecret`** (Linux), never written to `config.toml`, and displayed only in masked format (first/last few characters) so you can verify which key is active without exposing it on screen.
 
 ---
 
@@ -106,7 +116,7 @@ Highlight text in Notepad, Chrome, VS Code, Slack, Word, or any regular app, hol
 
 ## 6. Contextual Voice Actions (Plugin Packs)
 
-vaak ships with **8 declarative TOML plugin packs** in `%APPDATA%\vaak\plugins\`. Toggle any pack live under **Settings → Modes → Voice actions**, or customize the `.toml` files directly.
+vaak ships with **8 declarative TOML plugin packs** in `%APPDATA%\vaak\plugins\` (Windows) or `~/.config/vaak/plugins/` (Linux). Toggle any pack live under **Settings → Modes → Voice actions**, or customize the `.toml` files directly.
 
 > **Focus safety:** Single-key shortcuts (like YouTube's `k` or `/`) automatically stand down whenever your cursor is inside a text box (such as a comment or search field), so normal dictation always works safely.
 
@@ -181,8 +191,9 @@ vaak selects a mode automatically in strict priority order:
 
 Want step-by-step spoken prompts to try out every mode and voice action? See the [Modes & Voice Actions Test Guide](modes-test-guide.md).
 
-### Supported Terminals & WSL2 Bridge
-- **Windows Terminals:** `Rex`, `Ghostty`, `WezTerm`, `Windows Terminal` (`wt.exe`), `Alacritty`, `Kitty`, `Rio`, `Warp`, `Tabby`, `Hyper`, `MinTTY`, `ConEmu`, `Cmder`.
+### Supported Terminals, Linux & WSL2 Bridge
+- **Windows & Linux Terminals:** `Rex`, `Ghostty`, `WezTerm`, `Windows Terminal` (`wt.exe`), `Alacritty`, `Kitty`, `Foot`, `Konsole`, `GNOME Terminal`, `Rio`, `Warp`, `Tabby`, `Hyper`, `MinTTY`, `ConEmu`, `Cmder`.
+- **Native Linux Terminals (built in):** On Linux, `vaak` runs the terminal bridge in-process, scoped strictly to the focused terminal window's process tree, so `herdr`, `tmux`, `Zellij`, and `Neovim` work automatically with zero extra binaries.
 - **WSL2 Integration (optional `vaak-bridge`):** Copy the static Linux `vaak-bridge` binary into `~/.local/bin/vaak-bridge` inside your WSL2 distro and run `chmod +x ~/.local/bin/vaak-bridge`. This unlocks:
   - **`herdr`**, **`tmux`**, and **`Zellij`** active pane and running tool detection, plus live git filename priming.
   - **Neovim** direct MessagePack-RPC insertion (`nvim_paste` in Insert mode, single-undo `nvim_put` in Normal mode).
@@ -211,14 +222,18 @@ Want step-by-step spoken prompts to try out every mode and voice action? See the
 ## 10. File Locations & Troubleshooting
 
 ### Where vaak Stores Files
-- **Config, Models, Plugins & Logs:** `%APPDATA%\vaak\` (`C:\Users\<you>\AppData\Roaming\vaak\`)
+- **Config, Models, Plugins & Logs:**
+  - **Windows:** `%APPDATA%\vaak\` (`C:\Users\<you>\AppData\Roaming\vaak\`)
+  - **Linux:** `~/.config/vaak/` (or `$XDG_CONFIG_HOME/vaak/`)
   - `config.toml`: General, audio, speech-to-text, clean-up, provider, and pill settings
   - `dictionary.toml`: Custom terms (`[whisper_prime]`) and mishearing fixes (`[phonetic_map]`)
   - `modes/*.toml`: Built-in and custom mode profiles
   - `plugins/*.toml`: Declarative voice action packs
-  - `logs\daemon.log`: Live daemon log and latency timings
-- **API Keys:** Stored securely in **Windows Credential Manager** (never in plaintext files).
-- **Optional WSL2 Bridge:** `~/.local/bin/vaak-bridge` inside your WSL2 distro.
+  - `logs/daemon.log`: Live daemon log and latency timings
+- **Binaries:** `%LOCALAPPDATA%\vaak\` (Windows) or `~/.local/share/vaak/` with symlinks in `~/.local/bin/{vaak,vaak-settings}` (Linux).
+- **IPC Socket:** `\\.\pipe\vaak-ipc` (Windows) or `$XDG_RUNTIME_DIR/vaak.sock` (Linux).
+- **API Keys:** Stored securely in **Windows Credential Manager** or **Linux Secret Service (`libsecret`)** (never in plaintext files).
+- **Optional WSL2 Bridge (Windows):** `~/.local/bin/vaak-bridge` inside your WSL2 distro.
 
 ### Common Troubleshooting
 - **First dictation after being idle takes ~1–2 seconds:** vaak unloads GPU models after `idle_unload_minutes` (default 15 min) to free graphics memory for other apps. Your next dictation wakes the engine automatically, and subsequent dictations return to ~450 ms.

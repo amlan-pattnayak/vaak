@@ -2,6 +2,16 @@
 
 All notable changes to **vaak** are documented here.
 
+## [Unreleased]
+
+### Added
+- **Native Linux Desktop Support (x64, X11 + Wayland — `crates/vaak-linux`):**
+  - Full Linux port of the `vaak` daemon, CPU-only Tally floating pill & tray (`vaak-hud-rune`), ONNX INT8 STT sidecar (`vaak-stt-onnx` with bundled `libonnxruntime.so`), and Tauri v2 Settings app (`vaak-settings`).
+  - `cpal` warm audio capture, `evdev` (Wayland + X11) and X11 keymap fallback hotkeys, Hyprland/Sway/i3/X11 active-window detection, Wayland (`wl-copy`/`wtype`/`ydotool`) and X11 (`xclip`/`xsel`/XTest/`xdotool`) clipboard & action execution with strict write/exit verification, Unix-socket IPC (`$XDG_RUNTIME_DIR/vaak.sock`), Linux Secret Service (`libsecret`) API key storage, and synthesized `cpal` listening chimes.
+  - In-process `vaak-bridge` integration strictly scoped to the focused terminal window's PID subtree (including per-client `tmux` targeting so plain terminals or side-by-side multiplexers never cross-inject).
+  - One-line SHA-256 verified Linux installer (`scripts/install.sh`), `vaak-linux-x64.tar.gz` release archive, `.desktop` / autostart support, and Linux `.tar.gz` in-app updater with rollback.
+- **Public Product Website (`https://vaak.amlan.io`):** Deployed to Cloudflare Workers with direct download redirects for Windows and Linux releases.
+
 ## [0.1.0-alpha.1] - 2026-12-14
 
 ### Highlights

@@ -280,7 +280,7 @@ fn send_x11_paste_xtest(is_terminal: bool) -> bool {
 
 #[cfg(target_os = "linux")]
 fn send_x11_key_xtest(keycodes: &[u8]) -> bool {
-    use x11rb::connection::Connection;
+    use x11rb::connection::{Connection, RequestConnection};
     use x11rb::protocol::xproto::{KEY_PRESS_EVENT, KEY_RELEASE_EVENT};
     use x11rb::protocol::xtest;
 

@@ -63,8 +63,8 @@ impl LinuxActionExecutor {
                         }
                     }
                 }
-                ActionStep::OpenUrl { url } => {
-                    let rendered = url.replace("{payload}", &plan.payload);
+                ActionStep::OpenUrl { template } => {
+                    let rendered = template.replace("{payload}", &plan.payload);
                     if rendered.starts_with("http://") || rendered.starts_with("https://") {
                         let _ = Command::new("xdg-open").arg(&rendered).spawn();
                     }

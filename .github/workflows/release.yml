@@ -143,7 +143,7 @@ jobs:
         with:
           targets: x86_64-unknown-linux-musl
       - uses: Swatinem/rust-cache@v2
-      - run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - run: sudo apt-get update && sudo apt-get install -y musl-tools libdbus-1-dev pkg-config
       - run: cargo test -p vaak-core -p vaak-bridge-proto -p vaak-bridge
       - run: cargo build --release --target x86_64-unknown-linux-musl --bin vaak-bridge
       - uses: actions/upload-artifact@v4
@@ -154,7 +154,7 @@ jobs:
 
   linux-daemon:
     name: Build Linux vaak
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -176,7 +176,7 @@ jobs:
 
   linux-onnx-stt:
     name: Build Linux vaak-stt-onnx
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -215,7 +215,7 @@ jobs:
 
   linux-settings:
     name: Build Linux vaak-settings
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - run: |
@@ -254,7 +254,7 @@ jobs:
   linux-package:
     name: Package vaak-linux-x64.tar.gz
     needs: [linux-daemon, linux-onnx-stt, linux-settings]
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4

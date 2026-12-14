@@ -51,7 +51,7 @@ impl WslBridgeClient {
             pane_id,
             text: text.to_string(),
             auto_send,
-            nvim_normal_policy: NvimNormalPolicy::RegisterAndPaste,
+            nvim_normal_policy: NvimNormalPolicy::Put,
         })
     }
 }

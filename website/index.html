@@ -125,6 +125,8 @@ code { font-family: var(--font-mono); font-size: .92em; overflow-wrap: anywhere;
 .btn:active { transform: translateY(1px); }
 .btn.primary { background: var(--btn-primary-bg); color: var(--btn-primary-ink); box-shadow: inset 0 -2px 0 rgba(0,0,0,.18), 0 0 0 1px rgba(255,255,255,.2); }
 .btn.primary:hover { background: var(--btn-primary-hover); }
+.btn.dark { background: #000; color: #fff; box-shadow: inset 0 -2px 0 rgba(255,255,255,.06), 0 0 0 1px rgba(255,255,255,.24); }
+.btn.dark:hover { background: #14171f; box-shadow: inset 0 -2px 0 rgba(255,255,255,.08), 0 0 0 1px rgba(255,255,255,.36); }
 .btn.lg { height: var(--c-lg); padding: 0 var(--s-5); font-size: 15px; }
 .btn.sm { height: var(--c-sm); padding: 0 var(--s-3); font-size: 13px; }
 
@@ -136,6 +138,7 @@ code { font-family: var(--font-mono); font-size: .92em; overflow-wrap: anywhere;
 .nav { justify-self: end; display: flex; align-items: center; gap: clamp(var(--s-3), 1.6vw, var(--s-5)); white-space: nowrap; }
 .nav a.link { font-size: 14px; color: var(--ink-2); text-decoration: none; transition: color var(--d-micro); }
 .nav a.link:hover { color: var(--ink-1); }
+.nav-acts { display: inline-flex; align-items: center; gap: var(--s-2); }
 /* R12.2 split Download: the main part and a narrow caret share one pill (one outer ring, a hairline between them);
    the caret opens a small OS menu. Both labels sit in one cell, so the width never jumps. */
 .split { position: relative; display: inline-flex; border-radius: var(--r-sm); box-shadow: 0 0 0 1px rgba(255,255,255,.2); }
@@ -970,7 +973,11 @@ html.js .sec-h.reveal, html.js .langs.reveal { transform: none; }
       <a class="link" href="#h-langs">Languages</a>
       <a class="link" href="#h-dev">Developers</a>
       <a class="link" href="#h-controls">Keys</a>
-      <a class="btn primary sm" href="#h-install"><span class="osi" aria-hidden="true"><svg class="ico" data-os="win"><use href="#ph-windows-logo"/></svg><svg class="ico" data-os="linux"><use href="#ph-linux-logo"/></svg></span><span>Download</span></a>
+      <a class="link" href="#h-croom">Settings</a>
+      <span class="nav-acts">
+        <a class="btn primary sm" href="#h-install"><span class="osi" aria-hidden="true"><svg class="ico" data-os="win"><use href="#ph-windows-logo"/></svg><svg class="ico" data-os="linux"><use href="#ph-linux-logo"/></svg></span><span>Download</span></a>
+        <a class="btn dark sm" href="https://github.com/amlan-pattnayak/vaak" target="_blank" rel="noopener"><svg class="ico" aria-hidden="true"><use href="#ph-github-logo"/></svg><span>GitHub</span></a>
+      </span>
     </nav>
   </div>
 </header>
@@ -1429,7 +1436,7 @@ steps = [{ kind = "send_keys", keys = "k" }]</pre>
 <footer>
   <div class="foot">
     <img src="./assets/vaak-wordmark-dark.svg" alt="vaak." width="60" height="18">
-    <span>Private, offline speech-to-text for Windows 11 · MIT licence · Made in Bengaluru, Karnataka, India</span>
+    <span>Private, offline speech-to-text for Windows 11 · MIT licence · Made with <span role="img" aria-label="love">❤️</span> in Bengaluru, Karnataka, India</span>
     <nav aria-label="Footer">
       <a href="https://github.com/amlan-pattnayak/vaak">GitHub</a>
       <a href="https://github.com/amlan-pattnayak/vaak/blob/main/docs/HELP.md">User guide</a>

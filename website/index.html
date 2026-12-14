@@ -25,7 +25,7 @@
 <link rel="stylesheet" href="./styles/vaak.css">
 <link rel="stylesheet" href="./styles/r3.css">
 <link rel="stylesheet" href="./styles/features.css">
-<script>(function(d,u){d.classList.add('js');d.dataset.os=(/Linux|X11/.test(u)&&!/Android|CrOS/.test(u))?'linux':'win';var t;try{t=localStorage.getItem('vaak-theme');}catch(e){}d.dataset.theme=t==='horizon'?'horizon':'studio';})(document.documentElement,navigator.userAgent)</script>
+<script>(function(d,u){d.classList.add('js');d.dataset.os=(/Linux|X11/.test(u)&&!/Android|CrOS/.test(u))?'linux':'win';})(document.documentElement,navigator.userAgent)</script>
 <style>
 /* ─────────────────────────────────────────────────────────────────────────────
    Option F · On air — Tally × वाक्
@@ -90,55 +90,6 @@
   --ind-top: #2b3142; --ind-bot: #222735;
   --sel: rgba(106,112,232,.35);
 }
-/* ── R11 theme: Horizon = option C's night sky (C's palette, its chapter skies, glass surfaces). F's layout and hero
-   stay F's; only colour, surface and the sky behind the page change. Picked in the header, kept in localStorage,
-   applied by the head script before first paint. ── */
-html[data-theme="horizon"] {
-  --ground: #060a17;
-  --panel: rgba(12, 19, 42, .62);
-  --panel-2: #101a36;
-  --raised: #16214a;
-  --sunk: rgba(5, 9, 20, .66);
-  --edge: rgba(196, 214, 245, .12);
-  --edge-2: rgba(196, 214, 245, .22);
-  --ink-1: #eef2f9; --ink-2: rgba(226, 233, 246, .74); --ink-3: rgba(208, 219, 240, .6);
-  --indigo: #5d6be0; --teal: #4fc0cc;
-  --glow-indigo: rgba(93, 107, 224, .30); --glow-teal: rgba(79, 192, 204, .22);
-  --fsb-thumb: rgba(158, 196, 230, .42); --fsb-thumb-hover: rgba(178, 214, 244, .72);
-  --bevel: inset 0 1px 0 rgba(255,255,255,.05), inset 0 -1px 0 rgba(0,0,0,.25);
-  --e1: 0 1px 0 rgba(255,255,255,.05) inset, 0 0 0 1px var(--edge);
-  --e2: 0 1px 0 rgba(255,255,255,.06) inset, 0 0 0 1px var(--edge-2), 0 14px 34px -14px rgba(0,0,0,.6);
-  --e3: 0 0 0 1px var(--edge-2), 0 40px 90px -30px rgba(0,0,0,.75), 0 0 120px -40px rgba(79,192,204,.35);
-  --metal: linear-gradient(180deg, rgba(196,214,245,.04), rgba(196,214,245,0) 55%);
-  --btn-hover: #1d2a58; --btn-primary-bg: #e6eef8; --btn-primary-ink: #0a1430; --btn-primary-hover: #fff;
-  --ind-top: #22305e; --ind-bot: #182349;
-  --sel: rgba(93,107,224,.38);
-}
-/* C's persistent sky: one layer per chapter, cross-fading as the chapter at the middle of the window changes */
-.sky { display: none; position: fixed; inset: 0; z-index: -1; pointer-events: none; }
-html[data-theme="horizon"] .sky { display: block; }
-.sky i { position: absolute; inset: 0; opacity: 0; transition: opacity 1400ms ease; }
-.sky i[data-k="night"]  { background: radial-gradient(120% 55% at 50% 104%, rgba(93,107,224,.24), transparent 62%), linear-gradient(#050914 0%, #091024 52%, #0f193a 100%); }
-.sky i[data-k="indigo"] { background: radial-gradient(110% 50% at 50% 105%, rgba(93,107,224,.38), transparent 60%), linear-gradient(#060a1b 0%, #0d1540 60%, #18235a 100%); }
-.sky i[data-k="deep"]   { background: radial-gradient(110% 45% at 50% 106%, rgba(110,150,220,.20), transparent 60%), linear-gradient(#060b19 0%, #0c1631 60%, #13224a 100%); }
-.sky i[data-k="dev"]    { background: radial-gradient(110% 40% at 50% 108%, rgba(79,192,204,.14), transparent 60%), linear-gradient(#04070f 0%, #080f1f 60%, #0d1830 100%); }
-.sky i[data-k="dawn1"]  { background: radial-gradient(120% 45% at 50% 108%, rgba(188,216,239,.22), transparent 60%), linear-gradient(#09122c 0%, #142650 60%, #1e3866 100%); }
-.sky i[data-k="dawn"]   { background: radial-gradient(130% 42% at 50% 110%, rgba(214,232,248,.30), transparent 62%), linear-gradient(#0c1836 0%, #1a3260 58%, #29507e 100%); }
-body:not([data-sky]) .sky i[data-k="night"],
-body[data-sky="night"]  .sky i[data-k="night"],
-body[data-sky="indigo"] .sky i[data-k="indigo"],
-body[data-sky="deep"]   .sky i[data-k="deep"],
-body[data-sky="dev"]    .sky i[data-k="dev"],
-body[data-sky="dawn1"]  .sky i[data-k="dawn1"],
-body[data-sky="dawn"]   .sky i[data-k="dawn"] { opacity: 1; }
-.sky b { position: absolute; left: 0; right: 0; bottom: 0; height: 1px; background: linear-gradient(90deg, transparent, rgba(188,216,239,.45) 30%, rgba(188,216,239,.45) 70%, transparent); }
-html[data-theme="horizon"] .band.tint-i::before, html[data-theme="horizon"] .band.tint-t::before { display: none; }   /* the sky carries the colour */
-html[data-theme="horizon"] #features .feat {
-  --vf-surface: #101a36; --vf-control: rgba(196, 214, 245, .06);
-  --vf-window: linear-gradient(180deg, rgba(20, 30, 62, .82), rgba(12, 19, 42, .86));
-  --vf-well: rgba(5, 9, 20, .55); --vf-term: rgba(4, 7, 16, .82);
-  --vf-sel: rgba(93, 107, 224, .38);
-}
 
 * { box-sizing: border-box; }
 html { scroll-behavior: smooth; }
@@ -185,16 +136,6 @@ code { font-family: var(--font-mono); font-size: .92em; overflow-wrap: anywhere;
 .nav { justify-self: end; display: flex; align-items: center; gap: clamp(var(--s-3), 1.6vw, var(--s-5)); white-space: nowrap; }
 .nav a.link { font-size: 14px; color: var(--ink-2); text-decoration: none; transition: color var(--d-micro); }
 .nav a.link:hover { color: var(--ink-1); }
-/* R11 theme switch: a slim segmented pair (Studio · Horizon), each with its swatch */
-.theme-sw { display: inline-flex; align-items: center; gap: 2px; height: 32px; padding: 3px 3px 3px 8px; border-radius: 9px; background: var(--sunk); box-shadow: inset 0 0 0 1px var(--edge); }
-.theme-sw .tsw-ic { width: 14px; height: 14px; margin-right: 4px; color: var(--ink-3); }
-.theme-sw button { display: inline-flex; align-items: center; gap: 7px; height: 26px; padding: 0 10px; border: 0; border-radius: 6px; background: none; cursor: pointer;
-  font: 500 12.5px/1 var(--font-sans); color: var(--ink-3); transition: color var(--d-micro), background var(--d-micro); }
-.theme-sw button:hover { color: var(--ink-1); }
-.theme-sw button[aria-pressed="true"] { color: var(--ink-1); background: var(--raised); box-shadow: var(--e1); }
-.theme-sw .sw { width: 12px; height: 12px; flex: none; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(255,255,255,.28); }
-.theme-sw .sw.studio { background: linear-gradient(135deg, #2f3545, #0b0e15); }
-.theme-sw .sw.horizon { background: linear-gradient(135deg, #3c6aa0, #0a1126); }
 /* R12.2 split Download: the main part and a narrow caret share one pill (one outer ring, a hairline between them);
    the caret opens a small OS menu. Both labels sit in one cell, so the width never jumps. */
 .split { position: relative; display: inline-flex; border-radius: var(--r-sm); box-shadow: 0 0 0 1px rgba(255,255,255,.2); }
@@ -752,14 +693,7 @@ h3 { margin: 0; font-size: var(--t-lg); line-height: 1.25; letter-spacing: -.012
 }
 /* ── developers: end ─────────────────────────────────────────────────────────────────────────────── */
 
-/* ── F's theming of the ported developer block (R11 phase 2). The block's own .dv defaults are option C's values;
-   Horizon keeps them (F's Horizon tokens equal C's), Studio maps them onto F's console tokens. F has no --sky / --dawn,
-   so those three are given here for both themes. The owner removed glows on F: the tile glow is transparent. ── */
-html[data-theme="horizon"] .dv {
-  --dv-pale: #bcd8ef; --dv-strong: #e6eef8; --dv-focus: #bcd8ef;
-  --dv-tile-glow: transparent;
-  --dv-font: var(--font-sans); --dv-font-display: var(--font-sans); --dv-mono: var(--font-mono);
-}
+/* ── Studio console theming for the developer bento ── */
 html[data-theme="studio"] .dv {
   --dv-ink-1: var(--ink-1); --dv-ink-2: var(--ink-2); --dv-ink-3: var(--ink-3);
   --dv-line: var(--edge); --dv-line-2: var(--edge-2); --dv-line-hover: rgba(200,210,255,.11);
@@ -937,8 +871,6 @@ html.js .sec-h.reveal, html.js .langs.reveal { transform: none; }
   .sec-h, .sec-h.inst { grid-template-columns: minmax(0, 1fr); }
   .sec-h.inst { align-items: start; }
   .sec-h .sec-side p { max-width: none; text-align: left; }
-  .theme-sw .tl { display: none; }
-  .theme-sw button { padding: 0 7px; }
   .way { height: 196px; grid-template-columns: 46px minmax(0, 1fr); row-gap: var(--s-3); padding: 0 var(--s-5); }
   .way-act, .way.script .way-act { grid-column: 1 / -1; justify-content: flex-start; }
   /* the steps stack; the track turns vertical and runs between the nodes */
@@ -1013,8 +945,6 @@ html.js .sec-h.reveal, html.js .langs.reveal { transform: none; }
   .foot nav { margin-left: 0; }
   .closing { padding: var(--s-16) var(--s-4) var(--s-12); }
   .closing .cta-row .btn { width: 100%; justify-content: center; }
-  .theme-sw { padding-left: 3px; }
-  .theme-sw .tsw-ic { display: none; }
 }
 @media (max-width: 400px) { .hs-tab { padding: 0 5px; } .hs-tab[lang="kn"] { font-size: 13.5px; } }
 
@@ -1029,7 +959,6 @@ html.js .sec-h.reveal, html.js .langs.reveal { transform: none; }
 <body>
 
 <a class="sr skip" href="#main">Skip to content</a>
-<div class="sky" aria-hidden="true"><i data-k="night"></i><i data-k="indigo"></i><i data-k="deep"></i><i data-k="dev"></i><i data-k="dawn1"></i><i data-k="dawn"></i><b></b></div>
 <script src="./scripts/icons.js"></script>
 
 
@@ -1041,11 +970,6 @@ html.js .sec-h.reveal, html.js .langs.reveal { transform: none; }
       <a class="link" href="#h-langs">Languages</a>
       <a class="link" href="#h-dev">Developers</a>
       <a class="link" href="#h-controls">Keys</a>
-      <div class="theme-sw" role="group" aria-label="Page theme" data-fixed="theme-switch">
-        <svg class="ico tsw-ic" aria-hidden="true"><use href="#ph-palette"/></svg>
-        <button type="button" data-theme-pick="studio" aria-pressed="true" aria-label="Studio theme" title="Studio"><i class="sw studio" aria-hidden="true"></i><span class="tl">Studio</span></button>
-        <button type="button" data-theme-pick="horizon" aria-pressed="false" aria-label="Horizon theme" title="Horizon"><i class="sw horizon" aria-hidden="true"></i><span class="tl">Horizon</span></button>
-      </div>
       <a class="btn primary sm" href="#h-install"><span class="osi" aria-hidden="true"><svg class="ico" data-os="win"><use href="#ph-windows-logo"/></svg><svg class="ico" data-os="linux"><use href="#ph-linux-logo"/></svg></span><span>Download</span></a>
     </nav>
   </div>
@@ -1736,21 +1660,6 @@ steps = [{ kind = "send_keys", keys = "k" }]</pre>
     addEventListener("resize", () => hang.querySelectorAll(".w").forEach(setThread));
     start(0);
   })();
-
-  /* ── R11 theme switch: Studio · Horizon on the root; kept in localStorage (the head script applies it before paint) ── */
-  const themeBtns = $$("[data-theme-pick]");
-  const setTheme = (t) => {
-    document.documentElement.dataset.theme = t;
-    themeBtns.forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.themePick === t)));
-    try { localStorage.setItem("vaak-theme", t); } catch (_) {}
-  };
-  themeBtns.forEach((b) => b.addEventListener("click", () => setTheme(b.dataset.themePick)));
-  themeBtns.forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.themePick === document.documentElement.dataset.theme)));
-  /* the Horizon sky follows the section at the middle of the window (as on option C) */
-  const skyObs = new IntersectionObserver((es) => {
-    es.forEach((e) => { if (e.isIntersecting) document.body.dataset.sky = e.target.dataset.skyK; });
-  }, { rootMargin: "-48% 0px -48% 0px" });
-  $$("[data-sky-k]").forEach((el) => skyObs.observe(el));
 
   /* ── control room screenshots ─────────────────────────────────────────── */
   const SHOTS = {

@@ -7,6 +7,7 @@ apps/vaak-installer/src-tauri/target
 apps/vaak-settings/node_modules
 apps/vaak-settings/dist
 apps/vaak-settings/dist-installer
+website/.wrangler
 models/
 bin/
 .DS_Store

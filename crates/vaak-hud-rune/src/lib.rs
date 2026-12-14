@@ -1,8 +1,8 @@
-//! Tally floating pill overlay + Windows system tray powered by Rune (CPU-only, zero VRAM).
-//! Compiled only on Windows; Linux/macOS targets skip Rune completely.
+//! Tally floating pill overlay + system tray powered by Rune (CPU-only, zero VRAM).
+//! Compiled on Windows and Linux (Wayland layer-shell / X11 overlay + StatusNotifierItem tray).
 
-#[cfg(windows)]
-mod win {
+#[cfg(any(windows, target_os = "linux"))]
+mod host {
     use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
@@ -866,5 +866,5 @@ mod win {
     }
 }
 
-#[cfg(windows)]
-pub use win::{run_rune_host, RunePillHud, TrayAction};
+#[cfg(any(windows, target_os = "linux"))]
+pub use host::{run_rune_host, RunePillHud, TrayAction};

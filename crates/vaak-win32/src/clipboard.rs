@@ -239,17 +239,7 @@ pub fn read_clipboard_text() -> Option<String> {
 }
 
 /// Result of [`capture_selection_text`].
-#[cfg(windows)]
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SelectionCapture {
-    /// The selected text (never empty or whitespace-only).
-    Text(String),
-    /// Nothing is selected, or the selection couldn't be read (clipboard busy, the app didn't
-    /// answer Ctrl+C in time).
-    NothingSelected,
-    /// The window in front is not the one focused when dictation started, so Ctrl+C was not sent.
-    WindowChanged,
-}
+pub use vaak_core::ports::SelectionCapture;
 
 /// Safely captures the currently highlighted text in the foreground window by snapshotting
 /// the clipboard, sending `Ctrl+C` (waiting up to 250ms for the clipboard sequence number to advance),

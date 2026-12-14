@@ -5,5 +5,6 @@ pub mod pipeline;
 pub mod plugins;
 pub mod ports;
 pub mod sidecar;
+pub mod sound;
 pub mod tier0;
 pub mod wav;

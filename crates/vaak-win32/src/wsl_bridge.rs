@@ -162,6 +162,11 @@ impl WslBridgeClient {
         }
     }
 
+    /// Cross-platform entry point used by `vaak-cli` (Windows WSL2 ignores host terminal PID).
+    pub fn get_context_for_target(&self, _terminal_pid: u32) -> Option<WslContext> {
+        self.get_context()
+    }
+
     /// Injects text directly into Neovim (RPC) or tmux (`paste-buffer -p`).
     pub fn inject_text(
         &self,

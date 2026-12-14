@@ -12,16 +12,34 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::io::AsyncWriteExt;
 use tokio::sync::Mutex;
 use vaak_core::config::{
-    detect_nvidia_cuda_version, ensure_default_workspace, find_local_stt_catalog,
-    is_local_stt_model_ready, load_modes, path_size_mb, resolve_llama_bin, resolve_onnx_bin,
-    resolve_whisper_bin, save_mode, DictionaryConfig, LocalSttEngine, ModeProfile, ModelTier,
-    ProviderConfig, ProviderPreset, ResolvedLlm, ResolvedStt, VaakConfig, LOCAL_LLM_MODEL_FILE,
-    LOCAL_LLM_MODEL_SIZE_MB, LOCAL_LLM_MODEL_URL, LOCAL_STT_CATALOG,
+    default_config_root, detect_nvidia_cuda_version, ensure_default_workspace,
+    find_local_stt_catalog, is_local_stt_model_ready, load_modes, path_size_mb, resolve_llama_bin,
+    resolve_onnx_bin, resolve_whisper_bin, save_mode, DictionaryConfig, LocalSttEngine,
+    ModeProfile, ModelTier, ProviderConfig, ProviderPreset, ResolvedLlm, ResolvedStt, VaakConfig,
+    LOCAL_LLM_MODEL_FILE, LOCAL_LLM_MODEL_SIZE_MB, LOCAL_LLM_MODEL_URL, LOCAL_STT_CATALOG,
 };
 use vaak_core::history::{DictationRecord, HistoryStore};
 use vaak_core::ipc::{
     CleanupStatus, DaemonStatus, GpuStatus, IpcMessage, IpcRequest, MicStatus, SpeechStatus,
 };
+
+#[cfg(windows)]
+mod sys {
+    pub use vaak_win32::audio::{default_input_device_name, list_input_devices};
+    pub use vaak_win32::is_daemon_mutex_held;
+    pub use vaak_win32::sound::{play as play_sound, SoundCue};
+    pub const DAEMON_BIN: &str = "vaak.exe";
+    pub const ONNX_DEFAULT_REL: &str = "bin/vaak-stt-onnx.exe";
+}
+
+#[cfg(target_os = "linux")]
+mod sys {
+    pub use vaak_linux::audio::{default_input_device_name, list_input_devices};
+    pub use vaak_linux::is_daemon_mutex_held;
+    pub use vaak_linux::sound::{play as play_sound, SoundCue};
+    pub const DAEMON_BIN: &str = "vaak";
+    pub const ONNX_DEFAULT_REL: &str = "bin/vaak-stt-onnx";
+}
 use vaak_core::plugins::{ensure_default_plugins, save_plugin, PluginRegistry, PluginSpec};
 use vaak_core::sidecar::{
     check_provider, delete_groq_api_key, delete_provider_api_key, delete_provider_gateway_token,
@@ -44,13 +62,7 @@ impl Default for StreamState {
 }
 
 fn config_root() -> PathBuf {
-    if let Ok(appdata) = env::var("APPDATA") {
-        return PathBuf::from(appdata).join("vaak");
-    }
-    if let Ok(home) = env::var("HOME") {
-        return PathBuf::from(home).join(".config").join("vaak");
-    }
-    PathBuf::from(".vaak")
+    default_config_root()
 }
 
 fn load_cfg(root: &Path) -> Result<VaakConfig, String> {
@@ -114,17 +126,56 @@ async fn ipc_call(req: IpcRequest) -> Result<IpcMessage, String> {
     ipc_call_with_timeout(req, std::time::Duration::from_secs(3)).await
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+async fn ipc_call_with_timeout(
+    req: IpcRequest,
+    read_timeout: std::time::Duration,
+) -> Result<IpcMessage, String> {
+    use tokio::io::{AsyncBufReadExt, BufReader};
+    use tokio::net::UnixStream;
+    use vaak_core::ipc::unix_socket_path;
+
+    let path = unix_socket_path();
+    let stream = UnixStream::connect(&path)
+        .await
+        .map_err(|e| format!("daemon not reachable: {e}"))?;
+    let (read_half, mut write_half) = tokio::io::split(stream);
+    let mut line = serde_json::to_string(&req).map_err(|e| e.to_string())?;
+    line.push('\n');
+    write_half
+        .write_all(line.as_bytes())
+        .await
+        .map_err(|e| e.to_string())?;
+    write_half.flush().await.map_err(|e| e.to_string())?;
+
+    let mut reader = BufReader::new(read_half);
+    let mut resp_line = String::new();
+    let n = tokio::time::timeout(read_timeout, reader.read_line(&mut resp_line))
+        .await
+        .map_err(|_| "daemon IPC read timed out".to_string())?
+        .map_err(|e| e.to_string())?;
+    if n == 0 {
+        return Err("daemon closed IPC socket".into());
+    }
+    serde_json::from_str(resp_line.trim()).map_err(|e| e.to_string())
+}
+
+#[cfg(target_os = "linux")]
+async fn ipc_call(req: IpcRequest) -> Result<IpcMessage, String> {
+    ipc_call_with_timeout(req, std::time::Duration::from_secs(3)).await
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 async fn ipc_call_with_timeout(
     _req: IpcRequest,
     _read_timeout: std::time::Duration,
 ) -> Result<IpcMessage, String> {
-    Err("named pipe IPC is Windows-only".into())
+    Err("daemon IPC is not supported on this OS".into())
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 async fn ipc_call(_req: IpcRequest) -> Result<IpcMessage, String> {
-    Err("named pipe IPC is Windows-only".into())
+    Err("daemon IPC is not supported on this OS".into())
 }
 
 async fn notify_reload() {
@@ -183,43 +234,40 @@ fn show_window(app: AppHandle) {
 
 fn probe_offline_gpu() -> Option<GpuStatus> {
     #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        let out = Command::new("nvidia-smi")
-            .creation_flags(0x0800_0000)
-            .args([
-                "--query-gpu=name,memory.total",
-                "--format=csv,noheader,nounits",
-            ])
-            .output()
-            .ok()?;
-        if !out.status.success() {
-            return None;
-        }
-        let line = String::from_utf8_lossy(&out.stdout)
-            .lines()
-            .next()?
-            .trim()
-            .to_string();
-        let mut parts = line.splitn(2, ',');
-        let name = parts.next()?.trim().to_string();
-        let total_mb = parts
-            .next()
-            .and_then(|s| s.trim().parse::<u64>().ok())
-            .unwrap_or(0);
-        if name.is_empty() {
-            return None;
-        }
-        Some(GpuStatus {
-            name,
-            total_mb,
-            parts: Vec::new(),
-        })
+    use std::os::windows::process::CommandExt;
+
+    let mut cmd = Command::new("nvidia-smi");
+    #[cfg(windows)]
+    cmd.creation_flags(0x0800_0000);
+    let out = cmd
+        .args([
+            "--query-gpu=name,memory.total",
+            "--format=csv,noheader,nounits",
+        ])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
     }
-    #[cfg(not(windows))]
-    {
-        None
+    let line = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .next()?
+        .trim()
+        .to_string();
+    let mut parts = line.splitn(2, ',');
+    let name = parts.next()?.trim().to_string();
+    let total_mb = parts
+        .next()
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .unwrap_or(0);
+    if name.is_empty() {
+        return None;
     }
+    Some(GpuStatus {
+        name,
+        total_mb,
+        parts: Vec::new(),
+    })
 }
 
 #[tauri::command]
@@ -239,9 +287,9 @@ async fn get_status() -> Result<DaemonStatus, String> {
     } else {
         "missing"
     };
-    #[cfg(windows)]
-    let mic_name = vaak_win32::audio::default_input_device_name();
-    #[cfg(not(windows))]
+    #[cfg(any(windows, target_os = "linux"))]
+    let mic_name = sys::default_input_device_name();
+    #[cfg(not(any(windows, target_os = "linux")))]
     let mic_name: Option<String> = None;
 
     Ok(DaemonStatus {
@@ -346,11 +394,11 @@ async fn save_config(cfg: VaakConfig) -> Result<(), String> {
 
 #[tauri::command]
 fn get_devices() -> Vec<String> {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     {
-        vaak_win32::audio::list_input_devices()
+        sys::list_input_devices()
     }
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "linux")))]
     {
         Vec::new()
     }
@@ -882,23 +930,23 @@ async fn forget_groq_key() -> Result<(), String> {
 
 #[tauri::command]
 async fn start_vaak() -> Result<(), String> {
-    // Guard against duplicate launches: if vaak.exe already holds its kernel mutex (even while
-    // sidecars are still warming up) or responds on the IPC pipe, do NOT spawn a second instance.
-    if vaak_win32::is_daemon_mutex_held() || ipc_call(IpcRequest::GetStatus).await.is_ok() {
+    // Guard against duplicate launches: if vaak already holds its instance lock (even while
+    // sidecars are still warming up) or responds over IPC, do NOT spawn a second instance.
+    if sys::is_daemon_mutex_held() || ipc_call(IpcRequest::GetStatus).await.is_ok() {
         return Ok(());
     }
 
     let exe = env::current_exe().map_err(|e| e.to_string())?;
     let daemon = exe
         .parent()
-        .map(|d| d.join("vaak.exe"))
-        .unwrap_or_else(|| PathBuf::from("vaak.exe"));
+        .map(|d| d.join(sys::DAEMON_BIN))
+        .unwrap_or_else(|| PathBuf::from(sys::DAEMON_BIN));
 
     let log_dir = config_root().join("logs");
     let _ = std::fs::create_dir_all(&log_dir);
     let log_path = log_dir.join("daemon.log");
 
-    let mut cmd = Command::new(daemon);
+    let mut cmd = Command::new(&daemon);
     cmd.arg("run");
     if let Ok(file) = std::fs::OpenOptions::new()
         .create(true)
@@ -918,7 +966,7 @@ async fn start_vaak() -> Result<(), String> {
     }
 
     cmd.spawn()
-        .map_err(|e| format!("failed to launch vaak.exe: {e}"))?;
+        .map_err(|e| format!("failed to launch {}: {e}", daemon.display()))?;
     Ok(())
 }
 
@@ -1052,7 +1100,7 @@ fn onnx_runtime_available() -> bool {
     let cfg = load_cfg(&root).ok();
     let onnx_bin = cfg
         .map(|c| c.stt.onnx_bin)
-        .unwrap_or_else(|| PathBuf::from("bin/vaak-stt-onnx.exe"));
+        .unwrap_or_else(|| PathBuf::from(sys::ONNX_DEFAULT_REL));
     resolve_onnx_bin(&root, &onnx_bin).is_some()
 }
 
@@ -1311,6 +1359,7 @@ async fn ensure_llama_server(
         .map_err(|e| format!("invalid llama.cpp release metadata: {e}"))?;
 
     let mut urls: Vec<String> = Vec::new();
+    #[cfg(windows)]
     for rel in &rels {
         if rel.assets.is_empty() {
             continue;
@@ -1352,8 +1401,33 @@ async fn ensure_llama_server(
             break;
         }
     }
+    #[cfg(target_os = "linux")]
+    {
+        let _ = max_cuda;
+        for rel in &rels {
+            if rel.assets.is_empty() {
+                continue;
+            }
+            if let Some(vulkan) = rel.assets.iter().find(|a| {
+                a.name.starts_with("llama-")
+                    && (a.name.ends_with("-bin-ubuntu-vulkan-x64.tar.gz")
+                        || a.name.ends_with("-bin-ubuntu-vulkan-x64.zip"))
+            }) {
+                urls.push(vulkan.browser_download_url.clone());
+                break;
+            }
+            if let Some(cpu) = rel.assets.iter().find(|a| {
+                a.name.starts_with("llama-")
+                    && (a.name.ends_with("-bin-ubuntu-x64.tar.gz")
+                        || a.name.ends_with("-bin-ubuntu-x64.zip"))
+            }) {
+                urls.push(cpu.browser_download_url.clone());
+                break;
+            }
+        }
+    }
     if urls.is_empty() {
-        return Err("No compatible llama.cpp Windows x64 release found.".to_string());
+        return Err("No compatible llama.cpp release found for this platform.".to_string());
     }
     std::fs::create_dir_all(&llama_dir)
         .map_err(|e| format!("failed creating AI engine folder: {e}"))?;
@@ -1362,6 +1436,11 @@ async fn ensure_llama_server(
     let _ = std::fs::remove_file(&marker);
     let _ = std::fs::write(&in_progress, b"1\n");
     for url in &urls {
+        #[cfg(target_os = "linux")]
+        if url.ends_with(".tar.gz") || url.ends_with(".tgz") {
+            download_and_extract_tar_gz(client, url, &llama_dir).await?;
+            continue;
+        }
         download_and_extract_zip(client, url, &llama_dir).await?;
     }
     let _ = std::fs::remove_file(&in_progress);
@@ -1732,6 +1811,70 @@ async fn delete_cleanup_model() -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
+fn linux_autostart_file() -> PathBuf {
+    let base = env::var("XDG_CONFIG_HOME")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .map(PathBuf::from)
+        .or_else(|| env::var("HOME").ok().map(|h| PathBuf::from(h).join(".config")))
+        .unwrap_or_else(|| PathBuf::from("."));
+    base.join("autostart").join("vaak.desktop")
+}
+
+#[cfg(target_os = "linux")]
+async fn download_and_extract_tar_gz(
+    client: &reqwest::Client,
+    url: &str,
+    dest_dir: &Path,
+) -> Result<(), String> {
+    let resp = client
+        .get(url)
+        .header("User-Agent", "vaak-setup")
+        .send()
+        .await
+        .map_err(|e| format!("download failed: {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("download returned HTTP {}", resp.status()));
+    }
+    let bytes = resp.bytes().await.map_err(|e| format!("read failed: {e}"))?;
+    let dest = dest_dir.to_path_buf();
+    tokio::task::spawn_blocking(move || -> Result<(), String> {
+        use flate2::read::GzDecoder;
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::create_dir_all(&dest).map_err(|e| e.to_string())?;
+        let gz = GzDecoder::new(std::io::Cursor::new(bytes));
+        let mut archive = tar::Archive::new(gz);
+        for entry in archive.entries().map_err(|e| format!("invalid tar.gz: {e}"))? {
+            let mut entry = entry.map_err(|e| e.to_string())?;
+            let path = entry.path().map_err(|e| e.to_string())?.into_owned();
+            if path.is_absolute()
+                || path
+                    .components()
+                    .any(|c| matches!(c, std::path::Component::ParentDir))
+            {
+                continue;
+            }
+            let out_path = dest.join(&path);
+            if entry.header().entry_type().is_dir() {
+                std::fs::create_dir_all(&out_path).map_err(|e| e.to_string())?;
+                continue;
+            }
+            if let Some(parent) = out_path.parent() {
+                std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            }
+            entry.unpack(&out_path).map_err(|e| e.to_string())?;
+            if let Ok(mode) = entry.header().mode() {
+                let _ = std::fs::set_permissions(&out_path, std::fs::Permissions::from_mode(mode));
+            }
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    Ok(())
+}
+
 #[tauri::command]
 fn get_autostart() -> bool {
     #[cfg(windows)]
@@ -1748,7 +1891,11 @@ fn get_autostart() -> bool {
             .output();
         matches!(out, Ok(o) if o.status.success())
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    {
+        linux_autostart_file().is_file()
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
     {
         false
     }
@@ -1798,7 +1945,31 @@ fn set_autostart(enabled: bool) -> Result<(), String> {
         }
         Ok(())
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    {
+        let desktop = linux_autostart_file();
+        if enabled {
+            if let Some(parent) = desktop.parent() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|e| format!("failed creating autostart dir: {e}"))?;
+            }
+            let exe = env::current_exe().map_err(|e| e.to_string())?;
+            let daemon = exe
+                .parent()
+                .map(|d| d.join("vaak"))
+                .unwrap_or_else(|| PathBuf::from("vaak"));
+            let content = format!(
+                "[Desktop Entry]\nType=Application\nName=vaak\nComment=Private, offline voice dictation\nExec=\"{}\" run\nTerminal=false\nX-GNOME-Autostart-enabled=true\n",
+                daemon.display()
+            );
+            std::fs::write(&desktop, content)
+                .map_err(|e| format!("failed writing autostart entry: {e}"))?;
+        } else if desktop.exists() {
+            let _ = std::fs::remove_file(&desktop);
+        }
+        Ok(())
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
     {
         let _ = enabled;
         Ok(())
@@ -1973,7 +2144,15 @@ fn open_folder(path: String) -> Result<(), String> {
             .map_err(|e| format!("Failed opening Explorer: {e}"))?;
         Ok(())
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    {
+        Command::new("xdg-open")
+            .arg(&target)
+            .spawn()
+            .map_err(|e| format!("Failed opening file manager: {e}"))?;
+        Ok(())
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
     {
         let _ = target;
         Ok(())
@@ -1982,7 +2161,8 @@ fn open_folder(path: String) -> Result<(), String> {
 
 #[tauri::command]
 fn play_sound_preview() {
-    vaak_win32::sound::play(vaak_win32::sound::SoundCue::Start);
+    #[cfg(any(windows, target_os = "linux"))]
+    sys::play_sound(sys::SoundCue::Start);
 }
 
 #[derive(Serialize)]
@@ -2006,18 +2186,27 @@ async fn get_checks() -> Vec<CheckRow> {
                 state: "pass".into(),
                 detail: format!("Loaded {}", root.join("config.toml").display()),
             });
-            let w_bin = root.join(&cfg.stt.local_bin).exists();
+            let engine = cfg.stt.effective_local_engine();
+            let bin_ok = if engine.is_onnx() {
+                resolve_onnx_bin(&root, &cfg.stt.onnx_bin).is_some()
+            } else {
+                resolve_whisper_bin(&root, &cfg.stt.local_bin).is_some()
+            };
             rows.push(CheckRow {
                 id: "sidecars".into(),
                 label: "Speech engine binary".into(),
-                state: if w_bin { "pass" } else { "fail" }.into(),
-                detail: if w_bin {
-                    "whisper-server.exe present".into()
+                state: if bin_ok { "pass" } else { "fail" }.into(),
+                detail: if bin_ok {
+                    if engine.is_onnx() {
+                        "ONNX speech runtime ready".into()
+                    } else {
+                        "whisper-server ready".into()
+                    }
                 } else {
-                    "Missing whisper-server.exe (run scripts/fetch-sidecars.ps1)".into()
+                    "Speech runtime missing (download a speech model in Models)".into()
                 },
             });
-            let stt_ok = root.join(&cfg.stt.local_model).exists();
+            let stt_ok = is_local_stt_model_ready(&root.join(&cfg.stt.local_model), engine);
             rows.push(CheckRow {
                 id: "models".into(),
                 label: "Speech model".into(),
@@ -2025,7 +2214,7 @@ async fn get_checks() -> Vec<CheckRow> {
                 detail: if stt_ok {
                     format!("{} ready", cfg.stt.local_model.display())
                 } else {
-                    "Missing speech model (run scripts/fetch-models.ps1)".into()
+                    "Missing speech model (download one in Models)".into()
                 },
             });
         }
@@ -2050,7 +2239,14 @@ async fn get_checks() -> Vec<CheckRow> {
         }
         .into(),
         detail: if status.as_ref().is_some_and(|s| s.running) {
-            "Connected over named pipe".into()
+            #[cfg(windows)]
+            {
+                "Connected over named pipe".into()
+            }
+            #[cfg(not(windows))]
+            {
+                "Connected over Unix socket".into()
+            }
         } else {
             "Not running — start vaak to dictate".into()
         },
@@ -2058,7 +2254,10 @@ async fn get_checks() -> Vec<CheckRow> {
 
     rows.push(CheckRow {
         id: "wsl".into(),
+        #[cfg(windows)]
         label: "WSL2 bridge".into(),
+        #[cfg(not(windows))]
+        label: "Terminal bridge".into(),
         state: if status.as_ref().is_some_and(|s| s.wsl == "connected") {
             "pass"
         } else {
@@ -2066,9 +2265,23 @@ async fn get_checks() -> Vec<CheckRow> {
         }
         .into(),
         detail: if status.as_ref().is_some_and(|s| s.wsl == "connected") {
-            "Connected to tmux / Neovim in WSL2".into()
+            #[cfg(windows)]
+            {
+                "Connected to tmux / Neovim in WSL2".into()
+            }
+            #[cfg(not(windows))]
+            {
+                "Ready for tmux / Zellij / Neovim".into()
+            }
         } else {
-            "Not connected (install /usr/local/bin/vaak-bridge in WSL2)".into()
+            #[cfg(windows)]
+            {
+                "Not connected (install /usr/local/bin/vaak-bridge in WSL2)".into()
+            }
+            #[cfg(not(windows))]
+            {
+                "Daemon not running".into()
+            }
         },
     });
 
@@ -2117,6 +2330,45 @@ async fn start_level_stream(app: AppHandle, state: State<'_, Arc<StreamState>>) 
         });
         *state.level_abort.lock().await = Some(handle.abort_handle());
     }
+    #[cfg(target_os = "linux")]
+    {
+        use tokio::io::{AsyncBufReadExt, BufReader};
+        use tokio::net::UnixStream;
+        use vaak_core::ipc::unix_socket_path;
+
+        let handle = tokio::spawn(async move {
+            let path = unix_socket_path();
+            loop {
+                let stream = match UnixStream::connect(&path).await {
+                    Ok(s) => s,
+                    Err(_) => {
+                        tokio::time::sleep(std::time::Duration::from_millis(350)).await;
+                        continue;
+                    }
+                };
+                let (read_half, mut write_half) = tokio::io::split(stream);
+                let Ok(mut req) = serde_json::to_string(&IpcRequest::SubscribeLevels) else {
+                    return;
+                };
+                req.push('\n');
+                if write_half.write_all(req.as_bytes()).await.is_err() {
+                    tokio::time::sleep(std::time::Duration::from_millis(350)).await;
+                    continue;
+                }
+                let _ = write_half.flush().await;
+                let mut reader = BufReader::new(read_half);
+                let mut line = String::new();
+                while reader.read_line(&mut line).await.unwrap_or(0) > 0 {
+                    if let Ok(IpcMessage::Level { rms }) = serde_json::from_str(line.trim()) {
+                        let _ = app.emit("vaak:level", (rms * 5.5).clamp(0.0, 1.0));
+                    }
+                    line.clear();
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            }
+        });
+        *state.level_abort.lock().await = Some(handle.abort_handle());
+    }
     Ok(())
 }
 
@@ -2142,6 +2394,36 @@ async fn start_key_stream(app: AppHandle, state: State<'_, Arc<StreamState>>) ->
                 return;
             };
             let (read_half, mut write_half) = tokio::io::split(pipe);
+            let Ok(mut req) = serde_json::to_string(&IpcRequest::SubscribeKeys) else {
+                return;
+            };
+            req.push('\n');
+            if write_half.write_all(req.as_bytes()).await.is_err() {
+                return;
+            }
+            let _ = write_half.flush().await;
+            let mut reader = BufReader::new(read_half);
+            let mut line = String::new();
+            while reader.read_line(&mut line).await.unwrap_or(0) > 0 {
+                if let Ok(IpcMessage::Key(k)) = serde_json::from_str(line.trim()) {
+                    let _ = app.emit("vaak:key", k);
+                }
+                line.clear();
+            }
+        });
+        *state.key_abort.lock().await = Some(handle.abort_handle());
+    }
+    #[cfg(target_os = "linux")]
+    {
+        use tokio::io::{AsyncBufReadExt, BufReader};
+        use tokio::net::UnixStream;
+        use vaak_core::ipc::unix_socket_path;
+
+        let handle = tokio::spawn(async move {
+            let Ok(stream) = UnixStream::connect(unix_socket_path()).await else {
+                return;
+            };
+            let (read_half, mut write_half) = tokio::io::split(stream);
             let Ok(mut req) = serde_json::to_string(&IpcRequest::SubscribeKeys) else {
                 return;
             };

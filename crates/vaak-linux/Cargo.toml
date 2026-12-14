@@ -1,0 +1,21 @@
+[package]
+name = "vaak-linux"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+crossbeam-channel.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+vaak-bridge = { path = "../vaak-bridge" }
+vaak-bridge-proto = { path = "../vaak-bridge-proto" }
+vaak-core = { path = "../vaak-core" }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+cpal = "0.15"
+evdev = "0.13"
+libc = "0.2"
+x11rb = { version = "0.13", features = ["xtest"] }

@@ -5,9 +5,11 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use vaak_core::config::{
-    detect_nvidia_cuda_version, ensure_default_workspace, is_local_stt_model_ready, load_modes,
-    path_size_mb, resolve_mode, DictionaryConfig, ResolvedLlm, ResolvedStt, VaakConfig,
+    default_config_root, detect_nvidia_cuda_version, ensure_default_workspace,
+    is_local_stt_model_ready, load_modes, path_size_mb, resolve_llama_bin, resolve_mode,
+    resolve_onnx_bin, resolve_whisper_bin, DictionaryConfig, ResolvedLlm, ResolvedStt, VaakConfig,
 };
+use vaak_core::ipc::ipc_endpoint_display;
 use vaak_core::pipeline::{
     effective_auto_send, effective_mode_system_prompt, format_target_badge, is_transform_mode,
     is_windows_shell_title, prepare_cleanup_stage,
@@ -16,14 +18,48 @@ use vaak_core::plugins::{ensure_default_plugins, PluginRegistry};
 use vaak_core::sidecar::{CleanupVerdict, SidecarManager};
 use vaak_core::wav::{encode_wav_16khz, trim_silence, TARGET_SAMPLE_RATE};
 
+#[cfg(windows)]
+mod sys {
+    pub use vaak_win32::action::{ActionOutcome, Win32ActionExecutor as PlatformActionExecutor};
+    pub use vaak_win32::audio::{
+        default_input_device_name, WasapiAudioCapture as PlatformAudioCapture,
+    };
+    pub use vaak_win32::clipboard::{
+        capture_selection_text, write_clipboard_only, SelectionCapture,
+        Win32ClipboardInjector as PlatformClipboardInjector,
+    };
+    pub use vaak_win32::context::Win32ContextDetector as PlatformContextDetector;
+    pub use vaak_win32::hotkey::Win32HotkeyProvider as PlatformHotkeyProvider;
+    pub use vaak_win32::ipc_server::{run_ipc_server, IpcCommand, IpcServerHandles};
+    pub use vaak_win32::memory::{gpu_bytes_by_process, processes_mb, system_mb};
+    pub use vaak_win32::sound::{play as play_sound, SoundCue};
+    pub use vaak_win32::wsl_bridge::WslBridgeClient as PlatformBridgeClient;
+    pub use vaak_win32::SingleInstanceGuard;
+    pub const SETTINGS_BIN: &str = "vaak-settings.exe";
+}
+
+#[cfg(target_os = "linux")]
+mod sys {
+    pub use vaak_linux::action::{ActionOutcome, LinuxActionExecutor as PlatformActionExecutor};
+    pub use vaak_linux::audio::{
+        default_input_device_name, LinuxAudioCapture as PlatformAudioCapture,
+    };
+    pub use vaak_linux::clipboard::{
+        capture_selection_text, write_clipboard_only, SelectionCapture,
+        LinuxClipboardInjector as PlatformClipboardInjector,
+    };
+    pub use vaak_linux::context::LinuxContextDetector as PlatformContextDetector;
+    pub use vaak_linux::hotkey::LinuxHotkeyProvider as PlatformHotkeyProvider;
+    pub use vaak_linux::ipc_server::{run_ipc_server, IpcCommand, IpcServerHandles};
+    pub use vaak_linux::memory::{gpu_bytes_by_process, processes_mb, system_mb};
+    pub use vaak_linux::sound::{play as play_sound, SoundCue};
+    pub use vaak_linux::wsl_bridge::WslBridgeClient as PlatformBridgeClient;
+    pub use vaak_linux::SingleInstanceGuard;
+    pub const SETTINGS_BIN: &str = "vaak-settings";
+}
+
 fn config_root() -> PathBuf {
-    if let Ok(appdata) = env::var("APPDATA") {
-        return PathBuf::from(appdata).join("vaak");
-    }
-    if let Ok(home) = env::var("HOME") {
-        return PathBuf::from(home).join(".config").join("vaak");
-    }
-    PathBuf::from(".vaak")
+    default_config_root()
 }
 
 fn check_gpu() -> String {
@@ -41,17 +77,19 @@ fn check_gpu() -> String {
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 /// The graphics card's memory in use, split into vaak's share (`vaak_pids`: itself and its model servers) and other
-/// apps when Windows' per-process counters say; one "In use" figure when they don't.
+/// apps when per-process counters say; one "In use" figure when they don't.
 fn query_gpu_status(vaak_pids: &[u32]) -> Option<vaak_core::ipc::GpuStatus> {
+    #[cfg(windows)]
     use std::os::windows::process::CommandExt;
     use vaak_core::ipc::{GpuPart, GpuStatus};
 
-    // At most 3 s: a reading that hangs is stopped and skipped, so the sampler (and the meters) never freeze on it,
-    // and a stuck nvidia-smi can't outlive vaak holding the daemon's log open (2026-12-10: it blocked the next start).
-    let mut child = Command::new("nvidia-smi")
-        .creation_flags(0x0800_0000)
+    // At most 3 s: a reading that hangs is stopped and skipped, so the sampler (and the meters) never freeze on it.
+    let mut cmd = Command::new("nvidia-smi");
+    #[cfg(windows)]
+    cmd.creation_flags(0x0800_0000);
+    let mut child = cmd
         .args([
             "--query-gpu=name,memory.total,memory.used",
             "--format=csv,noheader,nounits",
@@ -86,7 +124,7 @@ fn query_gpu_status(vaak_pids: &[u32]) -> Option<vaak_core::ipc::GpuStatus> {
     let name = parts[0].to_string();
     let total_mb = parts[1].parse::<u64>().ok()?;
     let used_mb = parts[2].parse::<u64>().unwrap_or(0);
-    let by_process = vaak_win32::memory::gpu_bytes_by_process();
+    let by_process = sys::gpu_bytes_by_process();
     let parts = if by_process.is_empty() {
         vec![GpuPart { label: "In use".to_string(), mb: used_mb }]
     } else {
@@ -112,36 +150,34 @@ fn run_doctor(root: &Path) -> Result<()> {
     match VaakConfig::load(&cfg_path) {
         Ok(cfg) => {
             println!("[Config] PASS  loaded {}", cfg_path.display());
-            let w_bin = root.join(&cfg.stt.local_bin).exists();
-            let l_bin = root.join(&cfg.llm.local_bin).exists();
+            let w_bin = resolve_whisper_bin(root, &cfg.stt.local_bin).is_some();
+            let o_bin = resolve_onnx_bin(root, &cfg.stt.onnx_bin).is_some();
+            let l_bin = resolve_llama_bin(root, &cfg.llm.local_bin).is_some();
             println!(
-                "[Bins]   {}  whisper-server={} | llama-server={}",
-                if w_bin && l_bin { "PASS" } else { "WARN" },
-                if w_bin {
-                    "present"
-                } else {
-                    "missing (run scripts/fetch-sidecars.ps1)"
-                },
-                if l_bin {
-                    "present"
-                } else {
-                    "missing (run scripts/fetch-sidecars.ps1)"
-                },
+                "[Bins]   {}  vaak-stt-onnx={} | whisper-server={} | llama-server={}",
+                if o_bin || w_bin { "PASS" } else { "WARN" },
+                if o_bin { "present" } else { "missing" },
+                if w_bin { "present" } else { "optional/missing" },
+                if l_bin { "present" } else { "optional/missing" },
             );
-            let stt_ok = root.join(&cfg.stt.local_model).exists();
+            let stt_ok = is_local_stt_model_ready(
+                &root.join(&cfg.stt.local_model),
+                cfg.stt.effective_local_engine(),
+            );
             let llm_ok = root.join(&cfg.llm.local_model).exists();
             println!(
-                "[Models] {}  whisper={} | llm={}",
-                if stt_ok && llm_ok { "PASS" } else { "WARN" },
+                "[Models] {}  stt ({})={} | llm={}",
+                if stt_ok { "PASS" } else { "WARN" },
+                cfg.stt.effective_local_engine().as_str(),
                 if stt_ok {
                     "present"
                 } else {
-                    "missing (run scripts/fetch-models.ps1)"
+                    "missing (download in Settings → Models)"
                 },
                 if llm_ok {
                     "present"
                 } else {
-                    "missing (run scripts/fetch-models.ps1)"
+                    "optional/missing"
                 },
             );
             println!(
@@ -194,13 +230,33 @@ fn run_doctor(root: &Path) -> Result<()> {
         Err(e) => println!("[Plugin] WARN  {e}"),
     }
 
+    #[cfg(target_os = "linux")]
+    {
+        let sess = vaak_linux::session_display_label();
+        let evdev_n = vaak_linux::hotkey::evdev_keyboard_count();
+        println!(
+            "[Linux]  {}  session={sess} | evdev keyboards={evdev_n}{}",
+            if evdev_n > 0 || sess == "X11" { "PASS" } else { "WARN" },
+            if evdev_n == 0 {
+                " (run `sudo usermod -aG input $USER` for Wayland hotkeys)"
+            } else {
+                ""
+            }
+        );
+        let mic = sys::default_input_device_name();
+        println!(
+            "[Audio]  {}  default mic={}",
+            if mic.is_some() { "PASS" } else { "WARN" },
+            mic.as_deref().unwrap_or("none detected")
+        );
+    }
+
     Ok(())
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 async fn run_test_record(root: &Path) -> Result<()> {
     use vaak_core::ports::{AudioCapture, TargetContext};
-    use vaak_win32::audio::WasapiAudioCapture;
 
     let cfg = VaakConfig::load(&root.join("config.toml"))?;
     let dict = DictionaryConfig::load(&root.join("dictionary.toml")).unwrap_or_default();
@@ -213,12 +269,12 @@ async fn run_test_record(root: &Path) -> Result<()> {
     )
     .expect("at least one mode profile");
 
-    println!("Starting local whisper-server (+ llama-server if configured)...");
+    println!("Starting local speech sidecar (+ llama-server if configured)...");
     let sidecars = SidecarManager::start(&cfg, root)?;
     sidecars.wait_ready(Duration::from_secs(45)).await?;
     println!("Sidecars ready! Speak now for 5 seconds...");
 
-    let audio = WasapiAudioCapture::new();
+    let audio = sys::PlatformAudioCapture::new();
     audio.start_recording(Box::new(|_| {}))?;
     tokio::time::sleep(Duration::from_secs(5)).await;
     let raw_pcm = audio.stop_recording()?;
@@ -308,7 +364,7 @@ async fn run_test_record(root: &Path) -> Result<()> {
 /// Pill message and History note for a dictation that couldn't be pasted because the clipboard
 /// couldn't be used (another app holding it open, or a failed write). The text survives in History,
 /// unless history is turned off (`history_limit = 0`), so the pill only points there when it's on.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 fn paste_failed_messages(history_on: bool) -> (String, String) {
     let pill = if history_on {
         "Not pasted — copy it from History"
@@ -324,11 +380,11 @@ fn paste_failed_messages(history_on: bool) -> (String, String) {
 /// Pill shown when a past dictation is copied for the user to paste (History → Paste elsewhere /
 /// Play, tray → Replay). Those requests come from Settings or the tray, so the window in front
 /// is not where the text belongs, and vaak copies instead of pasting.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 const COPIED_FOR_PASTE: &str = "Copied — press Ctrl+V where you want it";
 
 /// Hides the pill after `ms`, for messages that should only show briefly.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 fn hide_hud_after(hud: &std::sync::Arc<dyn vaak_core::ports::HudOverlay>, ms: u64) {
     let hud = std::sync::Arc::clone(hud);
     tokio::spawn(async move {
@@ -341,7 +397,7 @@ fn hide_hud_after(hud: &std::sync::Arc<dyn vaak_core::ports::HudOverlay>, ms: u6
 /// within 250–3000 ms (a note is logged when the configured value is outside). "Test sentence"
 /// waits 150 ms longer. Called at the start of each recording, so a config reload applies to
 /// the next one.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 fn sample_end_silence_ms(cfg: &VaakConfig) -> u64 {
     let ms = cfg.audio.vad_min_silence_ms;
     let used = ms.clamp(250, 3000);
@@ -351,7 +407,7 @@ fn sample_end_silence_ms(cfg: &VaakConfig) -> u64 {
     used
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 fn friendly_app_name(ctx: &vaak_core::ports::TargetContext) -> (String, String) {
     let lower = ctx.process_name.to_ascii_lowercase();
     if ctx.kind == vaak_core::ports::TargetKind::TerminalWsl {
@@ -402,11 +458,11 @@ fn friendly_app_name(ctx: &vaak_core::ports::TargetContext) -> (String, String) 
     (app, kind.to_string())
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 fn launch_settings_exe() {
     if let Ok(exe) = env::current_exe() {
         if let Some(dir) = exe.parent() {
-            let settings = dir.join("vaak-settings.exe");
+            let settings = dir.join(sys::SETTINGS_BIN);
             if settings.exists() {
                 println!("[TRAY] launching {}", settings.display());
                 if let Err(e) = Command::new(&settings).spawn() {
@@ -416,15 +472,17 @@ fn launch_settings_exe() {
             }
         }
     }
-    println!("[TRAY] launching vaak-settings.exe from PATH");
-    if let Err(e) = Command::new("vaak-settings.exe").spawn() {
-        eprintln!("[ERR]  failed to launch vaak-settings.exe: {e}");
+    println!("[TRAY] launching {} from PATH", sys::SETTINGS_BIN);
+    if let Err(e) = Command::new(sys::SETTINGS_BIN).spawn() {
+        eprintln!("[ERR]  failed to launch {}: {e}", sys::SETTINGS_BIN);
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 fn launch_answer_popup(root: &Path, title: &str, body: &str) {
+    #[cfg(windows)]
     use std::os::windows::process::CommandExt;
+    #[cfg(windows)]
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
     let payload = serde_json::json!({
@@ -436,25 +494,25 @@ fn launch_answer_popup(root: &Path, title: &str, body: &str) {
     }
     if let Ok(exe) = env::current_exe() {
         if let Some(dir) = exe.parent() {
-            let settings = dir.join("vaak-settings.exe");
+            let settings = dir.join(sys::SETTINGS_BIN);
             if settings.exists() {
-                let _ = Command::new(&settings)
-                    .creation_flags(CREATE_NO_WINDOW)
-                    .arg("--answer")
-                    .spawn();
+                let mut cmd = Command::new(&settings);
+                #[cfg(windows)]
+                cmd.creation_flags(CREATE_NO_WINDOW);
+                let _ = cmd.arg("--answer").spawn();
                 return;
             }
         }
     }
-    let _ = Command::new("vaak-settings.exe")
-        .creation_flags(CREATE_NO_WINDOW)
-        .arg("--answer")
-        .spawn();
+    let mut cmd = Command::new(sys::SETTINGS_BIN);
+    #[cfg(windows)]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    let _ = cmd.arg("--answer").spawn();
 }
 
 /// What vaak tells the settings window about itself. `speech_state`: "ready", "sleeping", "loading", "missing" or
 /// "stopped"; the caller knows which.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 fn daemon_status(
     cfg: &VaakConfig,
     root: &Path,
@@ -469,7 +527,7 @@ fn daemon_status(
     let local_model_path = root.join(&cfg.stt.local_model);
     let size_mb = path_size_mb(&local_model_path);
     let local_is_onnx = cfg.stt.effective_local_engine().is_onnx();
-    let mic_name = vaak_win32::audio::default_input_device_name();
+    let mic_name = sys::default_input_device_name();
     DaemonStatus {
         running: true,
         paused,
@@ -558,7 +616,7 @@ fn daemon_status(
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 async fn run_daemon(
     root: &Path,
     hud: std::sync::Arc<dyn vaak_core::ports::HudOverlay>,
@@ -577,13 +635,11 @@ async fn run_daemon(
         TargetContext,
     };
     use vaak_hud_rune::TrayAction;
-    use vaak_win32::action::{ActionOutcome, Win32ActionExecutor};
-    use vaak_win32::audio::WasapiAudioCapture;
-    use vaak_win32::clipboard::Win32ClipboardInjector;
-    use vaak_win32::context::Win32ContextDetector;
-    use vaak_win32::hotkey::Win32HotkeyProvider;
-    use vaak_win32::ipc_server::{run_ipc_server, IpcCommand, IpcServerHandles};
-    use vaak_win32::wsl_bridge::WslBridgeClient;
+    use sys::{
+        run_ipc_server, ActionOutcome, IpcCommand, IpcServerHandles, PlatformActionExecutor,
+        PlatformAudioCapture, PlatformBridgeClient, PlatformClipboardInjector,
+        PlatformContextDetector, PlatformHotkeyProvider,
+    };
 
     ensure_default_plugins(root);
     let mut cfg = VaakConfig::load(&root.join("config.toml"))?;
@@ -597,11 +653,11 @@ async fn run_daemon(
 
     hud.set_state(HudState::WarmingGpu);
 
-    let audio = Arc::new(WasapiAudioCapture::new());
-    let ctx_detector = Win32ContextDetector;
-    let injector = Win32ClipboardInjector;
-    let wsl_bridge = Arc::new(WslBridgeClient::new(""));
-    let hotkeys = Arc::new(Win32HotkeyProvider::new(cfg.hotkeys.double_tap_ms));
+    let audio = Arc::new(PlatformAudioCapture::new());
+    let ctx_detector = PlatformContextDetector;
+    let injector = PlatformClipboardInjector;
+    let wsl_bridge = Arc::new(PlatformBridgeClient::new(""));
+    let hotkeys = Arc::new(PlatformHotkeyProvider::new(cfg.hotkeys.double_tap_ms));
 
     // Probe WSL bridge in background at startup so status reflects connectivity immediately.
     let wsl_probe = Arc::clone(&wsl_bridge);
@@ -732,7 +788,7 @@ async fn run_daemon(
         hud_boot.set_state(HudState::Hidden);
     });
 
-    println!("\nvaak is LIVE (IPC pipe \\\\.\\pipe\\vaak-ipc ready)!");
+    println!("\nvaak is LIVE (IPC {} ready)!", ipc_endpoint_display());
     println!("  • Hold Right-Alt to dictate (double-tap for hands-free)");
     println!("  • Hold Right-Alt + Shift for structured Agent Prompt mode");
     println!("  • Press Escape to cancel, or Ctrl+C here to quit.\n");
@@ -772,7 +828,7 @@ async fn run_daemon(
                                 if let Ok(raw_text) = sidecars.transcribe_wav(wav, &prime).await {
                                     let text = raw_text.trim();
                                     if !text.is_empty()
-                                        && vaak_win32::clipboard::write_clipboard_only(text).is_ok()
+                                        && sys::write_clipboard_only(text).is_ok()
                                     {
                                         println!("[TRAY] replayed last dictation; copied\n       -> {text}");
                                         hud.set_state(HudState::Done {
@@ -846,10 +902,10 @@ async fn run_daemon(
                             {
                                 let mut pids = sidecars.pids();
                                 pids.push(std::process::id());
-                                let (in_use_mb, total_mb) = vaak_win32::memory::system_mb();
+                                let (in_use_mb, total_mb) = sys::system_mb();
                                 (total_mb > 0).then(|| vaak_core::ipc::MemoryStatus {
                                     in_use_mb,
-                                    vaak_mb: vaak_win32::memory::processes_mb(&pids),
+                                    vaak_mb: sys::processes_mb(&pids),
                                     total_mb,
                                 })
                             },
@@ -998,7 +1054,7 @@ async fn run_daemon(
                                     message: "this dictation has no text to copy".to_string(),
                                 }
                             } else {
-                                match vaak_win32::clipboard::write_clipboard_only(&rec.text) {
+                                match sys::write_clipboard_only(&rec.text) {
                                     Ok(()) => {
                                         println!("[IPC]  copied dictation {id} to the clipboard");
                                         hud.set_state(HudState::Done {
@@ -1192,7 +1248,7 @@ async fn run_daemon(
                                                 message: "replay heard no words".to_string(),
                                             }
                                         } else {
-                                            match vaak_win32::clipboard::write_clipboard_only(final_text) {
+                                            match sys::write_clipboard_only(final_text) {
                                                 Ok(()) => {
                                                     println!(
                                                         "[IPC]  replayed dictation {id} · {mode_label}; copied\n       -> {final_text}"
@@ -1471,9 +1527,12 @@ async fn run_daemon(
                             && !is_windows_shell_title(&active_ctx.window_title)
                         {
                             let bridge = Arc::clone(&wsl_bridge);
+                            let target_pid = active_ctx.pid;
                             active_ctx.wsl = tokio::time::timeout(
                                 Duration::from_millis(800),
-                                tokio::task::spawn_blocking(move || bridge.get_context()),
+                                tokio::task::spawn_blocking(move || {
+                                    bridge.get_context_for_target(target_pid)
+                                }),
                             )
                             .await
                             .ok()
@@ -1539,7 +1598,7 @@ async fn run_daemon(
                         rec_started = Instant::now();
                         is_recording = true;
                         if cfg.general.sounds {
-                            vaak_win32::sound::play(vaak_win32::sound::SoundCue::Start);
+                            sys::play_sound(sys::SoundCue::Start);
                         }
                     }
                     HotkeyEvent::Cancel => {
@@ -1547,7 +1606,7 @@ async fn run_daemon(
                             let _ = audio.stop_recording();
                             is_recording = false;
                             if cfg.general.sounds {
-                                vaak_win32::sound::play(vaak_win32::sound::SoundCue::Cancel);
+                                sys::play_sound(sys::SoundCue::Cancel);
                             }
                             hud.set_state(HudState::Hidden);
                             println!("[SKIP] cancelled.");
@@ -1565,7 +1624,7 @@ async fn run_daemon(
                         let raw_pcm = match audio.stop_recording() {
                             Ok(pcm) => {
                                 if cfg.general.sounds {
-                                    vaak_win32::sound::play(vaak_win32::sound::SoundCue::Stop);
+                                    sys::play_sound(sys::SoundCue::Stop);
                                 }
                                 pcm
                             }
@@ -1601,7 +1660,7 @@ async fn run_daemon(
 
                         // RAII guard: suppress new hotkey queuing while STT / LLM / action runs,
                         // and drain any stale events when this dictation finishes.
-                        struct BusyGuard(Arc<Win32HotkeyProvider>);
+                        struct BusyGuard(Arc<PlatformHotkeyProvider>);
                         impl Drop for BusyGuard {
                             fn drop(&mut self) {
                                 self.0.set_busy(false);
@@ -1744,10 +1803,10 @@ async fn run_daemon(
                         let mut selection = String::new();
                         if is_ai_action {
                             if needs_selection {
-                                use vaak_win32::clipboard::SelectionCapture;
+                                use sys::SelectionCapture;
                                 let hwnd = active_ctx.hwnd;
                                 match tokio::task::spawn_blocking(move || {
-                                    vaak_win32::clipboard::capture_selection_text(hwnd)
+                                    sys::capture_selection_text(hwnd)
                                 })
                                 .await
                                 .unwrap_or(SelectionCapture::NothingSelected)
@@ -1908,7 +1967,7 @@ async fn run_daemon(
                                 let words = transformed.split_whitespace().count();
                                 let (outcome_str, method_str, note) = match output_mode {
                                     vaak_core::plugins::TransformOutput::Clipboard => {
-                                        let _ = vaak_win32::clipboard::write_clipboard_only(&transformed);
+                                        let _ = sys::write_clipboard_only(&transformed);
                                         launch_answer_popup(root, &plan.action_label, &transformed);
                                         let short: String = transformed.chars().take(54).collect();
                                         println!(
@@ -2003,7 +2062,7 @@ async fn run_daemon(
                                 continue;
                             }
 
-                            let exec = Win32ActionExecutor::execute(&plan, &active_ctx);
+                            let exec = PlatformActionExecutor::execute(&plan, &active_ctx);
                             let total_ms = t_all.elapsed().as_millis() as u64;
                             let (app, kind) = friendly_app_name(&active_ctx);
                             let words = plan.payload.split_whitespace().count();
@@ -2344,23 +2403,26 @@ fn main() -> Result<()> {
 
     match args.first().map(String::as_str) {
         Some("doctor") => run_doctor(&root)?,
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         Some("test-record") => {
             let rt = tokio::runtime::Runtime::new()?;
             rt.block_on(run_test_record(&root))?;
         }
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         Some("run") => {
-            let Some(_single_instance) = vaak_win32::SingleInstanceGuard::acquire() else {
+            let Some(_single_instance) = sys::SingleInstanceGuard::acquire() else {
                 eprintln!("vaak is already running; exiting duplicate instance.");
                 return Ok(());
             };
             let cfg = VaakConfig::load(&root.join("config.toml"))?;
+            #[cfg(windows)]
             if cfg.hud.backend.eq_ignore_ascii_case("gdi") {
                 let hud = std::sync::Arc::new(vaak_win32::hud::Win32PillHud::spawn());
                 let rt = tokio::runtime::Runtime::new()?;
                 rt.block_on(run_daemon(&root, hud, None, None))?;
-            } else {
+                return Ok(());
+            }
+            {
                 let (tray_tx, tray_rx) =
                     tokio::sync::mpsc::unbounded_channel::<vaak_hud_rune::TrayAction>();
                 let root_worker = root.clone();
@@ -2391,11 +2453,11 @@ fn main() -> Result<()> {
             }
         }
         _ => {
-            println!("vaak 0.1.0 — developer-first voice dictation for Windows + WSL2");
+            println!("vaak 0.1.0 — developer-first voice dictation for Windows 11 & Linux");
             println!("\nUsage:");
             println!("  vaak doctor        Check GPU, sidecars, models, config, and mode profiles");
-            println!("  vaak test-record   Record 5s via WASAPI and print Whisper + LLM timings");
-            println!("  vaak run           Start live Right-Alt dictation daemon (Windows + WezTerm/WSL)");
+            println!("  vaak test-record   Record 5s and print speech + LLM timings");
+            println!("  vaak run           Start live Right-Alt dictation daemon");
         }
     }
     Ok(())

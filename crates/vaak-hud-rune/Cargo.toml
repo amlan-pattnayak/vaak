@@ -7,5 +7,5 @@ license.workspace = true
 [dependencies]
 vaak-core = { path = "../vaak-core" }
 
-[target.'cfg(windows)'.dependencies]
+[target.'cfg(any(windows, target_os = "linux"))'.dependencies]
 rune = { git = "https://github.com/anomalyco/rune", rev = "53c3ea58550d8aa4e8d463bb295487648b64fdc8", default-features = false, features = ["embedded-fonts"] }

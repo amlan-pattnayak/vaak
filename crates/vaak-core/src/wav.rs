@@ -2,6 +2,40 @@
 
 pub const TARGET_SAMPLE_RATE: u32 = 16_000;
 
+/// Resamples mono f32 audio from `src_rate` to `dst_rate` using linear interpolation with a
+/// lightweight box-filter pre-pass when downsampling to attenuate aliasing.
+pub fn resample_linear(input: &[f32], src_rate: u32, dst_rate: u32) -> Vec<f32> {
+    if input.is_empty() || src_rate == 0 || dst_rate == 0 {
+        return Vec::new();
+    }
+    if src_rate == dst_rate {
+        return input.to_vec();
+    }
+    let ratio = src_rate as f64 / dst_rate as f64;
+    let out_len = ((input.len() as f64) / ratio).floor() as usize;
+    if out_len == 0 {
+        return Vec::new();
+    }
+    let mut out = Vec::with_capacity(out_len);
+    let win = (ratio.floor() as usize).max(1);
+    for i in 0..out_len {
+        let src_pos = i as f64 * ratio;
+        if win >= 2 {
+            let start = src_pos.floor() as usize;
+            let end = (start + win).min(input.len());
+            let sum: f32 = input[start..end].iter().copied().sum();
+            out.push(sum / (end - start).max(1) as f32);
+        } else {
+            let idx = src_pos.floor() as usize;
+            let frac = (src_pos - idx as f64) as f32;
+            let a = input[idx];
+            let b = input.get(idx + 1).copied().unwrap_or(a);
+            out.push(a + (b - a) * frac);
+        }
+    }
+    out
+}
+
 /// Trims leading and trailing low-energy silence (preserves 150 ms padding on each end)
 /// so Whisper does not hallucinate on dead air.
 pub fn trim_silence(samples: &[f32], sample_rate: u32, rms_threshold: f32) -> Vec<f32> {

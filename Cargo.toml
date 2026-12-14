@@ -6,6 +6,7 @@ members = [
     "crates/vaak-core",
     "crates/vaak-hud-rune",
     "crates/vaak-win32",
+    "crates/vaak-linux",
     "crates/vaak-cli",
     "crates/vaak-stt-onnx",
 ]
@@ -20,7 +21,7 @@ repository = "https://github.com/amlan-pattnayak/vaak"
 [workspace.dependencies]
 anyhow = "1.0"
 crossbeam-channel = "0.5"
-keyring = { version = "3.6", features = ["windows-native"] }
+keyring = "3.6"
 regex = "1.11"
 reqwest = { version = "0.12", default-features = false, features = ["json", "multipart", "rustls-tls"] }
 serde = { version = "1.0", features = ["derive"] }

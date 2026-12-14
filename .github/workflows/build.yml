@@ -3,6 +3,8 @@ name: Build & Test vaak
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 env:
@@ -260,4 +262,193 @@ jobs:
         with:
           name: vaak-installer-windows-x64
           path: dist-release/
+          if-no-files-found: error
+
+  linux-daemon:
+    name: Linux daemon (vaak)
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: linux-daemon
+          cache-on-failure: true
+
+      - name: Install Linux audio, input, and HUD build deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libasound2-dev \
+            libxkbcommon-dev \
+            libxkbcommon-x11-dev \
+            libwayland-dev \
+            libx11-dev \
+            libxcb1-dev \
+            libdbus-1-dev \
+            pkg-config
+
+      - name: Run core, bridge, and Linux adapter tests
+        run: cargo test -p vaak-core -p vaak-bridge-proto -p vaak-bridge -p vaak-linux
+
+      - name: Build vaak (release-small)
+        run: cargo build --profile release-small --bin vaak
+
+      - name: Upload Linux vaak binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: vaak-linux-daemon-x64
+          path: target/release-small/vaak
+          if-no-files-found: error
+
+  linux-onnx-stt:
+    name: Linux ONNX STT sidecar (vaak-stt-onnx)
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: linux-onnx-stt
+          cache-on-failure: true
+
+      - name: Cache ONNX Runtime prebuilt binaries
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ort.pyke.io
+          key: ${{ runner.os }}-ort-${{ hashFiles('crates/vaak-stt-onnx/Cargo.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-ort-
+
+      - name: Prepare ort-sys 2.0.0-rc.12 copy-dylibs directories
+        run: |
+          mkdir -p \
+            target/debug/build/deps \
+            target/debug/build/examples \
+            target/release-small/build/deps \
+            target/release-small/build/examples
+
+      - name: Run vaak-stt-onnx unit tests
+        run: cargo test -p vaak-stt-onnx
+
+      - name: Build vaak-stt-onnx (release-small)
+        run: cargo build --profile release-small --bin vaak-stt-onnx
+
+      - name: Stage Linux ONNX STT bundle (binary + libonnxruntime.so)
+        run: |
+          mkdir -p dist-onnx-linux
+          cp target/release-small/vaak-stt-onnx dist-onnx-linux/
+          chmod +x dist-onnx-linux/vaak-stt-onnx
+          find target/release-small "$HOME/.cache/ort.pyke.io" -name 'libonnxruntime*.so*' \( -type f -o -type l \) 2>/dev/null \
+            | head -n 6 \
+            | while read -r f; do
+                cp -a "$f" dist-onnx-linux/
+              done
+          ls -la dist-onnx-linux/
+
+      - name: Upload Linux ONNX STT bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: vaak-stt-onnx-linux-x64
+          path: dist-onnx-linux/
+          if-no-files-found: error
+
+  linux-settings:
+    name: Linux settings app (vaak-settings)
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Tauri v2 + ALSA Linux build deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libgtk-3-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            libssl-dev \
+            libasound2-dev \
+            patchelf \
+            pkg-config
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: apps/vaak-settings/pnpm-lock.yaml
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/vaak-settings/src-tauri
+          key: linux-settings
+          cache-on-failure: true
+
+      - name: Install frontend dependencies
+        working-directory: apps/vaak-settings
+        run: pnpm install --frozen-lockfile
+
+      - name: Build frontend (dist/)
+        working-directory: apps/vaak-settings
+        run: pnpm build
+
+      - name: Build vaak-settings (Tauri v2 release)
+        working-directory: apps/vaak-settings/src-tauri
+        env:
+          VAAK_VERSION: 0.2.0-alpha.1
+        run: cargo build --release --bin vaak-settings
+
+      - name: Upload Linux vaak-settings
+        uses: actions/upload-artifact@v4
+        with:
+          name: vaak-settings-linux-x64
+          path: apps/vaak-settings/src-tauri/target/release/vaak-settings
+          if-no-files-found: error
+
+  linux-bundle:
+    name: Linux archive (vaak-linux-x64.tar.gz)
+    needs: [linux-daemon, linux-onnx-stt, linux-settings]
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: vaak-linux-daemon-x64
+          path: dist-linux-bundle
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: vaak-stt-onnx-linux-x64
+          path: dist-linux-bundle
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: vaak-settings-linux-x64
+          path: dist-linux-bundle
+
+      - name: Validate install.sh syntax and package vaak-linux-x64.tar.gz
+        run: |
+          sh -n scripts/install.sh
+          cp docs/brand/dist/vaak-mark.svg dist-linux-bundle/vaak.svg
+          chmod +x dist-linux-bundle/vaak dist-linux-bundle/vaak-settings dist-linux-bundle/vaak-stt-onnx
+          mkdir -p dist-linux-release
+          tar -C dist-linux-bundle -czf dist-linux-release/vaak-linux-x64.tar.gz .
+          ls -lh dist-linux-release/vaak-linux-x64.tar.gz
+
+      - name: Upload Linux release archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: vaak-linux-x64-tarball
+          path: dist-linux-release/vaak-linux-x64.tar.gz
           if-no-files-found: error

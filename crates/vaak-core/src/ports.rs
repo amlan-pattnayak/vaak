@@ -111,3 +111,112 @@ pub trait TextInjector: Send + Sync {
 pub trait HudOverlay: Send + Sync {
     fn set_state(&self, state: HudState);
 }
+
+/// Result of attempting to capture the currently selected text in the active window.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SelectionCapture {
+    /// Non-empty text was selected and copied.
+    Text(String),
+    /// No text was selected (or clipboard stayed unchanged).
+    NothingSelected,
+    /// Focus moved away from the dictation start window before capture completed.
+    WindowChanged,
+}
+
+/// Outcome of executing a voice-action plugin plan.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ActionOutcome {
+    Executed { method: String },
+    ForegroundChangedFallbackClipboard,
+    BlockedByUipiFallbackClipboard,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeyChord {
+    pub ctrl: bool,
+    pub alt: bool,
+    pub shift: bool,
+    pub win: bool,
+    pub key: KeyToken,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KeyToken {
+    Enter,
+    Tab,
+    Escape,
+    Space,
+    Backspace,
+    Delete,
+    Up,
+    Down,
+    Left,
+    Right,
+    Home,
+    End,
+    MediaPlayPause,
+    MediaNext,
+    MediaPrev,
+    VolumeMute,
+    Char(char),
+}
+
+/// Parses a declarative key chord like `"/"`, `"Ctrl+A"`, `"Ctrl+Shift+P"`, or `"Enter"`.
+pub fn parse_chord(spec: &str) -> Option<KeyChord> {
+    let mut ctrl = false;
+    let mut alt = false;
+    let mut shift = false;
+    let mut win = false;
+    let mut key: Option<KeyToken> = None;
+
+    for raw in spec.split('+') {
+        let tok = raw.trim();
+        if tok.is_empty() {
+            continue;
+        }
+        match tok.to_ascii_lowercase().as_str() {
+            "ctrl" | "control" => ctrl = true,
+            "alt" => alt = true,
+            "shift" => shift = true,
+            "win" | "meta" | "super" => win = true,
+            "enter" | "return" => key = Some(KeyToken::Enter),
+            "tab" => key = Some(KeyToken::Tab),
+            "esc" | "escape" => key = Some(KeyToken::Escape),
+            "space" => key = Some(KeyToken::Space),
+            "backspace" => key = Some(KeyToken::Backspace),
+            "delete" | "del" => key = Some(KeyToken::Delete),
+            "up" | "arrowup" => key = Some(KeyToken::Up),
+            "down" | "arrowdown" => key = Some(KeyToken::Down),
+            "left" | "arrowleft" => key = Some(KeyToken::Left),
+            "right" | "arrowright" => key = Some(KeyToken::Right),
+            "home" => key = Some(KeyToken::Home),
+            "end" => key = Some(KeyToken::End),
+            "mediaplaypause" | "playpause" => key = Some(KeyToken::MediaPlayPause),
+            "medianext" | "nexttrack" => key = Some(KeyToken::MediaNext),
+            "mediaprev" | "prevtrack" => key = Some(KeyToken::MediaPrev),
+            "volumemute" | "mute" => key = Some(KeyToken::VolumeMute),
+            _ => {
+                let mut chars = tok.chars();
+                if let (Some(c), None) = (chars.next(), chars.next()) {
+                    key = Some(KeyToken::Char(c));
+                } else {
+                    return None;
+                }
+            }
+        }
+    }
+
+    Some(KeyChord {
+        ctrl,
+        alt,
+        shift,
+        win,
+        key: key?,
+    })
+}
+
+/// Normalizes a process name for cross-platform matching (case-insensitive, stripping `.exe`).
+pub fn normalize_process_name(name: &str) -> String {
+    let lower = name.trim().to_ascii_lowercase();
+    lower.strip_suffix(".exe").unwrap_or(&lower).to_string()
+}

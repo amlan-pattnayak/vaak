@@ -163,8 +163,46 @@ impl LocalSttEngine {
     }
 }
 
+/// Resolves vaak's per-user configuration directory:
+/// - Windows: `%APPDATA%\vaak`
+/// - Linux / Unix: `$XDG_CONFIG_HOME/vaak` (fallback `$HOME/.config/vaak`)
+pub fn default_config_root() -> PathBuf {
+    #[cfg(windows)]
+    {
+        if let Ok(appdata) = std::env::var("APPDATA") {
+            let trimmed = appdata.trim();
+            if !trimmed.is_empty() {
+                return PathBuf::from(trimmed).join("vaak");
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
+            let trimmed = xdg.trim();
+            if !trimmed.is_empty() {
+                return PathBuf::from(trimmed).join("vaak");
+            }
+        }
+    }
+    if let Ok(home) = std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")) {
+        let trimmed = home.trim();
+        if !trimmed.is_empty() {
+            return PathBuf::from(trimmed).join(".config").join("vaak");
+        }
+    }
+    PathBuf::from(".")
+}
+
 fn default_onnx_bin() -> PathBuf {
-    PathBuf::from("bin/vaak-stt-onnx.exe")
+    #[cfg(windows)]
+    {
+        PathBuf::from("bin/vaak-stt-onnx.exe")
+    }
+    #[cfg(not(windows))]
+    {
+        PathBuf::from("bin/vaak-stt-onnx")
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -430,15 +468,28 @@ pub fn ensure_default_workspace(root: &Path, has_nvidia_gpu: bool) -> Result<()>
 
     let cfg_path = root.join("config.toml");
     if !cfg_path.exists() {
-        if has_nvidia_gpu {
+        #[cfg(windows)]
+        let use_whisper_default = has_nvidia_gpu;
+        // Upstream whisper.cpp does not publish prebuilt Linux x64 binaries, so Linux defaults
+        // to the bundled CPU INT8 Parakeet v3 ONNX engine out of the box (users with a local
+        // whisper-server binary can still switch to Whisper in Settings → Models).
+        #[cfg(not(windows))]
+        let use_whisper_default = false;
+
+        if use_whisper_default {
             write_atomic(&cfg_path, DEFAULT_CONFIG_TOML)?;
         } else {
-            // Laptops without an NVIDIA GPU default to CPU INT8 Parakeet v3 (runs via bundled
-            // vaak-stt-onnx.exe without needing CUDA or whisper-server.exe).
             let mut cfg: VaakConfig = toml::from_str(DEFAULT_CONFIG_TOML)
                 .context("embedded defaults/config.toml is invalid")?;
             cfg.stt.local_engine = LocalSttEngine::Parakeet;
             cfg.stt.local_model = PathBuf::from("models/parakeet-tdt-0.6b-v3-int8");
+            #[cfg(not(windows))]
+            {
+                cfg.stt.local_bin = PathBuf::from("bin/whisper/whisper-server");
+                cfg.stt.onnx_bin = PathBuf::from("bin/vaak-stt-onnx");
+                cfg.llm.local_bin = PathBuf::from("bin/llama/llama-server");
+                let _ = has_nvidia_gpu;
+            }
             cfg.save(&cfg_path)?;
         }
     }
@@ -536,23 +587,57 @@ pub fn resolve_sidecar_bin(
             }
         }
     }
+    #[cfg(not(windows))]
+    {
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(dir) = exe.parent() {
+                let sibling = dir.join(exe_name);
+                if sibling.is_file() {
+                    return Some(sibling);
+                }
+            }
+        }
+        if let Ok(path_env) = std::env::var("PATH") {
+            for dir in std::env::split_paths(&path_env) {
+                let candidate = dir.join(exe_name);
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
+        }
+    }
     None
 }
 
 pub fn resolve_whisper_bin(config_root: &Path, configured: &Path) -> Option<PathBuf> {
-    resolve_sidecar_bin(config_root, configured, "bin/whisper", "whisper-server.exe")
+    #[cfg(windows)]
+    let exe_name = "whisper-server.exe";
+    #[cfg(not(windows))]
+    let exe_name = "whisper-server";
+    resolve_sidecar_bin(config_root, configured, "bin/whisper", exe_name)
 }
 
 pub fn resolve_llama_bin(config_root: &Path, configured: &Path) -> Option<PathBuf> {
-    resolve_sidecar_bin(config_root, configured, "bin/llama", "llama-server.exe")
+    #[cfg(windows)]
+    let exe_name = "llama-server.exe";
+    #[cfg(not(windows))]
+    let exe_name = "llama-server";
+    resolve_sidecar_bin(config_root, configured, "bin/llama", exe_name)
 }
 
-/// Resolves `vaak-stt-onnx.exe`, checking `<config_root>/<onnx_bin>` first and falling back
-/// to the directory of the running executable (`vaak.exe` / `vaak-settings.exe`).
+/// Resolves `vaak-stt-onnx` (`vaak-stt-onnx.exe` on Windows), checking `<config_root>/<onnx_bin>`
+/// first and falling back to `<config_root>/bin/vaak-stt-onnx` and the directory of the running executable.
 pub fn resolve_onnx_bin(config_root: &Path, onnx_bin: &Path) -> Option<PathBuf> {
     let primary = config_root.join(onnx_bin);
     if primary.is_file() {
         return Some(primary);
+    }
+    #[cfg(not(windows))]
+    {
+        let unix_bin = config_root.join("bin/vaak-stt-onnx");
+        if unix_bin.is_file() {
+            return Some(unix_bin);
+        }
     }
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
@@ -1260,11 +1345,12 @@ pub fn resolve_mode<'a>(
         }
     }
 
+    let proc_norm = crate::ports::normalize_process_name(&ctx.process_name);
     if let Some(m) = modes.iter().find(|m| {
         m.matcher
             .processes
             .iter()
-            .any(|p| p.eq_ignore_ascii_case(&proc_lower))
+            .any(|p| crate::ports::normalize_process_name(p) == proc_norm)
     }) {
         return Some(m);
     }

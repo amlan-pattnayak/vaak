@@ -1,0 +1,179 @@
+//! Linux voice-action executor mirroring `Win32ActionExecutor`.
+
+use std::process::Command;
+use std::thread;
+use std::time::Duration;
+
+use vaak_core::plugins::{ActionStep, ExecutionPlan};
+use vaak_core::ports::{InjectOutcome, TargetContext, TextInjector};
+
+pub use vaak_core::ports::{parse_chord, ActionOutcome, KeyChord, KeyToken};
+
+use crate::clipboard::{
+    foreground_unchanged, send_enter_key, write_clipboard_only, LinuxClipboardInjector,
+};
+use crate::is_wayland_session;
+
+pub struct LinuxActionExecutor;
+
+impl LinuxActionExecutor {
+    pub fn execute(plan: &ExecutionPlan, ctx: &TargetContext) -> anyhow::Result<ActionOutcome> {
+        if !foreground_unchanged(ctx.hwnd) {
+            if !plan.payload.is_empty() {
+                let _ = write_clipboard_only(&plan.payload);
+            }
+            return Ok(ActionOutcome::ForegroundChangedFallbackClipboard);
+        }
+
+        let injector = LinuxClipboardInjector;
+        for step in &plan.steps {
+            match step {
+                ActionStep::SendKeys { keys } => {
+                    if let Some(chord) = parse_chord(keys) {
+                        let _ = send_key_chord(&chord);
+                    }
+                }
+                ActionStep::WaitMs { ms } => {
+                    thread::sleep(Duration::from_millis(*ms));
+                }
+                ActionStep::PastePayload => {
+                    if !plan.payload.is_empty() {
+                        match injector.inject_into_start_window(&plan.payload, ctx, false)? {
+                            InjectOutcome::ForegroundChangedFallbackClipboard => {
+                                return Ok(ActionOutcome::ForegroundChangedFallbackClipboard);
+                            }
+                            InjectOutcome::BlockedByUipiFallbackClipboard => {
+                                return Ok(ActionOutcome::BlockedByUipiFallbackClipboard);
+                            }
+                            InjectOutcome::Injected { .. } => {}
+                        }
+                    }
+                }
+                ActionStep::PasteTemplate { template } => {
+                    let rendered = template.replace("{payload}", &plan.payload);
+                    if !rendered.is_empty() {
+                        match injector.inject_into_start_window(&rendered, ctx, false)? {
+                            InjectOutcome::ForegroundChangedFallbackClipboard => {
+                                return Ok(ActionOutcome::ForegroundChangedFallbackClipboard);
+                            }
+                            InjectOutcome::BlockedByUipiFallbackClipboard => {
+                                return Ok(ActionOutcome::BlockedByUipiFallbackClipboard);
+                            }
+                            InjectOutcome::Injected { .. } => {}
+                        }
+                    }
+                }
+                ActionStep::OpenUrl { url } => {
+                    let rendered = url.replace("{payload}", &plan.payload);
+                    if rendered.starts_with("http://") || rendered.starts_with("https://") {
+                        let _ = Command::new("xdg-open").arg(&rendered).spawn();
+                    }
+                }
+                ActionStep::PressEnter => {
+                    if plan.effective_auto_submit && foreground_unchanged(ctx.hwnd) {
+                        let _ = send_enter_key();
+                    }
+                }
+                ActionStep::ReadSelection | ActionStep::LlmTransform { .. } => {}
+            }
+        }
+
+        Ok(ActionOutcome::Executed {
+            method: format!("plugin:{}.{}", plan.plugin_id, plan.action_id),
+        })
+    }
+}
+
+fn send_key_chord(chord: &KeyChord) -> bool {
+    if is_wayland_session() {
+        let mut args: Vec<String> = Vec::new();
+        if chord.ctrl {
+            args.extend(["-M".into(), "ctrl".into()]);
+        }
+        if chord.alt {
+            args.extend(["-M".into(), "alt".into()]);
+        }
+        if chord.shift {
+            args.extend(["-M".into(), "shift".into()]);
+        }
+        if chord.win {
+            args.extend(["-M".into(), "logo".into()]);
+        }
+        if let Some(k) = token_to_wtype_key(&chord.key) {
+            args.extend(["-k".into(), k]);
+            if chord.win {
+                args.extend(["-m".into(), "logo".into()]);
+            }
+            if chord.shift {
+                args.extend(["-m".into(), "shift".into()]);
+            }
+            if chord.alt {
+                args.extend(["-m".into(), "alt".into()]);
+            }
+            if chord.ctrl {
+                args.extend(["-m".into(), "ctrl".into()]);
+            }
+            if Command::new("wtype")
+                .args(&args)
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false)
+            {
+                return true;
+            }
+        }
+    }
+
+    if let Some(combo) = chord_to_xdotool(chord) {
+        if Command::new("xdotool")
+            .args(["key", "--clearmodifiers", &combo])
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn token_to_wtype_key(tok: &KeyToken) -> Option<String> {
+    Some(match tok {
+        KeyToken::Enter => "Return".into(),
+        KeyToken::Tab => "Tab".into(),
+        KeyToken::Escape => "Escape".into(),
+        KeyToken::Space => "space".into(),
+        KeyToken::Backspace => "BackSpace".into(),
+        KeyToken::Delete => "Delete".into(),
+        KeyToken::Up => "Up".into(),
+        KeyToken::Down => "Down".into(),
+        KeyToken::Left => "Left".into(),
+        KeyToken::Right => "Right".into(),
+        KeyToken::Home => "Home".into(),
+        KeyToken::End => "End".into(),
+        KeyToken::MediaPlayPause => "XF86AudioPlay".into(),
+        KeyToken::MediaNext => "XF86AudioNext".into(),
+        KeyToken::MediaPrev => "XF86AudioPrev".into(),
+        KeyToken::VolumeMute => "XF86AudioMute".into(),
+        KeyToken::Char('/') => "slash".into(),
+        KeyToken::Char(c) => c.to_string(),
+    })
+}
+
+fn chord_to_xdotool(chord: &KeyChord) -> Option<String> {
+    let mut parts: Vec<String> = Vec::new();
+    if chord.ctrl {
+        parts.push("ctrl".into());
+    }
+    if chord.alt {
+        parts.push("alt".into());
+    }
+    if chord.shift {
+        parts.push("shift".into());
+    }
+    if chord.win {
+        parts.push("super".into());
+    }
+    parts.push(token_to_wtype_key(&chord.key)?);
+    Some(parts.join("+"))
+}

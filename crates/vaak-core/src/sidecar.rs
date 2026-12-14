@@ -465,10 +465,27 @@ pub struct SidecarManager {
     llama_port: u16,
 }
 
-fn spawn_hidden(cmd: &mut Command) -> std::io::Result<Child> {
+fn spawn_hidden(cmd: &mut Command, lib_dir: Option<&Path>) -> std::io::Result<Child> {
     #[cfg(windows)]
     {
+        let _ = lib_dir;
         cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    #[cfg(target_os = "linux")]
+    {
+        if let Some(dir) = lib_dir {
+            let mut paths = vec![dir.to_path_buf()];
+            if let Some(existing) = std::env::var_os("LD_LIBRARY_PATH") {
+                paths.extend(std::env::split_paths(&existing));
+            }
+            if let Ok(joined) = std::env::join_paths(paths) {
+                cmd.env("LD_LIBRARY_PATH", joined);
+            }
+        }
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    {
+        let _ = lib_dir;
     }
     cmd.spawn()
 }
@@ -573,14 +590,14 @@ impl SidecarManager {
                         .stdout(Stdio::null())
                         .stderr(Stdio::null());
                     self.whisper = Some(
-                        spawn_hidden(&mut cmd)
+                        spawn_hidden(&mut cmd, Some(bin_dir))
                             .with_context(|| format!("failed to spawn {}", bin.display()))?,
                     );
                 }
                 onnx_engine => {
                     let bin = resolve_onnx_bin(config_root, &cfg.stt.onnx_bin).ok_or_else(|| {
                         anyhow!(
-                            "vaak-stt-onnx.exe not found beside vaak.exe or at {}",
+                            "vaak-stt-onnx not found beside vaak or at {}",
                             config_root.join(&cfg.stt.onnx_bin).display()
                         )
                     })?;
@@ -609,7 +626,7 @@ impl SidecarManager {
                         .stdout(Stdio::null())
                         .stderr(Stdio::null());
                     self.whisper = Some(
-                        spawn_hidden(&mut cmd)
+                        spawn_hidden(&mut cmd, Some(bin_dir))
                             .with_context(|| format!("failed to spawn {}", bin.display()))?,
                     );
                 }
@@ -657,7 +674,7 @@ impl SidecarManager {
                 .stdout(Stdio::null())
                 .stderr(Stdio::null());
             self.llama = Some(
-                spawn_hidden(&mut cmd)
+                spawn_hidden(&mut cmd, Some(bin_dir))
                     .with_context(|| format!("failed to spawn {}", bin.display()))?,
             );
         }
@@ -938,7 +955,7 @@ impl SidecarManager {
         user_content: &str,
     ) -> Result<String> {
         let api_key = get_groq_api_key()?
-            .ok_or_else(|| anyhow!("Groq API key not found in Windows Credential Manager"))?;
+            .ok_or_else(|| anyhow!("Groq API key not found in OS credential store"))?;
         let url = format!(
             "{}/chat/completions",
             cfg.byok.groq.base_url.trim_end_matches('/')
@@ -997,7 +1014,7 @@ impl SidecarManager {
         prompt: &str,
     ) -> Result<String> {
         let api_key = get_groq_api_key()?
-            .ok_or_else(|| anyhow!("Groq API key not found in Windows Credential Manager"))?;
+            .ok_or_else(|| anyhow!("Groq API key not found in OS credential store"))?;
         let url = format!(
             "{}/audio/transcriptions",
             cfg.byok.groq.base_url.trim_end_matches('/')
@@ -1056,7 +1073,7 @@ impl SidecarManager {
         let api_key = get_provider_api_key(id)?;
         if provider.preset.requires_api_key() && api_key.is_none() {
             return Err(anyhow!(
-                "API key for '{}' not found in Windows Credential Manager",
+                "API key for '{}' not found in OS credential store",
                 provider.label
             ));
         }
@@ -1183,7 +1200,7 @@ impl SidecarManager {
         raw_text: &str,
     ) -> Result<String> {
         let api_key = get_groq_api_key()?
-            .ok_or_else(|| anyhow!("Groq API key not found in Windows Credential Manager"))?;
+            .ok_or_else(|| anyhow!("Groq API key not found in OS credential store"))?;
         let url = format!(
             "{}/chat/completions",
             cfg.byok.groq.base_url.trim_end_matches('/')
@@ -1340,7 +1357,7 @@ impl SidecarManager {
         let api_key = get_provider_api_key(id)?;
         if provider.preset.requires_api_key() && api_key.is_none() {
             return Err(anyhow!(
-                "API key for '{}' not found in Windows Credential Manager",
+                "API key for '{}' not found in OS credential store",
                 provider.label
             ));
         }
@@ -1395,7 +1412,7 @@ impl SidecarManager {
         let api_key = get_provider_api_key(id)?;
         if provider.preset.requires_api_key() && api_key.is_none() {
             return Err(anyhow!(
-                "API key for '{}' not found in Windows Credential Manager",
+                "API key for '{}' not found in OS credential store",
                 provider.label
             ));
         }
@@ -1442,7 +1459,7 @@ impl SidecarManager {
         let api_key = get_provider_api_key(id)?;
         if provider.preset.requires_api_key() && api_key.is_none() {
             return Err(anyhow!(
-                "API key for '{}' not found in Windows Credential Manager",
+                "API key for '{}' not found in OS credential store",
                 provider.label
             ));
         }

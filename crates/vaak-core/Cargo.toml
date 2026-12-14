@@ -7,7 +7,6 @@ license.workspace = true
 [dependencies]
 anyhow.workspace = true
 crossbeam-channel.workspace = true
-keyring.workspace = true
 regex.workspace = true
 reqwest.workspace = true
 serde.workspace = true
@@ -17,3 +16,12 @@ tokio.workspace = true
 toml.workspace = true
 tracing.workspace = true
 vaak-bridge-proto = { path = "../vaak-bridge-proto" }
+
+[target.'cfg(windows)'.dependencies]
+keyring = { workspace = true, features = ["windows-native"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { workspace = true, features = ["sync-secret-service", "crypto-rust"] }
+
+[target.'cfg(not(any(windows, target_os = "linux")))'.dependencies]
+keyring = { workspace = true }

@@ -257,6 +257,7 @@ fn detect_wsl2() -> bool {
 }
 
 #[cfg(not(windows))]
+#[allow(dead_code)]
 fn detect_wsl2() -> bool {
     false
 }
@@ -286,10 +287,15 @@ pub async fn check_updates(include_prerelease: bool) -> Result<UpdateCheckResult
         .into_iter()
         .filter(|r| !r.draft && (include_prerelease || !r.prerelease))
         .map(|r| {
+            #[cfg(windows)]
+            const RELEASE_ARCHIVE: &str = "vaak-win-x64.zip";
+            #[cfg(not(windows))]
+            const RELEASE_ARCHIVE: &str = "vaak-linux-x64.tar.gz";
+
             let zip_asset = r
                 .assets
                 .iter()
-                .find(|a| a.name.eq_ignore_ascii_case("vaak-win-x64.zip"));
+                .find(|a| a.name.eq_ignore_ascii_case(RELEASE_ARCHIVE));
             let bridge_asset = r
                 .assets
                 .iter()
@@ -414,13 +420,18 @@ pub async fn download_update(
         emit_upd(&app, &tag, "error", 0, 0, 0, "Verification failed", Some(msg.clone()));
         msg
     })?;
-    let expected_zip_hash = match parse_checksum_for(&checksums_txt, "vaak-win-x64.zip") {
+    #[cfg(windows)]
+    const RELEASE_ARCHIVE: &str = "vaak-win-x64.zip";
+    #[cfg(not(windows))]
+    const RELEASE_ARCHIVE: &str = "vaak-linux-x64.tar.gz";
+
+    let expected_zip_hash = match parse_checksum_for(&checksums_txt, RELEASE_ARCHIVE) {
         Some(h) => h,
         None => {
             let _ = tokio::fs::remove_dir_all(&stage_root).await;
-            let msg =
-                "SHA256SUMS.txt does not contain a valid entry for vaak-win-x64.zip. Aborting."
-                    .to_string();
+            let msg = format!(
+                "SHA256SUMS.txt does not contain a valid entry for {RELEASE_ARCHIVE}. Aborting."
+            );
             emit_upd(&app, &tag, "error", 0, 0, 0, "Verification failed", Some(msg.clone()));
             return Err(msg);
         }
@@ -446,7 +457,7 @@ pub async fn download_update(
 
     let total_bytes = resp.content_length().unwrap_or(38_000_000);
     let total_mb = (total_bytes + 500_000) / 1_000_000;
-    let zip_path = stage_root.join("vaak-win-x64.zip");
+    let zip_path = stage_root.join(RELEASE_ARCHIVE);
     let mut file = tokio::fs::File::create(&zip_path)
         .await
         .map_err(|e| format!("Failed creating update archive: {e}"))?;
@@ -494,40 +505,74 @@ pub async fn download_update(
         return Err(msg);
     }
 
-    // Extract zip into staged/ directory.
+    // Extract update archive into staged/ directory.
     let staged_dir = stage_root.join("staged");
     let zip_clone = zip_path.clone();
     let staged_clone = staged_dir.clone();
     tokio::task::spawn_blocking(move || -> Result<(), String> {
         fs::create_dir_all(&staged_clone)
             .map_err(|e| format!("Failed creating staged dir: {e}"))?;
-        let f = fs::File::open(&zip_clone).map_err(|e| format!("Failed opening archive: {e}"))?;
-        let mut archive =
-            zip::ZipArchive::new(f).map_err(|e| format!("Downloaded archive is invalid: {e}"))?;
-        for idx in 0..archive.len() {
-            let mut entry = archive
-                .by_index(idx)
-                .map_err(|e| format!("Archive read error: {e}"))?;
-            let Some(rel) = entry.enclosed_name().map(|p| p.to_path_buf()) else {
-                continue;
-            };
-            if entry.is_dir() {
-                continue;
+        #[cfg(windows)]
+        {
+            let f = fs::File::open(&zip_clone).map_err(|e| format!("Failed opening archive: {e}"))?;
+            let mut archive =
+                zip::ZipArchive::new(f).map_err(|e| format!("Downloaded archive is invalid: {e}"))?;
+            for idx in 0..archive.len() {
+                let mut entry = archive
+                    .by_index(idx)
+                    .map_err(|e| format!("Archive read error: {e}"))?;
+                let Some(rel) = entry.enclosed_name().map(|p| p.to_path_buf()) else {
+                    continue;
+                };
+                if entry.is_dir() {
+                    continue;
+                }
+                let out_path = staged_clone.join(&rel);
+                if let Some(parent) = out_path.parent() {
+                    fs::create_dir_all(parent).map_err(|e| format!("Failed creating dir: {e}"))?;
+                }
+                let mut out_f =
+                    fs::File::create(&out_path).map_err(|e| format!("Failed writing file: {e}"))?;
+                io::copy(&mut entry, &mut out_f).map_err(|e| format!("Extraction failed: {e}"))?;
             }
-            let out_path = staged_clone.join(&rel);
-            if let Some(parent) = out_path.parent() {
-                fs::create_dir_all(parent).map_err(|e| format!("Failed creating dir: {e}"))?;
+        }
+        #[cfg(target_os = "linux")]
+        {
+            use flate2::read::GzDecoder;
+            use std::os::unix::fs::PermissionsExt;
+            let f = fs::File::open(&zip_clone).map_err(|e| format!("Failed opening archive: {e}"))?;
+            let mut archive = tar::Archive::new(GzDecoder::new(f));
+            for entry in archive.entries().map_err(|e| format!("Downloaded archive is invalid: {e}"))? {
+                let mut entry = entry.map_err(|e| format!("Archive read error: {e}"))?;
+                let rel = entry.path().map_err(|e| format!("Invalid path: {e}"))?.into_owned();
+                if rel.is_absolute()
+                    || rel
+                        .components()
+                        .any(|c| matches!(c, std::path::Component::ParentDir))
+                {
+                    continue;
+                }
+                let out_path = staged_clone.join(&rel);
+                if entry.header().entry_type().is_dir() {
+                    fs::create_dir_all(&out_path).map_err(|e| format!("Failed creating dir: {e}"))?;
+                    continue;
+                }
+                if let Some(parent) = out_path.parent() {
+                    fs::create_dir_all(parent).map_err(|e| format!("Failed creating dir: {e}"))?;
+                }
+                entry.unpack(&out_path).map_err(|e| format!("Extraction failed: {e}"))?;
+                if let Ok(mode) = entry.header().mode() {
+                    let _ = fs::set_permissions(&out_path, fs::Permissions::from_mode(mode));
+                }
             }
-            let mut out_f =
-                fs::File::create(&out_path).map_err(|e| format!("Failed writing file: {e}"))?;
-            io::copy(&mut entry, &mut out_f).map_err(|e| format!("Extraction failed: {e}"))?;
         }
         Ok(())
     })
     .await
     .map_err(|e| format!("Extraction task failed: {e}"))??;
 
-    // Optionally download updated Linux WSL2 bridge binary if WSL2 is detected and a published checksum exists.
+    // Optionally download updated Linux WSL2 bridge binary on Windows if WSL2 is detected.
+    #[cfg(windows)]
     if detect_wsl2() {
         if let (Some(ref b_url), Some(expected)) = (
             bridge_url,
@@ -549,6 +594,9 @@ pub async fn download_update(
             }
         }
     }
+
+    #[cfg(not(windows))]
+    let _ = bridge_url;
 
     emit_upd(&app, &tag, "ready", 100, total_mb, total_mb, "Ready to install", None);
     Ok(())
@@ -583,7 +631,11 @@ fn install_wsl_bridge_file(path: &Path) {
 pub async fn apply_staged_update(app: AppHandle, tag: String) -> Result<(), String> {
     let stage_root = update_stage_root(&tag)?;
     let staged_dir = stage_root.join("staged");
-    if !staged_dir.join("vaak-settings.exe").exists() {
+    #[cfg(windows)]
+    let expected_settings = staged_dir.join("vaak-settings.exe");
+    #[cfg(not(windows))]
+    let expected_settings = staged_dir.join("vaak-settings");
+    if !expected_settings.exists() {
         return Err("No verified staged update found. Please download the update again.".to_string());
     }
 
@@ -714,10 +766,69 @@ pub async fn apply_staged_update(app: AppHandle, tag: String) -> Result<(), Stri
         app.exit(0);
         Ok(())
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        let sh_esc = |p: &Path| p.to_string_lossy().replace('\'', "'\\''");
+        let sh_script = format!(
+            "#!/bin/sh\n\
+             set -eu\n\
+             sleep 0.65\n\
+             SRC='{src}'\n\
+             DST='{dst}'\n\
+             ROOT='{root}'\n\
+             BACKUP=\"$ROOT/backup\"\n\
+             DAEMON_WAS_RUNNING=0\n\
+             if pgrep -f \"$DST/vaak run\" >/dev/null 2>&1; then DAEMON_WAS_RUNNING=1; fi\n\
+             pkill -f \"$DST/vaak run\" >/dev/null 2>&1 || true\n\
+             pkill -f \"$DST/vaak-settings\" >/dev/null 2>&1 || true\n\
+             pkill -f \"$DST/vaak-stt-onnx\" >/dev/null 2>&1 || true\n\
+             sleep 0.45\n\
+             mkdir -p \"$BACKUP\"\n\
+             SWAP_FAILED=0\n\
+             for f in \"$SRC\"/*; do\n\
+               [ -e \"$f\" ] || continue\n\
+               name=$(basename \"$f\")\n\
+               if [ -e \"$DST/$name\" ]; then cp -a \"$DST/$name\" \"$BACKUP/$name\" || SWAP_FAILED=1; fi\n\
+               cp -a \"$f\" \"$DST/$name\" || SWAP_FAILED=1\n\
+             done\n\
+             if [ \"$SWAP_FAILED\" -ne 0 ]; then\n\
+               for b in \"$BACKUP\"/*; do\n\
+                 [ -e \"$b\" ] || continue\n\
+                 cp -a \"$b\" \"$DST/$(basename \"$b\")\" || true\n\
+               done\n\
+               [ \"$DAEMON_WAS_RUNNING\" -eq 1 ] && [ -x \"$DST/vaak\" ] && nohup \"$DST/vaak\" run >/dev/null 2>&1 &\n\
+               [ -x \"$DST/vaak-settings\" ] && nohup \"$DST/vaak-settings\" >/dev/null 2>&1 &\n\
+               exit 1\n\
+             fi\n\
+             chmod +x \"$DST/vaak\" \"$DST/vaak-settings\" \"$DST/vaak-stt-onnx\" 2>/dev/null || true\n\
+             [ \"$DAEMON_WAS_RUNNING\" -eq 1 ] && [ -x \"$DST/vaak\" ] && nohup \"$DST/vaak\" run >/dev/null 2>&1 &\n\
+             nohup \"$DST/vaak-settings\" >/dev/null 2>&1 &\n\
+             sleep 2\n\
+             rm -rf \"$ROOT\"\n",
+            src = sh_esc(&staged_dir),
+            dst = sh_esc(&install_dir),
+            root = sh_esc(&stage_root),
+        );
+        let script_path = stage_root.join("apply.sh");
+        fs::write(&script_path, sh_script)
+            .map_err(|e| format!("Failed writing updater helper script: {e}"))?;
+        let _ = fs::set_permissions(&script_path, fs::Permissions::from_mode(0o700));
+        Command::new("/bin/sh")
+            .arg(&script_path)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("Failed launching updater script: {e}"))?;
+        app.exit(0);
+        Ok(())
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
     {
         let _ = (app, install_dir);
-        Err("In-app self-update is Windows-only.".to_string())
+        Err("In-app self-update is not supported on this OS.".to_string())
     }
 }
 
@@ -737,7 +848,15 @@ pub fn open_external_url(url: String) -> Result<(), String> {
             .map_err(|e| format!("Failed opening browser: {e}"))?;
         Ok(())
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    {
+        Command::new("xdg-open")
+            .arg(trimmed)
+            .spawn()
+            .map_err(|e| format!("Failed opening browser: {e}"))?;
+        Ok(())
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
     {
         Ok(())
     }

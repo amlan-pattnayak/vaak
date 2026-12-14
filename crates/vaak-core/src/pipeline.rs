@@ -57,17 +57,38 @@ pub fn format_target_badge(ctx: &TargetContext) -> String {
             None
         });
         match (mux, wsl.leaf_command.as_deref()) {
+            #[cfg(windows)]
             (Some("tmux"), Some(leaf)) => return format!("WSL · tmux · {leaf}"),
+            #[cfg(not(windows))]
+            (Some("tmux"), Some(leaf)) => return format!("tmux · {leaf}"),
+            #[cfg(windows)]
             (Some("tmux"), None) => return "WSL · tmux".to_string(),
+            #[cfg(not(windows))]
+            (Some("tmux"), None) => return "tmux".to_string(),
+            #[cfg(windows)]
             (Some("herdr"), Some(leaf)) => return format!("WSL · herdr · {leaf}"),
+            #[cfg(not(windows))]
+            (Some("herdr"), Some(leaf)) => return format!("herdr · {leaf}"),
+            #[cfg(windows)]
             (Some("herdr"), None) => return "WSL · herdr".to_string(),
+            #[cfg(not(windows))]
+            (Some("herdr"), None) => return "herdr".to_string(),
+            #[cfg(windows)]
             (Some("zellij"), Some(leaf)) => return format!("WSL · zellij · {leaf}"),
+            #[cfg(not(windows))]
+            (Some("zellij"), Some(leaf)) => return format!("zellij · {leaf}"),
+            #[cfg(windows)]
             (Some("zellij"), None) => return "WSL · zellij".to_string(),
+            #[cfg(not(windows))]
+            (Some("zellij"), None) => return "zellij".to_string(),
             (_, Some(leaf)) => {
                 if !clean_proc.is_empty() {
                     return format!("{clean_proc} · {leaf}");
                 }
+                #[cfg(windows)]
                 return format!("WSL · {leaf}");
+                #[cfg(not(windows))]
+                return leaf.to_string();
             }
             _ => {}
         }
@@ -75,7 +96,14 @@ pub fn format_target_badge(ctx: &TargetContext) -> String {
     if clean_proc.is_empty() {
         "Desktop".to_string()
     } else {
-        format!("Win · {clean_proc}")
+        #[cfg(windows)]
+        {
+            format!("Win · {clean_proc}")
+        }
+        #[cfg(not(windows))]
+        {
+            clean_proc.to_string()
+        }
     }
 }
 
@@ -339,7 +367,10 @@ mod tests {
             }),
             ..Default::default()
         };
+        #[cfg(windows)]
         assert_eq!(format_target_badge(&tmux_ctx), "WSL · tmux · claude");
+        #[cfg(not(windows))]
+        assert_eq!(format_target_badge(&tmux_ctx), "tmux · claude");
 
         let zellij_ctx = TargetContext {
             process_name: "ghostty.exe".into(),
@@ -351,7 +382,10 @@ mod tests {
             }),
             ..Default::default()
         };
+        #[cfg(windows)]
         assert_eq!(format_target_badge(&zellij_ctx), "WSL · zellij · nvim");
+        #[cfg(not(windows))]
+        assert_eq!(format_target_badge(&zellij_ctx), "zellij · nvim");
 
         let herdr_ctx = TargetContext {
             process_name: "rex.exe".into(),
@@ -363,7 +397,10 @@ mod tests {
             }),
             ..Default::default()
         };
+        #[cfg(windows)]
         assert_eq!(format_target_badge(&herdr_ctx), "WSL · herdr · agy");
+        #[cfg(not(windows))]
+        assert_eq!(format_target_badge(&herdr_ctx), "herdr · agy");
 
         let direct_ctx = TargetContext {
             process_name: "rex.exe".into(),

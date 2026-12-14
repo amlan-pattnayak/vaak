@@ -570,10 +570,11 @@ impl PluginRegistry {
 
 fn context_matches(matcher: &PluginMatch, ctx: &TargetContext) -> bool {
     if !matcher.processes.is_empty() {
+        let actual = crate::ports::normalize_process_name(&ctx.process_name);
         let proc_ok = matcher
             .processes
             .iter()
-            .any(|p| p.eq_ignore_ascii_case(&ctx.process_name));
+            .any(|p| crate::ports::normalize_process_name(p) == actual);
         if !proc_ok {
             return false;
         }

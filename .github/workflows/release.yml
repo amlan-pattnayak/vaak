@@ -152,9 +152,137 @@ jobs:
           path: target/x86_64-unknown-linux-musl/release/vaak-bridge
           if-no-files-found: error
 
+  linux-daemon:
+    name: Build Linux vaak
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: linux-daemon
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libasound2-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libwayland-dev libx11-dev libxcb1-dev libdbus-1-dev pkg-config
+      - run: cargo test -p vaak-core -p vaak-bridge-proto -p vaak-bridge -p vaak-linux
+      - run: cargo build --profile release-small --bin vaak
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vaak-linux-daemon-x64
+          path: target/release-small/vaak
+          if-no-files-found: error
+
+  linux-onnx-stt:
+    name: Build Linux vaak-stt-onnx
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: linux-onnx-stt
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ort.pyke.io
+          key: ${{ runner.os }}-ort-${{ hashFiles('crates/vaak-stt-onnx/Cargo.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-ort-
+      - run: |
+          mkdir -p \
+            target/debug/build/deps \
+            target/debug/build/examples \
+            target/release-small/build/deps \
+            target/release-small/build/examples
+      - run: cargo test -p vaak-stt-onnx
+      - run: cargo build --profile release-small --bin vaak-stt-onnx
+      - name: Stage Linux ONNX STT bundle
+        run: |
+          mkdir -p dist-onnx-linux
+          cp target/release-small/vaak-stt-onnx dist-onnx-linux/
+          chmod +x dist-onnx-linux/vaak-stt-onnx
+          find target/release-small "$HOME/.cache/ort.pyke.io" -name 'libonnxruntime*.so*' \( -type f -o -type l \) 2>/dev/null \
+            | head -n 6 \
+            | while read -r f; do
+                cp -a "$f" dist-onnx-linux/
+              done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vaak-stt-onnx-linux-x64
+          path: dist-onnx-linux/
+          if-no-files-found: error
+
+  linux-settings:
+    name: Build Linux vaak-settings
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev \
+            librsvg2-dev libssl-dev libasound2-dev patchelf pkg-config
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: apps/vaak-settings/pnpm-lock.yaml
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/vaak-settings/src-tauri
+          key: linux-settings
+      - working-directory: apps/vaak-settings
+        run: pnpm install --frozen-lockfile && pnpm build
+      - name: Build vaak-settings (Tauri v2 release)
+        run: |
+          TAG="${{ inputs.tag }}"
+          if [ -z "$TAG" ]; then TAG="${{ github.ref_name }}"; fi
+          export VAAK_VERSION="${TAG#v}"
+          cd apps/vaak-settings/src-tauri
+          cargo build --release --bin vaak-settings
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vaak-settings-linux-x64
+          path: apps/vaak-settings/src-tauri/target/release/vaak-settings
+          if-no-files-found: error
+
+  linux-package:
+    name: Package vaak-linux-x64.tar.gz
+    needs: [linux-daemon, linux-onnx-stt, linux-settings]
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: vaak-linux-daemon-x64
+          path: dist-linux-bundle
+      - uses: actions/download-artifact@v4
+        with:
+          name: vaak-stt-onnx-linux-x64
+          path: dist-linux-bundle
+      - uses: actions/download-artifact@v4
+        with:
+          name: vaak-settings-linux-x64
+          path: dist-linux-bundle
+      - run: |
+          cp docs/brand/dist/vaak-mark.svg dist-linux-bundle/vaak.svg
+          chmod +x dist-linux-bundle/vaak dist-linux-bundle/vaak-settings dist-linux-bundle/vaak-stt-onnx
+          mkdir -p dist-linux-release
+          tar -C dist-linux-bundle -czf dist-linux-release/vaak-linux-x64.tar.gz .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vaak-linux-x64-tarball
+          path: dist-linux-release/vaak-linux-x64.tar.gz
+          if-no-files-found: error
+
   publish-release:
     name: Package installer & publish GitHub Release
-    needs: [windows-daemon, windows-onnx-stt, windows-settings, linux-bridge]
+    needs: [windows-daemon, windows-onnx-stt, windows-settings, linux-bridge, linux-package]
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -187,6 +315,10 @@ jobs:
         with:
           name: vaak-installer-ui
           path: apps/vaak-settings/dist-installer
+      - uses: actions/download-artifact@v4
+        with:
+          name: vaak-linux-x64-tarball
+          path: dist-linux-tarball
 
       - name: Build installer, zip, and SHA256SUMS
         id: pkg
@@ -201,6 +333,7 @@ jobs:
 
           Compress-Archive -Path "dist-bundle\*" -DestinationPath "dist-release\vaak-win-x64.zip" -Force
           Copy-Item "dist-bridge\vaak-bridge" "dist-release\vaak-bridge-linux-x64" -Force
+          Copy-Item "dist-linux-tarball\vaak-linux-x64.tar.gz" "dist-release\vaak-linux-x64.tar.gz" -Force
 
           Copy-Item "dist-release\vaak-win-x64.zip" "dist-payload\payload.zip" -Force
           Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -237,6 +370,7 @@ jobs:
           files: |
             dist-release/vaak-setup-x64.exe
             dist-release/vaak-win-x64.zip
+            dist-release/vaak-linux-x64.tar.gz
             dist-release/vaak-bridge-linux-x64
             dist-release/SHA256SUMS.txt
           body: |
@@ -251,3 +385,13 @@ jobs:
             ```powershell
             irm https://raw.githubusercontent.com/amlan-pattnayak/vaak/main/scripts/install.ps1 | iex
             ```
+
+            ## Install vaak on Linux (x64, X11 + Wayland)
+
+            ### Option 1 — Shell one-liner (no sudo)
+            ```sh
+            curl -fsSL https://raw.githubusercontent.com/amlan-pattnayak/vaak/main/scripts/install.sh | sh
+            ```
+
+            ### Option 2 — Portable archive
+            Download **`vaak-linux-x64.tar.gz`** below, verify against `SHA256SUMS.txt`, extract anywhere, and run `./vaak-settings` (or `./vaak run`).

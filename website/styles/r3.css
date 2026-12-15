@@ -1,6 +1,6 @@
 /* Round 3 shared structure: carousel, bento grid, Indian-languages strip.
    Structure only — sizes, snapping, spans. Each page themes colours, type, surfaces and the slide/tile visuals.
-   Every size here is fixed: no slide, tile or strip grows with its content (owner's rule). */
+   Every size here is fixed: no slide, tile or strip grows with its content (decision at the time of build). */
 
 /* ── Carousel ─────────────────────────────────────────────────────────────── */
 [data-carousel] { --car-w: 380px; --car-h: 360px; --car-gap: 20px; position: relative; }

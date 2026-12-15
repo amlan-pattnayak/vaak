@@ -1,4 +1,4 @@
-/* Floating scrollbars (owner's rule: no native scrollbars anywhere).
+/* Floating scrollbars (decision at the time of build: no native scrollbars anywhere).
    Hides every native scrollbar and draws thin overlay thumbs — vertical and horizontal — for the page and for any
    element that scrolls. Thumbs fade in while scrolling or when the pointer is over the scroller, and can be dragged.
    Scrolling itself stays native (wheel, touch, keyboard, scroll-snap all unchanged); only the visuals change.

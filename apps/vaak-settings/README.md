@@ -28,7 +28,7 @@ pnpm build          # dist/ with relative asset paths, ready for Tauri's custom 
 | Path | What |
 | :--- | :--- |
 | `src/data/bridge.ts` | **The one seam.** Every page reads/writes through `Bridge`. |
-| `src/data/mock.ts` | Browser stand-in. Values follow `defaults/config.toml` and the owner's setup (clean-up off, 10 kept / audio for 5). The shipped app swaps in a Tauri-backed bridge in `src/data/index.ts`. |
+| `src/data/mock.ts` | Browser stand-in. Values follow `defaults/config.toml` and the default reference setup (clean-up off, 10 kept / audio for 5). The shipped app swaps in a Tauri-backed bridge in `src/data/index.ts`. |
 | `src/components/pill.tsx` | The pill in HTML (both directions). The shipped pill is drawn by Rune in the vaak process. |
 | `src/components/hotkey.tsx` | Hotkey chips (read-only). The keys shown are `HOTKEYS` in `src/data/bridge.ts`, the ones vaak's hook uses. |
 | `src/components/ui/*`, `src/lib/utils.ts`, `styles/gesso*.css` | **Vendored Gesso** (see `styles/GESSO_SOURCE`). Don't edit; re-run `pnpm vendor:gesso` to refresh from `../../../../gesso`. |
@@ -38,7 +38,7 @@ pnpm build          # dist/ with relative asset paths, ready for Tauri's custom 
 ## Not checked yet
 
 - Motion checked frame by frame: the accordion rows only (open 261 ms, close 220 ms, no overshoot). Unverified: pill width spring, warming pulse, processing sweep, sidebar collapse, chevron turn, dropdown open, and the Home stage (caret blink, key chip filling, sample text landing and fading).
-- Checked as stills (2026-12-05): every unhappy state in dark at a 900×620 window (`?view=states&fw=900&fh=620`), and Home at 150% scaling. The owner's screens run at 100% (2560×1440 and 1920×1080), so 150% is the laptop-panel case: 1920×1080 at 150% leaves about 1280×672, which a 1000×680 default window does not fit. Size the Tauri window to fit there.
+- Checked as stills (2026-12-05): every unhappy state in dark at a 900×620 window (`?view=states&fw=900&fh=620`), and Home at 150% scaling (the laptop-panel case: 1920×1080 at 150% leaves about 1280×672, which a 1000×680 default window does not fit; size the Tauri window to fit there).
 - CSP: set in `src-tauri/tauri.conf.json` (`default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:`), and window sized to `960×620` (fits 1080p @ 150%).
 
 ## Shipped in alpha (Slices A–E)

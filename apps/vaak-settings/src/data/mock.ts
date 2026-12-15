@@ -1,5 +1,5 @@
 // Browser stand-in for vaak: one mock per scenario, so every unhappy state can be looked at on every page.
-// "ok" follows the real defaults (defaults/config.toml) and the owner's setup: clean-up off, Whisper large-v3 turbo on
+// "ok" follows the real defaults (defaults/config.toml) and the reference setup: clean-up off, Whisper large-v3 turbo on
 // the RTX 4050, 10 dictations kept and audio for the last 5.
 import { HOTKEYS } from "./bridge";
 import type { About, Bridge, Check, Device, Dictation, DictionarySettings, InputSettings, ModelSettings, ModesSettings, PillSettings, PrivacySettings, Status } from "./bridge";

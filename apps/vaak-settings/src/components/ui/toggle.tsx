@@ -8,7 +8,7 @@ import { cn } from '@/lib/utils';
 // depth, DECISIONS #30, so on never reads as off; deeper with the depth),
 // full-strength text and the inset elevation (§3.6: nothing more in screen, a crease or a recess in paper and bronze),
 // its ring the variant's own (none, or the strong edge). Held, it answers like button: the pressed fill and inset,
-// down at once, no size change (owner, 2026-10-07). Sizes match button's. shadcn's `default` /
+// down at once, no size change (decision at the time of build, 2026-10-07). Sizes match button's. shadcn's `default` /
 // `outline` variants are kept so its call sites keep working.
 
 const toggleVariants = cva(

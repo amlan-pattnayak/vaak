@@ -1,8 +1,8 @@
 # vaak settings: design decisions
 
-These are the owner's decisions for the settings window and the pill preview (2026-12-05). Each rule carries its
-reason. Read this before changing anything visual in `apps/vaak-settings/`. When a change would break a rule, ask the
-owner first. Then update the rule here in the same commit.
+These are the design decisions at the time of build for the settings window and the pill preview (2026-12-05). Each
+rule carries its reason. Read this before changing anything visual in `apps/vaak-settings/`. If a change intentionally
+updates a rule, update the rule here in the same commit.
 
 Values live in code, and this document names where. Colours and radii are in `styles/vaak-theme.css`. Motion, rows
 and the pill are in `src/index.css`. What vaak says is wrong lives in `src/lib/issues.ts`. Research and the options
@@ -13,8 +13,8 @@ that were turned down are in `../../../docs/05-ui-stack-and-design-research.md` 
 - **The window:** `vaak-settings.exe` is a separate Tauri v2 window. It is built with React, and with Gesso
   components that are vendored, not linked. It opens from the tray and exits when closed. The vaak process keeps the
   pill, the tray and the dictation pipeline, so closing settings leaves the tray running; only "Stop vaak" removes it.
-  There is one settings window: "Open Settings…" while it's open brings it to the front (owner's ask, 2026-12-09;
-  `tauri-plugin-single-instance`, not for the `--answer` popup).
+  There is one settings window: "Open Settings…" while it's open brings it to the front (decision at the time of build,
+  2026-12-09; `tauri-plugin-single-instance`, not for the `--answer` popup).
 - **The seam:** every page reads and writes through `Bridge` (`src/data/bridge.ts`). Today a mock implements it
   (`src/data/mock.ts`, one mock per scenario); the shipped app implements it over Tauri. Pages never fake their own
   data, and a page that needs new data adds it to `Bridge` first.
@@ -28,16 +28,16 @@ that were turned down are in `../../../docs/05-ui-stack-and-design-research.md` 
 
 ## 2. Shape
 
-- **Layout:** a sidebar of plain pages beside one centred column, about 700 px. Each page does one job. The owner
-  rejected clever layouts as too complex, so keep plain rows on plain pages.
+- **Layout:** a sidebar of plain pages beside one centred column, about 700 px. Each page does one job. Complex
+  multi-panel layouts were rejected during design, so keep plain rows on plain pages.
 - **The sidebar collapses** to a 60 px icon rail.
   - A button at the top and Ctrl+B both toggle it, and the choice is remembered (`vaak:sidebar`).
   - In the rail, every control stays usable. Page names show as tooltips, the status line shrinks to its mark (the
     whole line becomes its tooltip), and the theme becomes one button that cycles through the three themes.
   - The status mark never borrows a theme icon: paused (models unloaded after idling; the line reads "Paused · idle") is the strips' grey ring, not a moon, because a moon above
     the dark-theme button read as a second theme switcher. The stage's pill shows the same ring, "Paused · wakes when you dictate": it said
-    "Ready" beside the sidebar's ring and a graphics card at 0 GB, and the owner read that as a contradiction
-    (2026-12-10).
+    "Ready" beside the sidebar's ring and a graphics card at 0 GB, which read as a contradiction
+    (decision at the time of build, 2026-12-10).
 - **Home** starts with the stage. The stage is one centred column, read top to bottom:
   - what to do, with the hotkey as a key chip that fills while the key is held;
   - a text line with a blinking cursor, which is where your words land and also the "try it" control (hold it with
@@ -46,22 +46,22 @@ that were turned down are in `../../../docs/05-ui-stack-and-design-research.md` 
 
   After a try, the sample sentence appears whole, because vaak pastes and does not type. Nothing on the stage is
   drawn to look like a taskbar.
-- **Home below the stage** (owner's choice B, 2026-12-09; the options are in `docs/prototypes/home-ia.html`): Home holds
+- **Home below the stage** (decision at the time of build, Option B, 2026-12-09): Home holds
   the daily things, each said once.
   - **Setup**, a group of rows with their switches on the right:
     - Microphone: a list.
     - Speech to text: a list of the Whisper models on disk, plus "Get more models…", which opens Models. Choosing one
       saves it, and vaak reloads Whisper. The line says where it runs and how fast, or that it's paused or loading.
-    - Clean-up: Off / This PC / Cloud. "Cloud", not "Groq": any cloud provider fits behind it (owner, 2026-12-09).
+    - Clean-up: Off / This PC / Cloud. "Cloud", not "Groq": any cloud provider fits behind it (decision at the time of build, 2026-12-09).
       A choice that isn't set up shows but can't be picked, and its tooltip says why: Cloud needs a key (Privacy &
-      cloud), This PC needs the clean-up model's file (owner, 2026-12-09). If the current choice stops being set up it
+      cloud), This PC needs the clean-up model's file (decision at the time of build, 2026-12-09). If the current choice stops being set up it
       stays marked, and the others still move off it. Cloud's line names the provider, in amber.
     - Memory in use (also on Models, under the Active stack): two meters.
       - Graphics card: vaak's share (vaak and its model servers, by process id) shaded apart from other apps, like
         Memory, from the per-process counters Task Manager reads (nvidia-smi says N/A per program on Windows). One
         figure where the system can't say. The card's name sits under its own bar, at the right of the key.
       - Memory: this PC's memory in use, with vaak's share shaded apart (ink) from other apps (grey) on the same bar,
-        and a key under it. The owner flagged "vaak's memory … of 16 GB" as wrong: 16 GB is the PC's.
+        and a key under it. Avoid phrasing like "vaak's memory … of 16 GB": 16 GB is the PC's total memory.
       - Readings glide on the spring; they never jump (see Motion). After a load or unload the daemon reads the card
         every second for 10 s, because a model fills graphics memory over seconds.
       - Elsewhere: Linux with NVIDIA can split the card per program through `nvidia-smi --query-compute-apps`;
@@ -96,29 +96,28 @@ that were turned down are in `../../../docs/05-ui-stack-and-design-research.md` 
 - **Destructive actions** ask once, through `Confirm` (`src/components/confirm.tsx`), and the dialog's confirm button
   is ink. Gesso's `danger` red is never used. That covers Clear history and Reset settings (outline buttons), deleting
   one dictation, removing a dictionary word, deleting a custom mode, and removing an app or terminal-command rule
-  (owner's ask, 2026-12-09). Removing one mishearing doesn't ask: it is one small item, quick to add back.
+  (decision at the time of build, 2026-12-09). Removing one mishearing doesn't ask: it is one small item, quick to add back.
 - **No other colour enters.** Greys come from Gesso's text tiers and lines.
 
 ## 4. Type and words
 
 - **Fonts:** Inter for everything, in sentence case. The one exception is the wordmark (below).
-- **The mark and the wordmark** (owner's choice, 2026-12-08, from `docs/brand/vaak-brand-concepts.html`):
+- **The mark and the wordmark** (decision at the time of build, 2026-12-08):
   - **App icon: व.** It is the Devanagari letter va from Anek Devanagari (Ek Type, OFL), followed by the bindu, a
     graphite tile with a paper letter. In one strand of Indian thought on speech (*vāk*), speech begins as a bindu,
     a point; vaak's tally lamp can be that point. The dot stays red and means "live". Sizes up to 32 px use a small
     master, with a bigger glyph and dot, so it still reads at 16 px. Files come from
     `docs/brand/src/export_assets.py`: `icon.ico` and `icon.png` here, the web favicon, and Rune's `tray-32.rgba`.
-  - **Tray:** the same tile, and its dot follows vaak's state (owner's choice, 2026-12-08), mirroring the pill's
+  - **Tray:** the same tile, and its dot follows vaak's state (decision at the time of build, 2026-12-08), mirroring the pill's
     lamp: green when ready, grey while warming or writing, red while listening, ink (light, on the dark tile) for a
     warning, and a hollow grey ring while dictation is paused. Rune paints the dot in code (`TrayLamp` in
     `crates/vaak-hud-rune`), and the icon is replaced only when the lamp changes. *Provisional:* keeping the dark
     badge behind the व rather than a bare glyph that follows the taskbar theme.
   - **Wordmark: "vaak."** It is Anek Latin 600, tracking −12, shipped as outlines (`src/components/wordmark.tsx`),
     so the app never loads the face. The dot comes after the name, matching व., and it is the tally lamp
-    (`--vaak-live`). The Devanagari वाक् is never set under or beside it (owner's choice, 2026-12-08): the व in the
+    (`--vaak-live`). The Devanagari वाक् is never set under or beside it (decision at the time of build, 2026-12-08): the व in the
     icon already carries the script, and वाक् beside "vaak" was the dropped Headline direction.
-- **Icons are Phosphor** (`@phosphor-icons/react`, MIT). The owner asked for a different library from Lucide and
-  chose Phosphor from the board's comparison. Import them only from `src/components/icons.ts`, which keeps the
+- **Icons are Phosphor** (`@phosphor-icons/react`, MIT), chosen over Lucide at the time of build. Import them only from `src/components/icons.ts`, which keeps the
   names the code used under Lucide (`Mic`, `TriangleAlert`) and maps each to a Phosphor glyph. Icons are regular
   by default (`IconContext` in `main.tsx`, 24 px, `aria-hidden`). Use `weight="bold"` at 14 px and below, and on
   the pill's glyphs, because Phosphor's regular stroke falls under a pixel there. Use `weight="fill"` for a solid
@@ -138,7 +137,7 @@ that were turned down are in `../../../docs/05-ui-stack-and-design-research.md` 
     cancels while listening. Only the double-tap window comes from settings (`crates/vaak-win32/src/hotkey.rs`).
 - **Numbers are measured or absent.** Where nothing has been measured, write "Not measured yet". Model sizes come
   from Hugging Face. Never estimate a speed.
-- **Process notes stay out of the product.** Owner quotes and decision notes belong in this document, never in the
+- **Process notes stay out of the product.** Internal review and decision notes belong in this document, never in the
   UI.
 
 ## 5. Rows and groups
@@ -147,30 +146,30 @@ that were turned down are in `../../../docs/05-ui-stack-and-design-research.md` 
 - **Row anatomy:** an 18 px icon, a title, and one grey line of detail on the left; the control or a summary value on
   the right.
   - A row that opens a page ends in a right chevron.
-  - **Sub-pages** (owner's choice, 2026-12-09) keep a long page to one window: the page becomes an overview of rows
+  - **Sub-pages** (decision at the time of build, 2026-12-09) keep a long page to one window: the page becomes an overview of rows
     that open sub-pages (`#/page/sub`). A sub-page's title reads "Modes / Apps and terminals"; the parent is the way
     back and sits on the title's line, so the title still hangs from the headline rule. The sidebar never lists
     sub-pages, and every route change starts at the top of the page.
-- **Long lists** (owner's choice, 2026-12-09): a list whose order stays put (the Dictionary, A–Z) shows 25 rows a
+- **Long lists** (decision at the time of build, 2026-12-09): a list whose order stays put (the Dictionary, A–Z) shows 25 rows a
   page with a pager under it ("26–50 of 149", previous, next, page numbers). A newest-first log (History) shows the
   newest 25 and "Show 25 more" below, because each new entry would shift every page. A filter always searches the
   whole list and goes back to the first page. Words added while the Dictionary is open stay at the top of page 1 until
   you leave it, so a new word never vanishes into its A–Z page.
-  - A row that expands in place ends in a down chevron that turns when the row opens. The owner asked for this
-    chevron: rows that open need a visible sign that they do.
+  - A row that expands in place ends in a down chevron that turns when the row opens (decision at the time of build):
+    rows that open need a visible sign that they do.
 - **One width per group.** The group's top and bottom lines, the dividers between rows, and every hover, open or
   selected tint share one width.
   - The rows run 12 px past the text column on each side, and each row pads its content back in by 12 px. Text still
     lines up with the page title and the group label.
   - Anything new inside `.rows` follows the same rule (`src/index.css`, "One width for a group").
-  - The owner flagged mismatched widths twice, first the dividers and then the tint.
+  - Watch closely for mismatched widths on both dividers and hover/open tints.
   - **A row inside an expandable row** (`.drow`) adds no side padding, because the `.drow` already pads 12 px. Its
     icon, text and control then line up with every plain row. Before 2026-12-09 these rows sat 12 px inside on each
-    side; the owner spotted it on Models' "Clean-up tuning" (`.rows > .drow .row`, `src/index.css`).
+    side (seen on Models' "Clean-up tuning", `.rows > .drow .row` in `src/index.css`).
   - Unlayered rules in `src/index.css` beat Tailwind utilities, so `py-3` or `pl-8` on a `.drow` or `.drow-body` does
     nothing. Put the spacing on an inner element, or give it a class.
 - **Strips** (`.pipeline-strip`: Models' "Active stack", Modes' "How vaak picks a mode") always carry a group note
-  saying what they show and how to read them. The owner couldn't tell what either strip meant without one.
+  saying what they show and how to read them, so neither strip is opaque without context.
   - A status dot goes on every step that can be ready or not, and only on those: green when ready, a hollow ring
     when not yet, amber when the step is Groq. A lone dot on one step read as a different kind of step.
   - Arrows join steps that happen in order. Something the steps share, such as graphics memory, sits after a divider.
@@ -181,7 +180,7 @@ that were turned down are in `../../../docs/05-ui-stack-and-design-research.md` 
 - **Expandable rows** open in place through `<Collapse>` (`src/components/collapse.tsx`). Long text is clamped, with
   "Show all N words".
 - **Cards in one row or grid** share one width and height.
-- **Approved panel/tile exceptions** (owner's choice from Option A prototype, 2026-12-13):
+- **Approved panel/tile exceptions** (decision at the time of build, 2026-12-13):
   - **About → Updates (`.update-panel`):** a bordered update status panel inside the Updates group holds multi-step download progress, release summary, and the primary Download / Install action so release notes and progress stay visually grouped.
   - **Help & guide (`.ref-tile` grid):** a two-column grid of equal-height quick-reference tiles for core shortcuts and triggers, sharing one width and height across the grid.
 
@@ -195,8 +194,8 @@ that were turned down are in `../../../docs/05-ui-stack-and-design-research.md` 
     list longer than its popup never scrolled: each wheel turn grew the popup instead, up to the window's height.
   - A two-line Select item (name over detail) grows past the 32 px row (`h-auto py-1.5`, lines `gap-px leading-tight`),
     in `Choice` and in Input's microphone list.
-- **A dropdown opens over its own field, 6 px past it on every side**, so it reads as the field opening up. The owner
-  rejected a sliver of field showing behind the list. This is done with CSS on `[data-side=none]`, and it holds for
+- **A dropdown opens over its own field, 6 px past it on every side**, so it reads as the field opening up without a
+  sliver of field showing behind the list (decision at the time of build). This is done with CSS on `[data-side=none]`, and it holds for
   any Select. Next to the window's top or bottom edge, Base UI falls back to opening above or below the field.
 - **Which control:**
 
@@ -208,7 +207,7 @@ that were turned down are in `../../../docs/05-ui-stack-and-design-research.md` 
   | Longer lists | Choice |
 
 - **Hotkeys are flat key chips, never keycaps.** They are shown read-only, with one plain note that changing them isn't
-  supported yet (owner decision, 2026-12-08). vaak's keyboard hook has the keys fixed and reads only the double-tap
+  supported yet (decision at the time of build, 2026-12-08). vaak's keyboard hook has the keys fixed and reads only the double-tap
   window from `config.toml`, so a rebind control would save keys vaak never uses. The chips show `HOTKEYS`
   (`src/data/bridge.ts`), never the config file's hotkey entries. When vaak reads bindings, rebinding comes back as
   recording in place, from vaak's keyboard hook, so Right Alt on its own works.
@@ -218,8 +217,8 @@ that were turned down are in `../../../docs/05-ui-stack-and-design-research.md` 
   - A dialog appears only to confirm something destructive.
   - Changing a setting never sends the user back through setup.
 - **Themes:** Auto, Light and Dark, remembered, with Auto following Windows live. Both themes must hold up; check
-  every new surface in dark. **Keep the existing sidebar layout and theme-switcher controls unchanged** (owner decision,
-  2026-12-05).
+  every new surface in dark. **Keep the existing sidebar layout and theme-switcher controls unchanged** (decision at the
+  time of build, 2026-12-05).
 - **Loading states & page transitions:** Never flash a blank page (`return null`) while `useLoad` fetches from the
   bridge. Show row-matched loading skeletons (`--gesso-raised`) and a subtle, short page-enter transition (respecting
   `prefers-reduced-motion`).
@@ -237,7 +236,7 @@ that were turned down are in `../../../docs/05-ui-stack-and-design-research.md` 
 - **One spring:** `--spring` is critically damped, as a CSS `linear()` curve, so it settles without overshoot. Layout
   moves never overshoot.
 - **Budgets (300 ms or less):** the one exception is the memory meters. They show readings that arrive a second
-  apart while models load, and the owner asked them to move like a spring, not jump (2026-12-09); at 300 ms each
+  apart while models load, so they move on a spring rather than jumping (decision at the time of build, 2026-12-09); at 300 ms each
   reading would be a separate step.
 
   | Motion | Duration |
@@ -291,13 +290,13 @@ something Rune can draw.
 - **Anatomy, left to right:**
   1. the lamp: grey while warming, red while live, a green check when done, a triangle for a warning;
   2. the level meter while listening; while warming ("Loading models") and writing, the same track with an 18 px
-     segment that eases across and back, 0.9 s each way. The owner asked for a loader, because a grey dot and "Getting
-     ready" didn't say that vaak was busy (2026-12-09). Rune drives it from the ballistics thread (`SWEEP_*`);
+     segment that eases across and back, 0.9 s each way (decision at the time of build, 2026-12-09: a grey dot and "Getting
+     ready" alone didn't communicate that vaak was busy). Rune drives it from the ballistics thread (`SWEEP_*`);
   3. the state in words;
   4. the app badge, with a 12 px window glyph;
   5. the mode badge, with a 12 px wand glyph.
 
-  The glyphs are there because the owner couldn't tell which badge was the app and which was the mode. Rune must
+  The glyphs distinguish the app badge from the mode badge at a glance. Rune must
   draw the same two glyphs (Phosphor `app-window` and `magic-wand`, bold); whether it can draw an icon path is
   unchecked.
 - **The level meter** is one bar:
@@ -305,7 +304,7 @@ something Rune can draw.
   - a 3 px peak segment holds for 0.7 s, then falls at 0.8 per second;
   - the peak turns white in the top seventh.
 
-  The owner chose this so it doesn't look like Handy's or Wispr Flow's bars. The Rune pill uses the same numbers
+  Chosen at the time of build for a distinct broadcast-meter look rather than vertical equalizer bars. The Rune pill uses the same numbers
   (`src/components/meters.tsx`).
 
 ## 10. Checking work
@@ -318,13 +317,13 @@ something Rune can draw.
   - `?view=meter` and `?view=pill` show the meter and pill sheets.
 - **Popups render outside the zoomed frames,** so check an open Select or dialog in a real window.
 - **The Explain popup's edge is drawn by Windows 11** (DWM border colour set to the border token), so it is one
-  weight along the rounded corners; a CSS border was cut at the corners and looked faded (owner, 2026-12-09). Where
+  weight along the rounded corners; a CSS border was cut at the corners and looked faded (decision at the time of build, 2026-12-09). Where
   Windows can't, the page keeps its CSS border.
 - **Pages scroll up and down only.** The page viewport hides sideways overflow, and the window never overscrolls,
-  so a sideways swipe on a touchpad doesn't slide the page or go back a page (owner, 2026-12-09).
+  so a sideways swipe on a touchpad doesn't slide the page or go back a page (decision at the time of build, 2026-12-09).
 - **Hands-free timing reads "Within 300 ms"**, with the row saying "tap … twice, quickly": a bare "300 ms" didn't say
-  what it timed (owner, 2026-12-09).
+  what it timed (decision at the time of build, 2026-12-09).
 - **Measure alignment instead of eyeballing it:** element edges, line widths, and the text start against the page
   title.
-- **Designed but not built** in the vaak process yet: listed in `README.md`. Each item needs the owner's decision
-  before it's built.
+- **Designed but not built** in the vaak process yet: listed in `README.md`. Each item requires an explicit product
+  decision before being built.

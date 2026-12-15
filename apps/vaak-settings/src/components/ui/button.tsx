@@ -7,7 +7,7 @@ import { cn } from '@/lib/utils';
 // SPEC §6.1–6.2. Variants and sizes are Gesso's; shadcn's names are accepted as aliases (fix pass M13) so
 // stock components that call buttonVariants({ variant: 'default' | 'destructive', size: 'xs' | 'icon-sm' … })
 // keep working. `danger` is a tinted outline: no text token sits on a danger fill (step 8).
-// Held (owner, 2026-10-07): every variant but link answers the press at once, in colour only (no size change): it
+// Held (decision at the time of build, 2026-10-07): every variant but link answers the press at once, in colour only (no size change): it
 // takes the pressed fill (a step above hover; primary dims instead), as deep as the press depth says (DECISIONS #30:
 // the material's default, or a data-gesso-press region; never set per button), and sinks to the inset level, which the material draws (nothing more in
 // screen; a recess in paper and bronze). It goes down instantly and comes back on the base transition. Each variant

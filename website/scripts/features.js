@@ -1,4 +1,4 @@
-/* vaak · "What makes vaak different": Index + one stage (owner's pick, round 6). Shared by C and F.
+/* vaak · "What makes vaak different": Index + one stage (decision at the time of build). Shared by C and F.
 
    Markup (the page owns the section and its h2; this fills the host):
      <link rel="stylesheet" href="./shared/features.css">

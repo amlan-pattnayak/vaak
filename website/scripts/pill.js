@@ -3,7 +3,7 @@
    p.set("listening") | p.set("writing") | p.set("pasted", { words: 14 }) | p.set("idle")
    p.update({ app, mode, cloud, dark })
    Meter motion runs only while listening AND on screen (IntersectionObserver), and not at all
-   under prefers-reduced-motion (the owner's laptop renders without a GPU).
+   under prefers-reduced-motion (keeps CPU-only software rendering smooth without a GPU).
    Icons: the Settings app's Phosphor glyphs (app-window, magic-wand, check, bold as the app draws its pill) when
    shared/icons.js is loaded; otherwise the built-in fallbacks below. */
 (function () {

@@ -1,5 +1,5 @@
-/* The 22 scheduled languages of India, each named in its own script, lifted from option B so every page
-   uses one list. NOT YET REVIEWED by a native reader: owner to check names and glyph coverage (Santali Ol Chiki,
+/* The 22 scheduled languages of India, each named in its own script, shared across pages so every view
+   uses one list. Native-reader review still pending for names and glyph coverage (Santali Ol Chiki,
    Manipuri, Kashmiri, Sindhi). deva = Devanagari (use the bundled Anek/Tiro fonts); rtl = set dir="rtl". */
 window.VAAK_LANGS = [
  {

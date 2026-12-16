@@ -382,6 +382,8 @@ fn paste_failed_messages(history_on: bool) -> (String, String) {
 /// is not where the text belongs, and vaak copies instead of pasting.
 #[cfg(any(windows, target_os = "linux"))]
 const COPIED_FOR_PASTE: &str = "Copied — press Ctrl+V where you want it";
+/// Reply to a Dictionary voice sample or test sentence asked for while a dictation is recording.
+const MIC_BUSY_DICTATING: &str = "vaak is recording a dictation — finish it, then try again";
 
 /// Hides the pill after `ms`, for messages that should only show briefly.
 #[cfg(any(windows, target_os = "linux"))]
@@ -825,7 +827,45 @@ async fn run_daemon(
                         if let Some(last) = history.latest().cloned() {
                             if let Ok(wav) = history.read_audio(&last.id) {
                                 let prime = dict.build_whisper_prompt(&[]);
-                                if let Ok(raw_text) = sidecars.transcribe_wav(wav, &prime).await {
+                                // Same engine choice and start-up as the IPC Replay handler:
+                                // after an idle unload the local engine must be started first
+                                // (OI-05), and a cloud STT provider has no local engine at all.
+                                last_activity = Instant::now();
+                                let stt_res = match cfg.resolve_stt() {
+                                    ResolvedStt::External {
+                                        id,
+                                        provider,
+                                        model,
+                                        ..
+                                    } => {
+                                        sidecars
+                                            .transcribe_provider(
+                                                &id,
+                                                &provider,
+                                                &model,
+                                                &cfg.stt.language,
+                                                wav,
+                                                &prime,
+                                            )
+                                            .await
+                                    }
+                                    ResolvedStt::LocalSidecar => {
+                                        if !sidecars.is_whisper_running() {
+                                            models_loading.store(true, Ordering::Relaxed);
+                                        }
+                                        if sidecars.ensure_started(&cfg, root).is_ok() {
+                                            sidecars_sleeping = false;
+                                        }
+                                        let _ = sidecars.wait_ready(Duration::from_secs(30)).await;
+                                        let lang = if cfg.stt.effective_local_engine().is_onnx() {
+                                            cfg.stt.language.as_str()
+                                        } else {
+                                            ""
+                                        };
+                                        sidecars.transcribe_wav_lang(wav, &prime, lang).await
+                                    }
+                                };
+                                if let Ok(raw_text) = stt_res {
                                     let text = raw_text.trim();
                                     if !text.is_empty()
                                         && sys::write_clipboard_only(text).is_ok()
@@ -1300,7 +1340,13 @@ async fn run_daemon(
                         let vad_thresh = cfg.audio.vad_threshold.clamp(0.008, 0.03);
                         let hs = Arc::clone(&heard_speech);
                         let ls = Arc::clone(&last_speech_ms);
-                        if let Err(e) = audio.start_recording(Box::new(move |rms| {
+                        // The hotkey dictation shares this capture buffer: starting a sample
+                        // now would replace the audio of a dictation in progress (OI-02).
+                        if is_recording {
+                            IpcMessage::Error {
+                                message: MIC_BUSY_DICTATING.to_string(),
+                            }
+                        } else if let Err(e) = audio.start_recording(Box::new(move |rms| {
                             if rms >= vad_thresh {
                                 hs.store(true, Ordering::Relaxed);
                                 ls.store(started.elapsed().as_millis() as u64, Ordering::Relaxed);
@@ -1409,7 +1455,13 @@ async fn run_daemon(
                         let vad_thresh = cfg.audio.vad_threshold.clamp(0.008, 0.03);
                         let hs = Arc::clone(&heard_speech);
                         let ls = Arc::clone(&last_speech_ms);
-                        if let Err(e) = audio.start_recording(Box::new(move |rms| {
+                        // The hotkey dictation shares this capture buffer: starting a sample
+                        // now would replace the audio of a dictation in progress (OI-02).
+                        if is_recording {
+                            IpcMessage::Error {
+                                message: MIC_BUSY_DICTATING.to_string(),
+                            }
+                        } else if let Err(e) = audio.start_recording(Box::new(move |rms| {
                             if rms >= vad_thresh {
                                 hs.store(true, Ordering::Relaxed);
                                 ls.store(started.elapsed().as_millis() as u64, Ordering::Relaxed);

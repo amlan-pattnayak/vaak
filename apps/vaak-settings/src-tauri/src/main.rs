@@ -2059,18 +2059,27 @@ async fn delete_speech_model(id: String) -> Result<(), String> {
 
 #[tauri::command]
 async fn restart_speech() -> Result<(), String> {
-    match ipc_call(IpcRequest::RestartSpeech).await? {
+    // The daemon waits up to 45 s for the speech engine to come up; the default 3 s reported
+    // a failure for a restart that then succeeded (OI-03).
+    match ipc_call_with_timeout(IpcRequest::RestartSpeech, std::time::Duration::from_secs(60))
+        .await?
+    {
         IpcMessage::Ok => Ok(()),
         IpcMessage::Error { message } => Err(message),
         _ => Ok(()),
     }
 }
 
+/// How long Settings waits for a Dictionary voice sample or test sentence. With the models
+/// unloaded the daemon can need about 65 s: up to 6 s of recording, 30 s for the speech engine
+/// to start and 30 s of transcription (OI-22).
+const SAMPLE_IPC_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(75);
+
 #[tauri::command]
 async fn record_pronunciation_sample(duration_ms: u64) -> Result<String, String> {
     match ipc_call_with_timeout(
         IpcRequest::RecordSample { duration_ms },
-        std::time::Duration::from_secs(20),
+        SAMPLE_IPC_TIMEOUT,
     )
     .await?
     {
@@ -2090,7 +2099,7 @@ struct DictionaryTestResult {
 async fn test_dictionary_sentence(duration_ms: u64) -> Result<DictionaryTestResult, String> {
     match ipc_call_with_timeout(
         IpcRequest::TestDictionary { duration_ms },
-        std::time::Duration::from_secs(20),
+        SAMPLE_IPC_TIMEOUT,
     )
     .await?
     {

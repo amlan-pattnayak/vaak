@@ -50,7 +50,16 @@ impl LinuxActionExecutor {
                     }
                 }
                 ActionStep::PasteTemplate { template } => {
-                    let rendered = template.replace("{payload}", &plan.payload);
+                    let clip = if template.contains("{{clipboard}}") {
+                        crate::clipboard::read_clipboard_text().unwrap_or_default()
+                    } else {
+                        String::new()
+                    };
+                    let rendered = vaak_core::plugins::expand_paste_template(
+                        template,
+                        &plan.payload,
+                        &clip,
+                    );
                     if !rendered.is_empty() {
                         match injector.inject_into_start_window(&rendered, ctx, false)? {
                             InjectOutcome::ForegroundChangedFallbackClipboard => {
@@ -64,9 +73,10 @@ impl LinuxActionExecutor {
                     }
                 }
                 ActionStep::OpenUrl { template } => {
-                    let rendered = template.replace("{payload}", &plan.payload);
-                    if rendered.starts_with("http://") || rendered.starts_with("https://") {
-                        let _ = Command::new("xdg-open").arg(&rendered).spawn();
+                    if let Some(url) =
+                        vaak_core::plugins::expand_url_template(template, &plan.payload)
+                    {
+                        let _ = Command::new("xdg-open").arg(&url).spawn();
                     }
                 }
                 ActionStep::PressEnter => {

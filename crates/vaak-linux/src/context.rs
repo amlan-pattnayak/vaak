@@ -27,6 +27,7 @@ pub struct LinuxContextDetector;
 
 impl ContextDetector for LinuxContextDetector {
     fn detect(&self) -> Result<TargetContext> {
+        crate::focus::start();
         let info = query_active_window().unwrap_or_default();
         let kind = classify_process(&info.process_name);
         Ok(TargetContext {
@@ -34,7 +35,7 @@ impl ContextDetector for LinuxContextDetector {
             process_name: info.process_name,
             window_title: info.window_title,
             wsl: None,
-            focus_editable: false,
+            focus_editable: crate::focus::focus_editable(info.pid),
             hwnd: info.handle,
             pid: info.pid,
         })

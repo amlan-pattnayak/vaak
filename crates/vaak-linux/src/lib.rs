@@ -2,6 +2,7 @@ pub mod action;
 pub mod audio;
 pub mod clipboard;
 pub mod context;
+pub mod focus;
 pub mod hotkey;
 pub mod ipc_server;
 pub mod memory;

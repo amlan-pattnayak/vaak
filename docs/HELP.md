@@ -119,6 +119,8 @@ Highlight text in Notepad, Chrome, VS Code, Slack, Word, or any regular app, hol
 vaak ships with **8 declarative TOML plugin packs** in `%APPDATA%\vaak\plugins\` (Windows) or `~/.config/vaak/plugins/` (Linux). Toggle any pack live under **Settings → Modes → Voice actions**, or customize the `.toml` files directly.
 
 > **Focus safety:** Single-key shortcuts (like YouTube's `k` or `/`) automatically stand down whenever your cursor is inside a text box (such as a comment or search field), so normal dictation always works safely.
+>
+> On Linux this relies on the desktop's accessibility service (AT-SPI), and only works when vaak can identify the active window and the app publishes accessibility information. Many apps publish it only when accessibility is switched on for the desktop or for that app (Chrome, other Chromium browsers and Electron apps such as VS Code, Slack and Discord usually need this). Where it is missing, vaak cannot tell that you are in a text box and single-key shortcuts still fire.
 
 ### Global Launcher, Media & Snippets (`zz-global.toml`)
 - `"youtube <query>"` / `"search youtube <query>"`: Opens YouTube search in your browser.

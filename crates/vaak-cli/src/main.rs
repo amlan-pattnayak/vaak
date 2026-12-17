@@ -655,6 +655,9 @@ async fn run_daemon(
 
     let audio = Arc::new(PlatformAudioCapture::new());
     let ctx_detector = PlatformContextDetector;
+    // Linux learns the focused control from accessibility events, so listen from startup.
+    #[cfg(target_os = "linux")]
+    vaak_linux::focus::start();
     let injector = PlatformClipboardInjector;
     let wsl_bridge = Arc::new(PlatformBridgeClient::new(""));
     let hotkeys = Arc::new(PlatformHotkeyProvider::new(cfg.hotkeys.double_tap_ms));

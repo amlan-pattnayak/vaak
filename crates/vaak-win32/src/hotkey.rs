@@ -294,6 +294,18 @@ impl HotkeyProvider for Win32HotkeyProvider {
             let mut press_started: Option<Instant> = None;
             let mut last_quick_tap: Option<Instant> = None;
 
+            // The tracked Ctrl can go stale if its key-up was never seen (UAC, lock screen), and
+            // a stale "held" would make plain dictation a command that types nothing. So a
+            // command also needs Ctrl to be physically down right now. Being an AND, this
+            // cannot make the AltGr-generated Ctrl count.
+            let ctrl_held = |tracked: bool| -> bool {
+                tracked
+                    && unsafe {
+                        GetAsyncKeyState(VK_LCONTROL.0 as i32) < 0
+                            || GetAsyncKeyState(VK_RCONTROL.0 as i32) < 0
+                    }
+            };
+
             loop {
                 // Pausing cancels a recording in progress (hold or hands-free) and drops any
                 // half-finished tap. `right_alt_down` is left alone: it tracks the physical key,
@@ -416,7 +428,7 @@ impl HotkeyProvider for Win32HotkeyProvider {
                             recording_active.store(true, Ordering::Relaxed);
                             last_quick_tap = None;
                             press_started = None;
-                            let intent = RecordIntent::from_modifiers(ctrl_down, shift_down);
+                            let intent = RecordIntent::from_modifiers(ctrl_held(ctrl_down), shift_down);
                             ESC_SWALLOW.store(intent == RecordIntent::Command, Ordering::Relaxed);
                             let _ = out_tx.send(HotkeyEvent::StartRecording { intent });
                             continue;
@@ -426,7 +438,7 @@ impl HotkeyProvider for Win32HotkeyProvider {
                     press_started = Some(now);
                     recording_active.store(true, Ordering::Relaxed);
                     // The intent is fixed by the modifiers held at this moment.
-                    let intent = RecordIntent::from_modifiers(ctrl_down, shift_down);
+                    let intent = RecordIntent::from_modifiers(ctrl_held(ctrl_down), shift_down);
                     ESC_SWALLOW.store(intent == RecordIntent::Command, Ordering::Relaxed);
                     let _ = out_tx.send(HotkeyEvent::StartRecording { intent });
                 } else if !ev.is_down && right_alt_down {

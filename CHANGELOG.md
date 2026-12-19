@@ -5,7 +5,7 @@ All notable changes to **vaak** are documented here.
 ## [Unreleased]
 
 ### Added
-- **Voice command key (`Ctrl + Right Alt`):** Hold `Ctrl`, then `Right Alt`, to speak a voice action. The words are never typed; with no match the pill says so and History keeps them. One-word global commands (`google …`, `youtube …`) also match in terminals on this key. Plain `Right Alt` dictation is unchanged.
+- **Voice command key (`Ctrl + Right Alt`):** Hold `Ctrl`, then `Right Alt`, to speak a voice action. The words are never typed; with no match the pill says so and History (if on) keeps them. One-word global commands (`google …`, `youtube …`) also match in terminals on this key. Plain `Right Alt` dictation is unchanged.
 
 ### Fixed
 - **Linux:** `open_url` and `paste_template` plugin steps now expand `{{query}}`, `{{payload}}`, `{{date}}`, `{{time}}` and `{{clipboard}}`.

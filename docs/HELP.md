@@ -40,6 +40,7 @@ You do not need to manually download installers for future updates:
 | **Push-to-talk dictation** | Hold **`Right Alt`** | Records while held; release to transcribe and paste into your active app or terminal. |
 | **Hands-free dictation** | Double-tap **`Right Alt`** | Starts continuous recording; tap `Right Alt` again to stop and paste. |
 | **Structured Prompt** | Hold **`Right Alt + Shift`** | Turns rambling speech into a clean, structured prompt (`STRUCTURED` mode). |
+| **Voice command** | Hold **`Ctrl`**, then hold **`Right Alt`** | Runs a voice action (see section 6). The words are never typed: if nothing matches, the pill says so and nothing is pasted. |
 | **Cancel recording** | Press **`Esc`** | Discards the current recording immediately without pasting. Pausing vaak while listening does the same. |
 | **Quick Jump (in Settings)** | **`Ctrl + K`** | Opens the search palette inside Settings to jump to any page or option. |
 | **Toggle Sidebar (in Settings)** | **`Ctrl + B`** | Collapses or expands the Settings sidebar into a compact icon rail. |
@@ -118,6 +119,8 @@ Highlight text in Notepad, Chrome, VS Code, Slack, Word, or any regular app, hol
 
 vaak ships with **8 declarative TOML plugin packs** in `%APPDATA%\vaak\plugins\` (Windows) or `~/.config/vaak/plugins/` (Linux). Toggle any pack live under **Settings → Modes → Voice actions**, or customize the `.toml` files directly.
 
+> **The command key (`Ctrl + Right Alt`):** Hold `Ctrl` first, then `Right Alt`, and say the command. Because the key already says "this is a command", one-word commands such as *"google rust async"* also work in terminals, where plain dictation ignores them so that ordinary sentences are never mistaken for commands. If no command matches, nothing is typed or copied; the words are kept in History. vaak waits for you to let go of `Ctrl` before it sends any keys, and gives up if it is still held after about a second. Plain `Right Alt` dictation still runs the same voice actions as before. On Linux, `Ctrl + Right Alt` also reaches the app in front, and `Esc` while holding both may trigger a desktop shortcut (`Ctrl + Alt + Esc`); let go of the keys to stop instead.
+>
 > **Focus safety:** Single-key shortcuts (like YouTube's `k` or `/`) automatically stand down whenever your cursor is inside a text box (such as a comment or search field), so normal dictation always works safely.
 >
 > On Linux this relies on the desktop's accessibility service (AT-SPI), and only works when vaak can identify the active window and the app publishes accessibility information. Many apps publish it only when accessibility is switched on for the desktop or for that app (Chrome, other Chromium browsers and Electron apps such as VS Code, Slack and Discord usually need this). Where it is missing, vaak cannot tell that you are in a text box and single-key shortcuts still fire.

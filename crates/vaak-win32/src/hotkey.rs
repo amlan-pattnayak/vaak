@@ -14,7 +14,7 @@ use crossbeam_channel::{bounded, Sender};
 #[cfg(windows)]
 use tokio::sync::broadcast;
 #[cfg(windows)]
-use vaak_core::ports::{CapturedKey, HotkeyEvent, HotkeyProvider};
+use vaak_core::ports::{CapturedKey, HotkeyEvent, HotkeyProvider, RecordIntent};
 #[cfg(windows)]
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
 #[cfg(windows)]
@@ -35,6 +35,42 @@ struct RawKey {
     vk: u16,
     is_down: bool,
     is_extended: bool,
+    /// The Left Ctrl that Windows generates alongside Right Alt on AltGr layouts. It is not a
+    /// key the user pressed, so it must not count as "Ctrl held" for the command chord.
+    altgr_ctrl: bool,
+}
+
+/// Scan-code bit that marks the Left Ctrl Windows generates for AltGr (a real Left Ctrl is 0x1D,
+/// the generated one 0x21D).
+#[cfg(windows)]
+const ALTGR_CTRL_SCAN_BIT: u32 = 0x200;
+
+/// True while a voice-command recording (Ctrl + Right Alt) is in progress. Ctrl is physically
+/// held then, so the hook swallows Esc: the cancel would otherwise reach Windows as Ctrl+Esc
+/// and open the Start menu.
+#[cfg(windows)]
+static ESC_SWALLOW: AtomicBool = AtomicBool::new(false);
+/// Set on the hook thread when an Esc key-down was swallowed, so its key-up is swallowed too.
+#[cfg(windows)]
+static ESC_PRESS_SWALLOWED: AtomicBool = AtomicBool::new(false);
+
+/// Waits until neither Ctrl nor Shift is held, so a voice command's keystrokes are not turned
+/// into other shortcuts (`k` into Ctrl+K). Returns false if one is still down at the timeout.
+#[cfg(windows)]
+pub fn wait_modifiers_released(timeout: Duration) -> bool {
+    let deadline = Instant::now() + timeout;
+    loop {
+        let held = unsafe {
+            GetAsyncKeyState(VK_CONTROL.0 as i32) < 0 || GetAsyncKeyState(VK_SHIFT.0 as i32) < 0
+        };
+        if !held {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        thread::sleep(Duration::from_millis(15));
+    }
 }
 
 #[cfg(windows)]
@@ -122,7 +158,23 @@ unsafe extern "system" fn low_level_kb_proc(
                         vk,
                         is_down,
                         is_extended,
+                        altgr_ctrl: vk == VK_LCONTROL.0
+                            && (kb.scanCode & ALTGR_CTRL_SCAN_BIT) != 0,
                     });
+                }
+                if vk == VK_ESCAPE.0 {
+                    let swallow = if is_down {
+                        let s = ESC_SWALLOW.load(Ordering::Relaxed);
+                        if s {
+                            ESC_PRESS_SWALLOWED.store(true, Ordering::Relaxed);
+                        }
+                        s
+                    } else {
+                        ESC_PRESS_SWALLOWED.swap(false, Ordering::Relaxed)
+                    };
+                    if swallow {
+                        return LRESULT(1);
+                    }
                 }
                 // Swallow Right-Alt so Notepad/Chrome/Office never open Alt menu keytips ([F] [E] [V]),
                 // unless vaak is paused: then it passes through (AltGr for @ { € on intl layouts).
@@ -192,6 +244,7 @@ impl Win32HotkeyProvider {
                     vk: WAKE_VK,
                     is_down: false,
                     is_extended: false,
+                    altgr_ctrl: false,
                 });
             }
         }
@@ -231,10 +284,12 @@ impl HotkeyProvider for Win32HotkeyProvider {
         let recording_active_hook = Arc::clone(&recording_active);
         let key_tx = self.key_tx.clone();
 
-        // State machine thread: handles Hold-to-Talk, Double-Tap Hands-Free, Shift structured chord, Escape cancel.
+        // State machine thread: handles Hold-to-Talk, Double-Tap Hands-Free, the Shift (structured)
+        // and Ctrl (voice command) chords, and Escape cancel.
         thread::spawn(move || {
             let mut right_alt_down = false;
             let mut shift_down = false;
+            let mut ctrl_down = false;
             let mut hands_free = false;
             let mut press_started: Option<Instant> = None;
             let mut last_quick_tap: Option<Instant> = None;
@@ -251,6 +306,7 @@ impl HotkeyProvider for Win32HotkeyProvider {
                     press_started = None;
                     last_quick_tap = None;
                     recording_active.store(false, Ordering::Relaxed);
+                    ESC_SWALLOW.store(false, Ordering::Relaxed);
                 }
 
                 let ev = match raw_rx.recv_timeout(Duration::from_secs(5)) {
@@ -263,16 +319,32 @@ impl HotkeyProvider for Win32HotkeyProvider {
                                 right_alt_down = false;
                                 press_started = None;
                                 recording_active.store(false, Ordering::Relaxed);
+                                ESC_SWALLOW.store(false, Ordering::Relaxed);
                                 let _ = out_tx.send(HotkeyEvent::Cancel);
                             }
                             if shift_down && GetAsyncKeyState(VK_SHIFT.0 as i32) >= 0 {
                                 shift_down = false;
+                            }
+                            if ctrl_down && GetAsyncKeyState(VK_CONTROL.0 as i32) >= 0 {
+                                ctrl_down = false;
                             }
                         }
                         continue;
                     }
                     Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
                 };
+
+                // Modifiers are tracked before anything below can skip the event. A command
+                // gesture releases Ctrl just after Right Alt, while the daemon is busy; losing
+                // that key-up would turn the next dictation into a command.
+                let is_shift = ev.vk == VK_LSHIFT.0 || ev.vk == VK_RSHIFT.0;
+                let is_ctrl =
+                    (ev.vk == VK_LCONTROL.0 || ev.vk == VK_RCONTROL.0) && !ev.altgr_ctrl;
+                if is_shift {
+                    shift_down = ev.is_down;
+                } else if is_ctrl {
+                    ctrl_down = ev.is_down;
+                }
 
                 if capture_mode.load(Ordering::Relaxed) {
                     if let Some(captured) = vk_to_captured(ev.vk, ev.is_extended, ev.is_down) {
@@ -290,8 +362,6 @@ impl HotkeyProvider for Win32HotkeyProvider {
                     // right on unpause: no stuck Shift, no auto-repeat mistaken for a new press.
                     if ev.vk == VK_RMENU.0 && ev.is_extended {
                         right_alt_down = ev.is_down;
-                    } else if ev.vk == VK_LSHIFT.0 || ev.vk == VK_RSHIFT.0 {
-                        shift_down = ev.is_down;
                     }
                     continue;
                 }
@@ -307,8 +377,7 @@ impl HotkeyProvider for Win32HotkeyProvider {
                     continue;
                 }
 
-                if ev.vk == VK_LSHIFT.0 || ev.vk == VK_RSHIFT.0 {
-                    shift_down = ev.is_down;
+                if is_shift || is_ctrl {
                     continue;
                 }
 
@@ -316,6 +385,7 @@ impl HotkeyProvider for Win32HotkeyProvider {
                     hands_free = false;
                     right_alt_down = false;
                     recording_active.store(false, Ordering::Relaxed);
+                    ESC_SWALLOW.store(false, Ordering::Relaxed);
                     let _ = out_tx.send(HotkeyEvent::Cancel);
                     continue;
                 }
@@ -332,6 +402,7 @@ impl HotkeyProvider for Win32HotkeyProvider {
                     if hands_free {
                         hands_free = false;
                         recording_active.store(false, Ordering::Relaxed);
+                        ESC_SWALLOW.store(false, Ordering::Relaxed);
                         let _ = out_tx.send(HotkeyEvent::StopRecording);
                         press_started = None;
                         last_quick_tap = None;
@@ -345,24 +416,26 @@ impl HotkeyProvider for Win32HotkeyProvider {
                             recording_active.store(true, Ordering::Relaxed);
                             last_quick_tap = None;
                             press_started = None;
-                            let _ = out_tx.send(HotkeyEvent::StartRecording {
-                                structured_override: shift_down,
-                            });
+                            let intent = RecordIntent::from_modifiers(ctrl_down, shift_down);
+                            ESC_SWALLOW.store(intent == RecordIntent::Command, Ordering::Relaxed);
+                            let _ = out_tx.send(HotkeyEvent::StartRecording { intent });
                             continue;
                         }
                     }
 
                     press_started = Some(now);
                     recording_active.store(true, Ordering::Relaxed);
-                    let _ = out_tx.send(HotkeyEvent::StartRecording {
-                        structured_override: shift_down,
-                    });
+                    // The intent is fixed by the modifiers held at this moment.
+                    let intent = RecordIntent::from_modifiers(ctrl_down, shift_down);
+                    ESC_SWALLOW.store(intent == RecordIntent::Command, Ordering::Relaxed);
+                    let _ = out_tx.send(HotkeyEvent::StartRecording { intent });
                 } else if !ev.is_down && right_alt_down {
                     right_alt_down = false;
                     if hands_free {
                         continue;
                     }
                     recording_active.store(false, Ordering::Relaxed);
+                    ESC_SWALLOW.store(false, Ordering::Relaxed);
                     if let Some(started) = press_started.take() {
                         if started.elapsed() < Duration::from_millis(200) {
                             last_quick_tap = Some(Instant::now());

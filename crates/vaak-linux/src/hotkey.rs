@@ -12,14 +12,35 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use crossbeam_channel::Sender;
-use vaak_core::ports::{CapturedKey, HotkeyEvent, HotkeyProvider};
+use vaak_core::ports::{CapturedKey, HotkeyEvent, HotkeyProvider, RecordIntent};
+
+/// Physical Ctrl / Shift state as last seen by the listeners, kept even while capture mode or a
+/// busy daemon makes them ignore everything else. Read by `wait_modifiers_released`.
+static CTRL_HELD: AtomicBool = AtomicBool::new(false);
+static SHIFT_HELD: AtomicBool = AtomicBool::new(false);
+
+/// Waits until neither Ctrl nor Shift is held, so a voice command's keystrokes are not turned
+/// into other shortcuts (`k` into Ctrl+K). Returns false if one is still down at the timeout.
+pub fn wait_modifiers_released(timeout: Duration) -> bool {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if !CTRL_HELD.load(Ordering::Relaxed) && !SHIFT_HELD.load(Ordering::Relaxed) {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(15));
+    }
+}
 
 /// Pure, testable state machine implementing push-to-talk, double-tap hands-free,
-/// `Right Alt + Shift` structured override, and `Esc` cancel.
+/// `Shift + Right Alt` structured override, `Ctrl + Right Alt` voice command, and `Esc` cancel.
 #[derive(Debug)]
 pub struct HotkeyStateMachine {
     alt_down: bool,
     shift_down: bool,
+    ctrl_down: bool,
     recording: bool,
     hands_free: bool,
     press_started: Option<Instant>,
@@ -31,6 +52,7 @@ impl HotkeyStateMachine {
         Self {
             alt_down: false,
             shift_down: false,
+            ctrl_down: false,
             recording: false,
             hands_free: false,
             press_started: None,
@@ -40,6 +62,10 @@ impl HotkeyStateMachine {
 
     pub fn on_shift(&mut self, down: bool) {
         self.shift_down = down;
+    }
+
+    pub fn on_ctrl(&mut self, down: bool) {
+        self.ctrl_down = down;
     }
 
     pub fn on_escape(&mut self, down: bool) -> Option<HotkeyEvent> {
@@ -91,8 +117,9 @@ impl HotkeyStateMachine {
             }
             if !self.recording {
                 self.recording = true;
+                // The intent is fixed by the modifiers held at this moment.
                 return Some(HotkeyEvent::StartRecording {
-                    structured_override: self.shift_down,
+                    intent: RecordIntent::from_modifiers(self.ctrl_down, self.shift_down),
                 });
             }
             None
@@ -190,7 +217,7 @@ impl HotkeyProvider for LinuxHotkeyProvider {
             );
             if started_evdev > 0 {
                 println!(
-                    "[HOTKEY] Listening on {started_evdev} evdev keyboard device(s) (Right Alt / Shift / Esc)"
+                    "[HOTKEY] Listening on {started_evdev} evdev keyboard device(s) (Right Alt / Shift / Ctrl / Esc)"
                 );
                 return Ok(());
             }
@@ -286,6 +313,23 @@ fn start_evdev_listeners(
                             continue; // ignore auto-repeat (2)
                         }
                         let down = val == 1;
+                        // Modifiers are tracked before anything can skip the event, so a
+                        // release seen in capture mode is never lost.
+                        match code {
+                            KeyCode::KEY_LEFTSHIFT | KeyCode::KEY_RIGHTSHIFT => {
+                                SHIFT_HELD.store(down, Ordering::Relaxed);
+                                if let Ok(mut guard) = sm.lock() {
+                                    guard.on_shift(down);
+                                }
+                            }
+                            KeyCode::KEY_LEFTCTRL | KeyCode::KEY_RIGHTCTRL => {
+                                CTRL_HELD.store(down, Ordering::Relaxed);
+                                if let Ok(mut guard) = sm.lock() {
+                                    guard.on_ctrl(down);
+                                }
+                            }
+                            _ => {}
+                        }
                         if capture_mode.load(Ordering::Relaxed) {
                             let label = format!("{code:?}");
                             let _ = key_tx.send(CapturedKey {
@@ -300,10 +344,6 @@ fn start_evdev_listeners(
                                 continue;
                             };
                             match code {
-                                KeyCode::KEY_LEFTSHIFT | KeyCode::KEY_RIGHTSHIFT => {
-                                    guard.on_shift(down);
-                                    None
-                                }
                                 KeyCode::KEY_ESC => guard.on_escape(down),
                                 KeyCode::KEY_RIGHTALT => guard.on_right_alt(
                                     down,
@@ -343,7 +383,8 @@ fn start_x11_fallback_listener(
                 tracing::error!("X11 fallback hotkey failed to connect to DISPLAY");
                 return;
             };
-            // Standard X11/evdev keycodes: Escape=9, Shift_L=50, Shift_R=62, Alt_R/AltGr=108
+            // X11 keycodes are evdev codes + 8: Escape=9, Control_L=37 (29+8), Shift_L=50,
+            // Shift_R=62, Control_R=105 (97+8), Alt_R/AltGr=108
             let is_down = |keys: &[u8; 32], kc: u8| -> bool {
                 let idx = (kc / 8) as usize;
                 let bit = 1u8 << (kc % 8);
@@ -352,6 +393,7 @@ fn start_x11_fallback_listener(
 
             let mut prev_ralt = false;
             let mut prev_shift = false;
+            let mut prev_ctrl = false;
             let mut prev_esc = false;
 
             loop {
@@ -360,12 +402,21 @@ fn start_x11_fallback_listener(
                         let k = &reply.keys;
                         let ralt = is_down(k, 108);
                         let shift = is_down(k, 50) || is_down(k, 62);
+                        let ctrl = is_down(k, 37) || is_down(k, 105);
                         let esc = is_down(k, 9);
 
                         if shift != prev_shift {
                             prev_shift = shift;
+                            SHIFT_HELD.store(shift, Ordering::Relaxed);
                             if let Ok(mut guard) = sm.lock() {
                                 guard.on_shift(shift);
+                            }
+                        }
+                        if ctrl != prev_ctrl {
+                            prev_ctrl = ctrl;
+                            CTRL_HELD.store(ctrl, Ordering::Relaxed);
+                            if let Ok(mut guard) = sm.lock() {
+                                guard.on_ctrl(ctrl);
                             }
                         }
                         if esc != prev_esc {
@@ -402,6 +453,50 @@ mod tests {
     use super::*;
 
     #[test]
+    fn ctrl_held_at_right_alt_down_starts_a_command() {
+        let mut sm = HotkeyStateMachine::new();
+        let t0 = Instant::now();
+        sm.on_ctrl(true);
+        sm.on_shift(true); // Ctrl wins over Shift
+        assert_eq!(
+            sm.on_right_alt(true, t0, 350, false, false),
+            Some(HotkeyEvent::StartRecording {
+                intent: RecordIntent::Command
+            })
+        );
+        assert_eq!(
+            sm.on_right_alt(false, t0 + Duration::from_millis(600), 350, false, false),
+            Some(HotkeyEvent::StopRecording)
+        );
+        // Ctrl released while the daemon was busy: the next press is plain dictation.
+        sm.on_ctrl(false);
+        sm.on_shift(false);
+        assert_eq!(
+            sm.on_right_alt(true, t0 + Duration::from_secs(5), 350, false, false),
+            Some(HotkeyEvent::StartRecording {
+                intent: RecordIntent::Dictate
+            })
+        );
+    }
+
+    #[test]
+    fn ctrl_pressed_after_right_alt_does_not_change_the_intent() {
+        let mut sm = HotkeyStateMachine::new();
+        let t0 = Instant::now();
+        assert_eq!(
+            sm.on_right_alt(true, t0, 350, false, false),
+            Some(HotkeyEvent::StartRecording {
+                intent: RecordIntent::Dictate
+            })
+        );
+        sm.on_ctrl(true);
+        assert_eq!(
+            sm.on_right_alt(false, t0 + Duration::from_millis(600), 350, false, false),
+            Some(HotkeyEvent::StopRecording)
+        );
+    }
+
+    #[test]
     fn hold_to_talk_starts_and_stops_with_shift_override() {
         let mut sm = HotkeyStateMachine::new();
         let t0 = Instant::now();
@@ -409,7 +504,7 @@ mod tests {
         assert_eq!(
             sm.on_right_alt(true, t0, 350, false, false),
             Some(HotkeyEvent::StartRecording {
-                structured_override: true
+                intent: RecordIntent::Structured
             })
         );
         assert_eq!(
@@ -425,7 +520,7 @@ mod tests {
         assert_eq!(
             sm.on_right_alt(true, t0, 350, false, false),
             Some(HotkeyEvent::StartRecording {
-                structured_override: false
+                intent: RecordIntent::Dictate
             })
         );
         assert_eq!(
@@ -436,7 +531,7 @@ mod tests {
         assert_eq!(
             sm.on_right_alt(true, t0 + Duration::from_millis(200), 350, false, false),
             Some(HotkeyEvent::StartRecording {
-                structured_override: false
+                intent: RecordIntent::Dictate
             })
         );
         // Releasing in hands-free does NOT stop

@@ -29,6 +29,7 @@ mod sys {
         Win32ClipboardInjector as PlatformClipboardInjector,
     };
     pub use vaak_win32::context::Win32ContextDetector as PlatformContextDetector;
+    pub use vaak_win32::hotkey::wait_modifiers_released;
     pub use vaak_win32::hotkey::Win32HotkeyProvider as PlatformHotkeyProvider;
     pub use vaak_win32::ipc_server::{run_ipc_server, IpcCommand, IpcServerHandles};
     pub use vaak_win32::memory::{gpu_bytes_by_process, processes_mb, system_mb};
@@ -49,6 +50,7 @@ mod sys {
         LinuxClipboardInjector as PlatformClipboardInjector,
     };
     pub use vaak_linux::context::LinuxContextDetector as PlatformContextDetector;
+    pub use vaak_linux::hotkey::wait_modifiers_released;
     pub use vaak_linux::hotkey::LinuxHotkeyProvider as PlatformHotkeyProvider;
     pub use vaak_linux::ipc_server::{run_ipc_server, IpcCommand, IpcServerHandles};
     pub use vaak_linux::memory::{gpu_bytes_by_process, processes_mb, system_mb};
@@ -632,7 +634,7 @@ async fn run_daemon(
     use vaak_core::ipc::{DaemonStatus, IpcMessage, IpcRequest};
     use vaak_core::ports::{
         AudioCapture, ContextDetector, HotkeyEvent, HotkeyProvider, HudState, InjectOutcome,
-        TargetContext,
+        RecordIntent, TargetContext,
     };
     use vaak_hud_rune::TrayAction;
     use sys::{
@@ -776,6 +778,7 @@ async fn run_daemon(
     )?;
     let mut active_ctx = TargetContext::default();
     let mut active_structured = false;
+    let mut active_intent = RecordIntent::Dictate;
     let mut is_recording = false;
     let mut sidecars_sleeping = false;
     let mut rec_started = Instant::now();
@@ -1518,9 +1521,7 @@ async fn run_daemon(
             }
             Some(ev) = ev_rx.recv() => {
                 match ev {
-                    HotkeyEvent::StartRecording {
-                        structured_override,
-                    } => {
+                    HotkeyEvent::StartRecording { intent } => {
                         if is_recording {
                             continue;
                         }
@@ -1542,7 +1543,8 @@ async fn run_daemon(
                             .and_then(|res| res.ok())
                             .flatten();
                         }
-                        active_structured = structured_override;
+                        active_intent = intent;
+                        active_structured = intent == RecordIntent::Structured;
                         let mode = resolve_mode(
                             &modes,
                             &cfg.general.default_mode,
@@ -1557,9 +1559,14 @@ async fn run_daemon(
                         let badge = matched_plug
                             .map(|p| p.label.clone())
                             .unwrap_or_else(|| format_target_badge(&active_ctx));
-                        let mode_label = mode
-                            .map(|m| m.label.clone())
-                            .unwrap_or_else(|| "DEFAULT".to_string());
+                        // On the command key (Ctrl + Right Alt) the words are matched against
+                        // voice commands and never typed, whatever mode the window resolves to.
+                        let mode_label = if intent == RecordIntent::Command {
+                            "COMMAND".to_string()
+                        } else {
+                            mode.map(|m| m.label.clone())
+                                .unwrap_or_else(|| "DEFAULT".to_string())
+                        };
                         let cloud_active = mode.map(|m| cfg.is_cloud_active(m)).unwrap_or(false);
 
                         println!(
@@ -1691,9 +1698,15 @@ async fn run_daemon(
                             format_target_badge(&active_ctx)
                         };
                         let cloud_active = cfg.is_cloud_active(mode);
+                        let is_command = active_intent == RecordIntent::Command;
+                        let mode_badge = if is_command {
+                            "COMMAND".to_string()
+                        } else {
+                            mode.label.clone()
+                        };
                         hud.set_state(HudState::Processing {
                             target_badge: badge.clone(),
-                            mode_badge: mode.label.clone(),
+                            mode_badge: mode_badge.clone(),
                             cloud_active,
                         });
 
@@ -1748,7 +1761,7 @@ async fn run_daemon(
                                     }
                                     hud.set_state(HudState::Processing {
                                         target_badge: badge.clone(),
-                                        mode_badge: mode.label.clone(),
+                                        mode_badge: mode_badge.clone(),
                                         cloud_active,
                                     });
                                 }
@@ -1791,7 +1804,28 @@ async fn run_daemon(
                         }
 
                         // Contextual plugin fast-path (runs at 0 ms right after Tier 0, before LLM).
-                        let mut plugin_plan = plugins.match_intent(&tier0_text, &active_ctx);
+                        let mut plugin_plan = if is_command {
+                            plugins.match_command(&tier0_text, &active_ctx)
+                        } else {
+                            plugins.match_intent(&tier0_text, &active_ctx)
+                        };
+
+                        // Why a command-key utterance ran nothing; shown on the pill and in History.
+                        let mut command_miss: &'static str = "No command matched";
+                        // The command chord leaves Ctrl held for a moment after Right Alt is
+                        // released. Wait for it (and Shift) before any keystroke is sent, or `k`
+                        // would arrive as Ctrl+K and the selection copy as Ctrl+Shift+C.
+                        if is_command && plugin_plan.is_some() {
+                            let released = tokio::task::spawn_blocking(|| {
+                                sys::wait_modifiers_released(Duration::from_millis(1200))
+                            })
+                            .await
+                            .unwrap_or(false);
+                            if !released {
+                                plugin_plan = None;
+                                command_miss = "Release Ctrl first — command not run";
+                            }
+                        }
 
                         // An AI action only applies if there's something to act on. With nothing
                         // selected (or clean-up off for an action that doesn't read the selection),
@@ -1816,7 +1850,12 @@ async fn run_daemon(
                                 {
                                     SelectionCapture::Text(s) => selection = s,
                                     SelectionCapture::NothingSelected => {
-                                        println!("[EDIT] no text selected — pasting as dictation.");
+                                        if is_command {
+                                            println!("[EDIT] no text selected.");
+                                            command_miss = "Nothing selected";
+                                        } else {
+                                            println!("[EDIT] no text selected — pasting as dictation.");
+                                        }
                                         plugin_plan = None;
                                     }
                                     SelectionCapture::WindowChanged => {
@@ -1861,9 +1900,45 @@ async fn run_daemon(
                                     }
                                 }
                             } else if !llm_on {
-                                println!("[EDIT] Clean-up LLM is off — pasting as dictation.");
+                                if is_command {
+                                    println!("[EDIT] Clean-up LLM is off.");
+                                    command_miss = "Turn on Clean-up in Models first";
+                                } else {
+                                    println!("[EDIT] Clean-up LLM is off — pasting as dictation.");
+                                }
                                 plugin_plan = None;
                             }
+                        }
+
+                        // The command key never types. If nothing ran, say why and stop here;
+                        // the clipboard is left alone and History keeps the words.
+                        if is_command && plugin_plan.is_none() {
+                            println!("[CMD]  {command_miss}; nothing typed\n       -> {tier0_text}");
+                            hud.set_state(HudState::Warning {
+                                message: command_miss.to_string(),
+                            });
+                            hide_hud_after(&hud, 2400);
+                            let total_ms = t_all.elapsed().as_millis() as u64;
+                            let (app, kind) = friendly_app_name(&active_ctx);
+                            let _ = history.push(
+                                DictationRecord {
+                                    id: new_record_id(),
+                                    at: now_iso_utc(),
+                                    app,
+                                    detail: None,
+                                    kind,
+                                    mode: mode.id.clone(),
+                                    text: tier0_text.clone(),
+                                    words: tier0_text.split_whitespace().count(),
+                                    outcome: "failed".to_string(),
+                                    method: "command".to_string(),
+                                    note: Some(format!("{command_miss} — nothing typed")),
+                                    audio_ms: Some(audio_ms),
+                                    total_ms,
+                                },
+                                Some(&wav),
+                            );
+                            continue;
                         }
 
                         if let Some(plan) = plugin_plan {

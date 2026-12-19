@@ -44,10 +44,35 @@ impl Default for TargetContext {
     }
 }
 
+/// What the user asked for with the keys held when Right Alt went down.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RecordIntent {
+    /// Right Alt alone: dictation (which may still match a safe voice command).
+    #[default]
+    Dictate,
+    /// Shift + Right Alt: the Structured Prompt mode.
+    Structured,
+    /// Ctrl + Right Alt: a voice command. The words are never typed.
+    Command,
+}
+
+impl RecordIntent {
+    /// Ctrl wins over Shift, so Ctrl + Shift + Right Alt is still a command.
+    pub fn from_modifiers(ctrl: bool, shift: bool) -> Self {
+        if ctrl {
+            Self::Command
+        } else if shift {
+            Self::Structured
+        } else {
+            Self::Dictate
+        }
+    }
+}
+
 /// Semantic hotkey events emitted by the OS hotkey adapter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HotkeyEvent {
-    StartRecording { structured_override: bool },
+    StartRecording { intent: RecordIntent },
     StopRecording,
     Cancel,
 }

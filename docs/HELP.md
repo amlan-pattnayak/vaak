@@ -121,7 +121,7 @@ vaak ships with **8 declarative TOML plugin packs** in `%APPDATA%\vaak\plugins\`
 
 > **The command key (`Ctrl + Right Alt`):** Hold `Ctrl` first, then `Right Alt`, and say the command. This key accepts every form of a command, one word or more, in the app the command belongs to (a YouTube command still needs YouTube in front; the global ones work anywhere). If no command matches, nothing is typed or copied; the words are kept in History (if History is on). A command that matches may still type its own text (a search command types the search words), and if you switch windows before it runs, that text is copied to the clipboard instead, as with dictation. vaak waits for you to let go of `Ctrl` before it sends any keys, and gives up if it is still held after about a second. To cancel a command, press `Esc` while still holding `Right Alt`; letting go of `Right Alt` ends the recording and runs the command. On Linux, `Ctrl + Right Alt` also reaches the app in front, and `Esc` with both held may trigger a desktop shortcut (`Ctrl + Alt + Esc`), so let go of `Ctrl` first, then press `Esc`.
 >
-> **Which commands work on plain `Right Alt`:** only those of two or more words, such as *"search google rust async"*, *"pause video"* or *"make this formal"*. One-word commands (*"google …"*, *"pause"*, *"search …"*, *"reply"*) need the command key: on plain `Right Alt` they are typed as ordinary dictation, so a sentence that happens to start with "Google" or "Play" is never mistaken for a command. A command whose every form is one word (Gmail's *"reply"*, Spotify's *"pause"* / *"play"* / *"resume"*) therefore works on the command key only.
+> **Which commands work on plain `Right Alt`:** only those of two or more words, such as *"search google rust async"*, *"pause video"* or *"make this formal"*. One-word commands (*"google …"*, *"pause"*, *"search …"*, *"reply"*) need the command key: on plain `Right Alt` they are typed as ordinary dictation, so a sentence that happens to start with "Google" or "Play" is never mistaken for a command. Every built-in command has at least one form of two or more words. Packs installed before this version keep their old files, so there Gmail's *"reply"* and Spotify's *"pause"* / *"play"* / *"resume"* have only one-word forms and work on the command key only, until you add a longer trigger to the pack file or delete it so vaak writes the new one.
 >
 > **When two commands could match:** the one with the longer name wins, whichever pack it is in. Inside Gmail, *"search google rust async"* opens a Google search, *"search mail invoices"* searches your mail, and (on the command key) plain *"search invoices"* searches your mail too. This is the same on both keys.
 >
@@ -158,7 +158,7 @@ vaak ships with **8 declarative TOML plugin packs** in `%APPDATA%\vaak\plugins\`
 ### Gmail (`gmail.toml`)
 - `"search mail <query>"` / `"search <query>"` / `"find mail <query>"`: Searches mail (`/`).
 - `"compose <text>"` / `"new email <text>"`: Starts a new email (`c`).
-- `"reply <text>"`: Starts a reply (`r`).
+- `"reply <text>"` / `"reply with <text>"` / `"reply to this <text>"`: Starts a reply (`r`).
 
 ### Slack & Discord (`slack-discord.toml`)
 - `"jump to <channel/person>"` / `"switch to <name>"` / `"dm <name>"` / `"open channel <name>"`: Opens Quick Switcher (`Ctrl+K`).
@@ -171,7 +171,7 @@ vaak ships with **8 declarative TOML plugin packs** in `%APPDATA%\vaak\plugins\`
 
 ### Spotify (`spotify.toml`)
 - `"search <query>"` / `"find song <query>"` / `"play track <query>"`: Opens Spotify Search (`Ctrl+K`).
-- `"pause"` / `"play"` / `"resume"`: Toggles playback (`Space`).
+- `"pause"` / `"play"` / `"resume"` / `"pause song"` / `"resume song"` / `"pause spotify"` / `"resume spotify"` / `"play spotify"`: Toggles playback (`Space`).
 
 ---
 

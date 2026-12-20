@@ -39,7 +39,7 @@ steps = [
 [[actions]]
 id = "reply"
 label = "Reply"
-triggers = ["reply"]
+triggers = ["reply", "reply with", "reply to this"]
 safety = "mutating"
 allow_in_editable = false
 require_payload = false

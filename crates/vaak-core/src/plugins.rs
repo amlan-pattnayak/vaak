@@ -1083,6 +1083,32 @@ steps = [{ kind = "send_keys", keys = "s" }]
     }
 
     #[test]
+    fn every_built_in_action_has_a_trigger_for_the_dictation_key() {
+        // The dictation key only matches triggers of two or more words, so an action whose
+        // every trigger is one word would be reachable from the command key alone.
+        for (name, raw) in DEFAULT_PLUGINS {
+            let spec: PluginSpec = toml::from_str(raw).expect("valid default pack");
+            for action in &spec.actions {
+                assert!(
+                    action.triggers.iter().any(|t| trigger_words(t).len() > 1),
+                    "{name}: action {:?} has only one-word triggers",
+                    action.id
+                );
+            }
+        }
+
+        let reg = default_registry();
+        let gmail = app_ctx("chrome.exe", "Inbox (3) - Gmail - Google Chrome");
+        let reply = reg
+            .match_intent("Reply with thanks, got it.", &gmail)
+            .expect("reply with in Gmail");
+        assert_eq!((reply.action_id.as_str(), reply.payload.as_str()), ("reply", "thanks, got it"));
+        let spotify = app_ctx("Spotify.exe", "Spotify Premium");
+        let pause = reg.match_intent("Pause song.", &spotify).expect("pause song in Spotify");
+        assert_eq!((pause.plugin_id.as_str(), pause.action_id.as_str()), ("spotify", "play_pause"));
+    }
+
+    #[test]
     fn equal_triggers_keep_pack_order() {
         let pack = |id: &str| -> PluginSpec {
             toml::from_str(&format!(

@@ -123,6 +123,8 @@ vaak ships with **8 declarative TOML plugin packs** in `%APPDATA%\vaak\plugins\`
 >
 > **Which commands work on plain `Right Alt`:** only those of two or more words, such as *"search google rust async"*, *"pause video"* or *"make this formal"*. One-word commands (*"google …"*, *"pause"*, *"search …"*, *"reply"*) need the command key: on plain `Right Alt` they are typed as ordinary dictation, so a sentence that happens to start with "Google" or "Play" is never mistaken for a command. A command whose every form is one word (Gmail's *"reply"*, Spotify's *"pause"* / *"play"* / *"resume"*) therefore works on the command key only.
 >
+> **When two commands could match:** the one with the longer name wins, whichever pack it is in. Inside Gmail, *"search google rust async"* opens a Google search, *"search mail invoices"* searches your mail, and (on the command key) plain *"search invoices"* searches your mail too. This is the same on both keys.
+>
 > **Focus safety:** Single-key shortcuts (like YouTube's `k` or `/`) automatically stand down whenever your cursor is inside a text box (such as a comment or search field), so normal dictation always works safely.
 >
 > On Linux this relies on the desktop's accessibility service (AT-SPI), and only works when vaak can identify the active window and the app publishes accessibility information. Many apps publish it only when accessibility is switched on for the desktop or for that app (Chrome, other Chromium browsers and Electron apps such as VS Code, Slack and Discord usually need this). Where it is missing, vaak cannot tell that you are in a text box and single-key shortcuts still fire.

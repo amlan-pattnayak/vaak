@@ -10,6 +10,8 @@ All notable changes to **vaak** are documented here.
 ### Changed
 - **Plain `Right Alt` now runs only voice commands of two or more words** (*"search google …"*, *"pause video"*, *"make this formal"*). One-word commands (*"google …"*, *"pause"*, *"search …"*, *"reply"*) are typed as ordinary dictation there and need the command key (`Ctrl + Right Alt`). This stops sentences that begin with a trigger word from being taken as commands. Before, one-word commands ran on plain `Right Alt` everywhere except global ones in terminals.
 
+- **The longest matching voice command now wins across all packs**, not only inside one pack. Inside Gmail, GitHub, Slack or YouTube, *"search google …"* on the command key now opens a Google search, as it already did on plain `Right Alt`; before, the app's own one-word *"search"* took it and searched for "google …" inside the app. The app's own commands (*"search mail …"*, plain *"search …"*) are unchanged.
+
 ### Fixed
 - **Linux:** plugin templates are now expanded. `open_url` expands `{{query}}` and `{{payload}}`; `paste_template` expands `{{payload}}`, `{{date}}`, `{{time}}` and `{{clipboard}}`. Any other placeholder is left as written.
 - **Linux:** `focus_editable` is detected through AT-SPI where the app publishes accessibility data, instead of always being false.

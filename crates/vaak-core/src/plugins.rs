@@ -509,15 +509,13 @@ impl PluginRegistry {
     ) -> Option<ExecutionPlan> {
         let terminal = may_be_terminal(ctx);
 
+        // Every eligible (pack, action, trigger) for this window, from every pack that
+        // matches it.
+        let mut candidates: Vec<(&PluginSpec, &PluginAction, &str)> = Vec::new();
         for plugin in &self.plugins {
             if !plugin.enabled || !context_matches(&plugin.matcher, ctx) {
                 continue;
             }
-            // Rank every eligible (action, trigger) pair in this pack by longest prefix
-            // first (most words, then most letters), keeping action declaration order on ties.
-            // That ensures multi-word triggers like GitHub's "find file" always beat shorter
-            // triggers on an earlier action like "find".
-            let mut candidates: Vec<(&PluginAction, &str)> = Vec::new();
             for action in &plugin.actions {
                 if ctx.focus_editable && !action.allow_in_editable {
                     continue;
@@ -540,44 +538,53 @@ impl PluginRegistry {
                     // two words and "pause !" is one.
                     .filter(|t| explicit_command || trigger_words(t).len() > 1)
                 {
-                    candidates.push((action, trigger));
+                    candidates.push((plugin, action, trigger));
                 }
             }
-            candidates.sort_by_cached_key(|(_, t)| {
-                let words = trigger_words(t);
-                let letters: usize = words.iter().map(String::len).sum();
-                std::cmp::Reverse((words.len(), letters))
-            });
+        }
 
-            for (action, trigger) in candidates {
-                if let Some(rest) = strip_trigger_prefix(trimmed, trigger, allow_alias) {
-                    let mut payload = rest.trim().to_string();
-                    if action.strip_trailing_punctuation {
-                        payload = payload
-                            .trim_end_matches(|c: char| {
-                                matches!(c, '.' | ',' | '?' | '!' | ';' | ':' | '…')
-                            })
-                            .trim()
-                            .to_string();
-                    }
-                    if action.require_payload && payload.is_empty() {
-                        continue;
-                    }
+        // Rank them all together, longest trigger first (most words, then most letters). The
+        // sort is stable, so equal triggers keep pack order (app packs before the `zz-`
+        // global ones) and then action order.
+        //
+        // Ranking across packs, not inside each pack in turn, is what makes the two keys
+        // agree: in Gmail, "search google rust" is the global "search google" on both keys,
+        // not Gmail's shorter "search" on the command key and the global one on the
+        // dictation key. It also keeps GitHub's "find file" ahead of its own "find".
+        candidates.sort_by_cached_key(|(_, _, t)| {
+            let words = trigger_words(t);
+            let letters: usize = words.iter().map(String::len).sum();
+            std::cmp::Reverse((words.len(), letters))
+        });
 
-                    let effective_auto_submit = action.auto_submit
-                        && (action.safety == ActionSafety::ReadOnly
-                            || action.allow_mutating_auto_submit);
-
-                    return Some(ExecutionPlan {
-                        plugin_id: plugin.id.clone(),
-                        plugin_label: plugin.label.clone(),
-                        action_id: action.id.clone(),
-                        action_label: action.label.clone(),
-                        payload,
-                        effective_auto_submit,
-                        steps: action.steps.clone(),
-                    });
+        for (plugin, action, trigger) in candidates {
+            if let Some(rest) = strip_trigger_prefix(trimmed, trigger, allow_alias) {
+                let mut payload = rest.trim().to_string();
+                if action.strip_trailing_punctuation {
+                    payload = payload
+                        .trim_end_matches(|c: char| {
+                            matches!(c, '.' | ',' | '?' | '!' | ';' | ':' | '…')
+                        })
+                        .trim()
+                        .to_string();
                 }
+                if action.require_payload && payload.is_empty() {
+                    continue;
+                }
+
+                let effective_auto_submit = action.auto_submit
+                    && (action.safety == ActionSafety::ReadOnly
+                        || action.allow_mutating_auto_submit);
+
+                return Some(ExecutionPlan {
+                    plugin_id: plugin.id.clone(),
+                    plugin_label: plugin.label.clone(),
+                    action_id: action.id.clone(),
+                    action_label: action.label.clone(),
+                    payload,
+                    effective_auto_submit,
+                    steps: action.steps.clone(),
+                });
             }
         }
 
@@ -1013,6 +1020,92 @@ steps = [{ kind = "send_keys", keys = "s" }]
             reg.match_command("Stop.", &notepad).expect("stop on the command key").action_id,
             "padded"
         );
+    }
+
+    fn app_ctx(process: &str, title: &str) -> TargetContext {
+        TargetContext {
+            kind: TargetKind::WindowsNative,
+            process_name: process.into(),
+            window_title: title.into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn the_longest_trigger_wins_across_packs_on_both_keys() {
+        let reg = default_registry();
+        // "search google …" names Google, whichever app is in front and whichever key is
+        // held. Before, the command key gave the app pack's one-word "search" instead.
+        for ctx in [
+            app_ctx("chrome.exe", "Inbox (3) - Gmail - Google Chrome"),
+            app_ctx("chrome.exe", "amlan-pattnayak/vaak - GitHub - Google Chrome"),
+            yt_ctx(false),
+            app_ctx("slack.exe", "general - Slack"),
+            notepad_ctx(false),
+        ] {
+            let title = ctx.window_title.clone();
+            let dictated = reg
+                .match_intent("Search Google rust async.", &ctx)
+                .unwrap_or_else(|| panic!("dictation key in {title:?}"));
+            let commanded = reg
+                .match_command("Search Google rust async.", &ctx)
+                .unwrap_or_else(|| panic!("command key in {title:?}"));
+            for plan in [&dictated, &commanded] {
+                assert_eq!(
+                    (plan.plugin_id.as_str(), plan.action_id.as_str(), plan.payload.as_str()),
+                    ("zz-global", "open_google", "rust async"),
+                    "{title:?}"
+                );
+            }
+        }
+
+        // "search youtube …" on YouTube is the global launcher on both keys too.
+        for plan in [
+            reg.match_intent("search youtube lofi", &yt_ctx(false)),
+            reg.match_command("search youtube lofi", &yt_ctx(false)),
+        ] {
+            let plan = plan.expect("search youtube on YouTube");
+            assert_eq!((plan.action_id.as_str(), plan.payload.as_str()), ("open_youtube", "lofi"));
+        }
+
+        // The app pack still wins when its trigger is the longer or the only match.
+        let gmail = app_ctx("chrome.exe", "Inbox (3) - Gmail - Google Chrome");
+        let mail = reg
+            .match_command("search mail invoices from March", &gmail)
+            .expect("search mail in Gmail");
+        assert_eq!((mail.plugin_id.as_str(), mail.action_id.as_str()), ("gmail", "search_mail"));
+        let plain = reg
+            .match_command("search invoices from March", &gmail)
+            .expect("search in Gmail");
+        assert_eq!((plain.plugin_id.as_str(), plain.payload.as_str()), ("gmail", "invoices from March"));
+        let yt = reg.match_command("search rust", &yt_ctx(false)).expect("search on YouTube");
+        assert_eq!(yt.plugin_id, "youtube");
+    }
+
+    #[test]
+    fn equal_triggers_keep_pack_order() {
+        let pack = |id: &str| -> PluginSpec {
+            toml::from_str(&format!(
+                r#"
+id = "{id}"
+label = "{id}"
+[[actions]]
+id = "note"
+label = "Note"
+triggers = ["take note"]
+require_payload = true
+allow_in_editable = true
+steps = [{{ kind = "paste_payload" }}]
+"#
+            ))
+            .expect("valid spec")
+        };
+        // Loaded out of order; the registry sorts packs by id.
+        let reg = PluginRegistry::from_specs(vec![pack("zz-late"), pack("early")]);
+        let plan = reg
+            .match_intent("take note buy milk", &notepad_ctx(true))
+            .expect("take note");
+        assert_eq!(plan.plugin_id, "early");
     }
 
     #[test]

@@ -78,7 +78,7 @@ const RIGHT_ALT: Key = { code: "AltRight", label: "Right Alt" };
 /**
  * The keys vaak listens for. They are fixed in vaak's keyboard hook (`crates/vaak-win32/src/hotkey.rs`): Right Alt
  * dictates, either Shift held as Right Alt goes down makes it structured, either Ctrl held as Right Alt goes down makes
- * it a voice command (matched against the packs, never typed), Esc cancels while listening. vaak reads only
+ * it a voice command (matched against the packs, never typed as dictation), Esc cancels while listening. vaak reads only
  * `double_tap_ms` from config.toml, so the bridge reports these and never the config's hotkey keys.
  */
 export const HOTKEYS: Pick<InputSettings, HotkeyName> = {

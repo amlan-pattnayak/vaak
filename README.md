@@ -81,7 +81,7 @@ Or download **`vaak-linux-x64.tar.gz`** from [GitHub Releases](https://github.co
 | Hold **`Right Alt`** | Push-to-talk dictation |
 | Double-tap **`Right Alt`** | Hands-free dictation (tap `Right Alt` again to stop) |
 | Hold **`Right Alt + Shift`** | Structured prompt mode (turns spoken thoughts into a clean AI prompt) |
-| Hold **`Ctrl`**, then **`Right Alt`** | Voice command (runs a voice action; the words are never typed) |
+| Hold **`Ctrl`**, then **`Right Alt`** | Voice command (runs a voice action; nothing is typed unless a command matches) |
 | Press **`Esc`** | Cancel the current recording without pasting |
 | **`Ctrl + K`** (in Settings) | Quick Jump to any page or setting |
 

@@ -15,7 +15,7 @@ show_mode = true
 
 [hotkeys]
 # Not configurable yet: the daemon hard-codes Right Alt (dictate), either
-# Shift (structured), either Ctrl (voice command, never typed) and Esc
+# Shift (structured), either Ctrl (voice command, never typed as dictation) and Esc
 # (cancel) in vaak-win32/src/hotkey.rs and vaak-linux/src/hotkey.rs, and
 # ignores primary, structured_modifier and cancel_key.
 primary = "RightAlt"

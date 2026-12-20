@@ -126,6 +126,13 @@ impl HotkeyStateMachine {
                 return None;
             }
             self.press_started = Some(now);
+            // The intent is fixed by the modifiers held at this moment.
+            let intent = RecordIntent::from_modifiers(self.ctrl_down, self.shift_down);
+            // A command is hold-to-run only: letting go of Right Alt always ends it, so a
+            // second tap inside the double-tap window never makes it hands-free.
+            if intent == RecordIntent::Command {
+                self.last_quick_tap = None;
+            }
             let is_double_tap = self
                 .last_quick_tap
                 .map(|t| now.saturating_duration_since(t) <= Duration::from_millis(double_tap_ms))
@@ -136,10 +143,7 @@ impl HotkeyStateMachine {
             }
             if !self.recording {
                 self.recording = true;
-                // The intent is fixed by the modifiers held at this moment.
-                return Some(HotkeyEvent::StartRecording {
-                    intent: RecordIntent::from_modifiers(self.ctrl_down, self.shift_down),
-                });
+                return Some(HotkeyEvent::StartRecording { intent });
             }
             None
         } else {
@@ -510,6 +514,28 @@ mod tests {
             Some(HotkeyEvent::StartRecording {
                 intent: RecordIntent::Dictate
             })
+        );
+    }
+
+    #[test]
+    fn a_command_inside_the_double_tap_window_is_never_hands_free() {
+        let mut sm = HotkeyStateMachine::new();
+        let t0 = Instant::now();
+        // A quick plain tap...
+        sm.on_right_alt(true, t0, 350, false, false);
+        sm.on_right_alt(false, t0 + Duration::from_millis(80), 350, false, false);
+        // ...then the command chord inside the double-tap window.
+        sm.on_ctrl(true);
+        assert_eq!(
+            sm.on_right_alt(true, t0 + Duration::from_millis(200), 350, false, false),
+            Some(HotkeyEvent::StartRecording {
+                intent: RecordIntent::Command
+            })
+        );
+        // Releasing Right Alt ends the command; it did not become hands-free.
+        assert_eq!(
+            sm.on_right_alt(false, t0 + Duration::from_millis(900), 350, false, false),
+            Some(HotkeyEvent::StopRecording)
         );
     }
 

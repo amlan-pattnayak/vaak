@@ -369,6 +369,8 @@ impl HotkeyProvider for Win32HotkeyProvider {
                 };
 
                 if capture_mode.load(Ordering::Relaxed) {
+                    // The key recorder now owns the keyboard; Esc must reach it and the desktop.
+                    ESC_SWALLOW.store(false, Ordering::Relaxed);
                     if let Some(captured) = vk_to_captured(ev.vk, ev.is_extended, ev.is_down) {
                         let _ = key_tx.send(captured);
                     }
@@ -428,14 +430,20 @@ impl HotkeyProvider for Win32HotkeyProvider {
                     }
 
                     let now = Instant::now();
+                    // The intent is fixed by the modifiers held as Right Alt went down.
+                    let intent = RecordIntent::from_modifiers(ev.ctrl, ev.shift);
+                    // A command is hold-to-run only: letting go of Right Alt always ends it,
+                    // so a second tap inside the double-tap window never makes it hands-free.
+                    if intent == RecordIntent::Command {
+                        last_quick_tap = None;
+                    }
                     if let Some(prev) = last_quick_tap {
                         if now.duration_since(prev) <= double_tap_window {
                             hands_free = true;
                             recording_active.store(true, Ordering::Relaxed);
                             last_quick_tap = None;
                             press_started = None;
-                            let intent = RecordIntent::from_modifiers(ev.ctrl, ev.shift);
-                            ESC_SWALLOW.store(intent == RecordIntent::Command, Ordering::Relaxed);
+                            ESC_SWALLOW.store(false, Ordering::Relaxed);
                             let _ = out_tx.send(HotkeyEvent::StartRecording { intent });
                             continue;
                         }
@@ -443,8 +451,6 @@ impl HotkeyProvider for Win32HotkeyProvider {
 
                     press_started = Some(now);
                     recording_active.store(true, Ordering::Relaxed);
-                    // The intent is fixed by the modifiers held as Right Alt went down.
-                    let intent = RecordIntent::from_modifiers(ev.ctrl, ev.shift);
                     ESC_SWALLOW.store(intent == RecordIntent::Command, Ordering::Relaxed);
                     let _ = out_tx.send(HotkeyEvent::StartRecording { intent });
                 } else if !ev.is_down && right_alt_down {

@@ -209,7 +209,7 @@ export function Help({
                 <span className="ref-tile-title">Voice command</span>
                 <KeyChips keys={HOTKEYS.command.keys} />
               </div>
-              <span className="ref-tile-sub">Hold Ctrl first. Runs “pause” or “google …”; the words are never typed.</span>
+              <span className="ref-tile-sub">Hold Ctrl first. Runs “pause” or “google …”. Nothing is typed unless a command matches.</span>
             </div>
             <div className="ref-tile">
               <div className="ref-tile-top">

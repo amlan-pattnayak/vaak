@@ -52,7 +52,8 @@ pub enum RecordIntent {
     Dictate,
     /// Shift + Right Alt: the Structured Prompt mode.
     Structured,
-    /// Ctrl + Right Alt: a voice command. The words are never typed.
+    /// Ctrl + Right Alt: a voice command. The words are never pasted as dictation; a matched
+    /// action may still type its own payload.
     Command,
 }
 

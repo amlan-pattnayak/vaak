@@ -50,7 +50,7 @@ export function Input() {
             </Select>
           } />
         <Row icon={Sparkles} title="Structured dictation" sub="Turns rambling into a goal and a list, for coding agents." control={hotkey("structured")} />
-        <Row icon={Zap} title="Voice command" sub="Hold Ctrl first. Runs a command such as “pause” or “google …”; the words are never typed." control={hotkey("command")} />
+        <Row icon={Zap} title="Voice command" sub="Hold Ctrl first. Runs a command such as “pause” or “google …”. Nothing is typed unless a command matches." control={hotkey("command")} />
         <Row icon={CircleX} title="Cancel" sub="Stops listening and throws the recording away." control={hotkey("cancel")} />
       </Group>
 

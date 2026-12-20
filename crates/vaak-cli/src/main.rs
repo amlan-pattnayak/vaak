@@ -1560,7 +1560,7 @@ async fn run_daemon(
                             .map(|p| p.label.clone())
                             .unwrap_or_else(|| format_target_badge(&active_ctx));
                         // On the command key (Ctrl + Right Alt) the words are matched against
-                        // voice commands and never typed, whatever mode the window resolves to.
+                        // voice commands and never pasted as dictation, whatever mode the window resolves to.
                         let mode_label = if intent == RecordIntent::Command {
                             "COMMAND".to_string()
                         } else {

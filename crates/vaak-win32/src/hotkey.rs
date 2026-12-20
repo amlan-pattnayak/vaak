@@ -35,10 +35,21 @@ struct RawKey {
     vk: u16,
     is_down: bool,
     is_extended: bool,
-    /// The Left Ctrl that Windows generates alongside Right Alt on AltGr layouts. It is not a
-    /// key the user pressed, so it must not count as "Ctrl held" for the command chord.
-    altgr_ctrl: bool,
+    /// Whether a real Ctrl / Shift was physically held when this key entered the hook. Read
+    /// there, not later on the state-machine thread, so the answer belongs to this key press
+    /// even if the modifier is released before the thread gets to it. Only used for Right Alt.
+    ctrl: bool,
+    shift: bool,
 }
+
+/// True between the key-down and key-up of the Left Ctrl that Windows generates alongside Right
+/// Alt on AltGr layouts. It is not a key the user pressed. Only touched on the hook thread.
+#[cfg(windows)]
+static ALTGR_CTRL_DOWN: AtomicBool = AtomicBool::new(false);
+/// Whether the real Left Ctrl was held just before that generated Ctrl arrived. While the
+/// generated one is down the OS reports Left Ctrl as held, so this is the only honest reading.
+#[cfg(windows)]
+static LCTRL_BEFORE_ALTGR: AtomicBool = AtomicBool::new(false);
 
 /// Scan-code bit that marks the Left Ctrl Windows generates for AltGr (a real Left Ctrl is 0x1D,
 /// the generated one 0x21D).
@@ -153,28 +164,58 @@ unsafe extern "system" fn low_level_kb_proc(
             if !is_injected {
                 let is_extended = (kb.flags.0 & LLKHF_EXTENDED.0) != 0;
                 let vk = kb.vkCode as u16;
+                // Inside this callback the OS key state does not yet include the key being
+                // delivered, so these reads describe the moment just before it.
+                if vk == VK_LCONTROL.0 && (kb.scanCode & ALTGR_CTRL_SCAN_BIT) != 0 {
+                    if !is_down {
+                        ALTGR_CTRL_DOWN.store(false, Ordering::Relaxed);
+                    } else if !ALTGR_CTRL_DOWN.swap(true, Ordering::Relaxed) {
+                        // First key-down, not an auto-repeat: Left Ctrl still reads as the user
+                        // left it.
+                        LCTRL_BEFORE_ALTGR.store(
+                            GetAsyncKeyState(VK_LCONTROL.0 as i32) < 0,
+                            Ordering::Relaxed,
+                        );
+                    }
+                }
+                let (ctrl, shift) = if vk == VK_RMENU.0 && is_extended && is_down {
+                    let left_ctrl = if ALTGR_CTRL_DOWN.load(Ordering::Relaxed) {
+                        LCTRL_BEFORE_ALTGR.load(Ordering::Relaxed)
+                    } else {
+                        GetAsyncKeyState(VK_LCONTROL.0 as i32) < 0
+                    };
+                    (
+                        left_ctrl || GetAsyncKeyState(VK_RCONTROL.0 as i32) < 0,
+                        GetAsyncKeyState(VK_SHIFT.0 as i32) < 0,
+                    )
+                } else {
+                    (false, false)
+                };
+                // Decided before the key is handed to the state machine: its cancel clears
+                // `ESC_SWALLOW`, and must not be able to do so ahead of this read. The latch
+                // keeps the whole press swallowed, auto-repeats and key-up included.
+                let swallow_esc = vk == VK_ESCAPE.0
+                    && if is_down {
+                        let swallow = ESC_SWALLOW.load(Ordering::Relaxed)
+                            || ESC_PRESS_SWALLOWED.load(Ordering::Relaxed);
+                        if swallow {
+                            ESC_PRESS_SWALLOWED.store(true, Ordering::Relaxed);
+                        }
+                        swallow
+                    } else {
+                        ESC_PRESS_SWALLOWED.swap(false, Ordering::Relaxed)
+                    };
                 if let Some(tx) = RAW_KEY_TX.get() {
                     let _ = tx.try_send(RawKey {
                         vk,
                         is_down,
                         is_extended,
-                        altgr_ctrl: vk == VK_LCONTROL.0
-                            && (kb.scanCode & ALTGR_CTRL_SCAN_BIT) != 0,
+                        ctrl,
+                        shift,
                     });
                 }
-                if vk == VK_ESCAPE.0 {
-                    let swallow = if is_down {
-                        let s = ESC_SWALLOW.load(Ordering::Relaxed);
-                        if s {
-                            ESC_PRESS_SWALLOWED.store(true, Ordering::Relaxed);
-                        }
-                        s
-                    } else {
-                        ESC_PRESS_SWALLOWED.swap(false, Ordering::Relaxed)
-                    };
-                    if swallow {
-                        return LRESULT(1);
-                    }
+                if swallow_esc {
+                    return LRESULT(1);
                 }
                 // Swallow Right-Alt so Notepad/Chrome/Office never open Alt menu keytips ([F] [E] [V]),
                 // unless vaak is paused: then it passes through (AltGr for @ { € on intl layouts).
@@ -244,7 +285,8 @@ impl Win32HotkeyProvider {
                     vk: WAKE_VK,
                     is_down: false,
                     is_extended: false,
-                    altgr_ctrl: false,
+                    ctrl: false,
+                    shift: false,
                 });
             }
         }
@@ -288,23 +330,9 @@ impl HotkeyProvider for Win32HotkeyProvider {
         // and Ctrl (voice command) chords, and Escape cancel.
         thread::spawn(move || {
             let mut right_alt_down = false;
-            let mut shift_down = false;
-            let mut ctrl_down = false;
             let mut hands_free = false;
             let mut press_started: Option<Instant> = None;
             let mut last_quick_tap: Option<Instant> = None;
-
-            // The tracked Ctrl can go stale if its key-up was never seen (UAC, lock screen), and
-            // a stale "held" would make plain dictation a command that types nothing. So a
-            // command also needs Ctrl to be physically down right now. Being an AND, this
-            // cannot make the AltGr-generated Ctrl count.
-            let ctrl_held = |tracked: bool| -> bool {
-                tracked
-                    && unsafe {
-                        GetAsyncKeyState(VK_LCONTROL.0 as i32) < 0
-                            || GetAsyncKeyState(VK_RCONTROL.0 as i32) < 0
-                    }
-            };
 
             loop {
                 // Pausing cancels a recording in progress (hold or hands-free) and drops any
@@ -334,29 +362,11 @@ impl HotkeyProvider for Win32HotkeyProvider {
                                 ESC_SWALLOW.store(false, Ordering::Relaxed);
                                 let _ = out_tx.send(HotkeyEvent::Cancel);
                             }
-                            if shift_down && GetAsyncKeyState(VK_SHIFT.0 as i32) >= 0 {
-                                shift_down = false;
-                            }
-                            if ctrl_down && GetAsyncKeyState(VK_CONTROL.0 as i32) >= 0 {
-                                ctrl_down = false;
-                            }
                         }
                         continue;
                     }
                     Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
                 };
-
-                // Modifiers are tracked before anything below can skip the event. A command
-                // gesture releases Ctrl just after Right Alt, while the daemon is busy; losing
-                // that key-up would turn the next dictation into a command.
-                let is_shift = ev.vk == VK_LSHIFT.0 || ev.vk == VK_RSHIFT.0;
-                let is_ctrl =
-                    (ev.vk == VK_LCONTROL.0 || ev.vk == VK_RCONTROL.0) && !ev.altgr_ctrl;
-                if is_shift {
-                    shift_down = ev.is_down;
-                } else if is_ctrl {
-                    ctrl_down = ev.is_down;
-                }
 
                 if capture_mode.load(Ordering::Relaxed) {
                     if let Some(captured) = vk_to_captured(ev.vk, ev.is_extended, ev.is_down) {
@@ -370,8 +380,8 @@ impl HotkeyProvider for Win32HotkeyProvider {
                 }
 
                 if paused.load(Ordering::Relaxed) {
-                    // Act on nothing, but keep tracking the physical keys so the state is
-                    // right on unpause: no stuck Shift, no auto-repeat mistaken for a new press.
+                    // Act on nothing, but keep tracking the physical key so the state is
+                    // right on unpause: no auto-repeat mistaken for a new press.
                     if ev.vk == VK_RMENU.0 && ev.is_extended {
                         right_alt_down = ev.is_down;
                     }
@@ -386,10 +396,6 @@ impl HotkeyProvider for Win32HotkeyProvider {
                         press_started = None;
                         recording_active.store(hands_free, Ordering::Relaxed);
                     }
-                    continue;
-                }
-
-                if is_shift || is_ctrl {
                     continue;
                 }
 
@@ -428,7 +434,7 @@ impl HotkeyProvider for Win32HotkeyProvider {
                             recording_active.store(true, Ordering::Relaxed);
                             last_quick_tap = None;
                             press_started = None;
-                            let intent = RecordIntent::from_modifiers(ctrl_held(ctrl_down), shift_down);
+                            let intent = RecordIntent::from_modifiers(ev.ctrl, ev.shift);
                             ESC_SWALLOW.store(intent == RecordIntent::Command, Ordering::Relaxed);
                             let _ = out_tx.send(HotkeyEvent::StartRecording { intent });
                             continue;
@@ -437,8 +443,8 @@ impl HotkeyProvider for Win32HotkeyProvider {
 
                     press_started = Some(now);
                     recording_active.store(true, Ordering::Relaxed);
-                    // The intent is fixed by the modifiers held at this moment.
-                    let intent = RecordIntent::from_modifiers(ctrl_held(ctrl_down), shift_down);
+                    // The intent is fixed by the modifiers held as Right Alt went down.
+                    let intent = RecordIntent::from_modifiers(ev.ctrl, ev.shift);
                     ESC_SWALLOW.store(intent == RecordIntent::Command, Ordering::Relaxed);
                     let _ = out_tx.send(HotkeyEvent::StartRecording { intent });
                 } else if !ev.is_down && right_alt_down {

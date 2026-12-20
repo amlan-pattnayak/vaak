@@ -19,6 +19,25 @@ use vaak_core::ports::{CapturedKey, HotkeyEvent, HotkeyProvider, RecordIntent};
 static CTRL_HELD: AtomicBool = AtomicBool::new(false);
 static SHIFT_HELD: AtomicBool = AtomicBool::new(false);
 
+/// One flag per physical modifier key on the evdev path. `CTRL_HELD` / `SHIFT_HELD` are the OR
+/// of the two sides, so releasing one Ctrl while the other is still down does not read as
+/// "Ctrl released".
+#[cfg(target_os = "linux")]
+static LEFT_CTRL: AtomicBool = AtomicBool::new(false);
+#[cfg(target_os = "linux")]
+static RIGHT_CTRL: AtomicBool = AtomicBool::new(false);
+#[cfg(target_os = "linux")]
+static LEFT_SHIFT: AtomicBool = AtomicBool::new(false);
+#[cfg(target_os = "linux")]
+static RIGHT_SHIFT: AtomicBool = AtomicBool::new(false);
+
+/// Records one side of a modifier pair and returns whether either side is now held.
+#[cfg(target_os = "linux")]
+fn set_side(this: &AtomicBool, other: &AtomicBool, down: bool) -> bool {
+    this.store(down, Ordering::Relaxed);
+    down || other.load(Ordering::Relaxed)
+}
+
 /// Waits until neither Ctrl nor Shift is held, so a voice command's keystrokes are not turned
 /// into other shortcuts (`k` into Ctrl+K). Returns false if one is still down at the timeout.
 pub fn wait_modifiers_released(timeout: Duration) -> bool {
@@ -315,20 +334,31 @@ fn start_evdev_listeners(
                         let down = val == 1;
                         // Modifiers are tracked before anything can skip the event, so a
                         // release seen in capture mode is never lost.
-                        match code {
-                            KeyCode::KEY_LEFTSHIFT | KeyCode::KEY_RIGHTSHIFT => {
-                                SHIFT_HELD.store(down, Ordering::Relaxed);
-                                if let Ok(mut guard) = sm.lock() {
-                                    guard.on_shift(down);
-                                }
+                        let shift = match code {
+                            KeyCode::KEY_LEFTSHIFT => {
+                                Some(set_side(&LEFT_SHIFT, &RIGHT_SHIFT, down))
                             }
-                            KeyCode::KEY_LEFTCTRL | KeyCode::KEY_RIGHTCTRL => {
-                                CTRL_HELD.store(down, Ordering::Relaxed);
-                                if let Ok(mut guard) = sm.lock() {
-                                    guard.on_ctrl(down);
-                                }
+                            KeyCode::KEY_RIGHTSHIFT => {
+                                Some(set_side(&RIGHT_SHIFT, &LEFT_SHIFT, down))
                             }
-                            _ => {}
+                            _ => None,
+                        };
+                        let ctrl = match code {
+                            KeyCode::KEY_LEFTCTRL => Some(set_side(&LEFT_CTRL, &RIGHT_CTRL, down)),
+                            KeyCode::KEY_RIGHTCTRL => Some(set_side(&RIGHT_CTRL, &LEFT_CTRL, down)),
+                            _ => None,
+                        };
+                        if let Some(held) = shift {
+                            SHIFT_HELD.store(held, Ordering::Relaxed);
+                            if let Ok(mut guard) = sm.lock() {
+                                guard.on_shift(held);
+                            }
+                        }
+                        if let Some(held) = ctrl {
+                            CTRL_HELD.store(held, Ordering::Relaxed);
+                            if let Ok(mut guard) = sm.lock() {
+                                guard.on_ctrl(held);
+                            }
                         }
                         if capture_mode.load(Ordering::Relaxed) {
                             let label = format!("{code:?}");
@@ -412,6 +442,10 @@ fn start_x11_fallback_listener(
                                 guard.on_shift(shift);
                             }
                         }
+                        // A poll cannot tell which key went down first. When Ctrl and Right Alt
+                        // both appear in one 12 ms snapshot, Ctrl is applied first, so the
+                        // press counts as a command: a chord pressed that close together is
+                        // far more likely a command than dictation, and a command never types.
                         if ctrl != prev_ctrl {
                             prev_ctrl = ctrl;
                             CTRL_HELD.store(ctrl, Ordering::Relaxed);

@@ -1839,7 +1839,13 @@ async fn run_daemon(
                         let llm_on = !matches!(cfg.resolve_llm(), ResolvedLlm::None);
                         let mut selection = String::new();
                         if is_ai_action {
-                            if needs_selection {
+                            if is_command && !llm_on {
+                                // Checked before the selection is read: the edit cannot run, so
+                                // don't send Ctrl+C, and let the common refusal below record it.
+                                println!("[EDIT] Clean-up LLM is off.");
+                                command_miss = "Turn on Clean-up in Models first";
+                                plugin_plan = None;
+                            } else if needs_selection {
                                 use sys::SelectionCapture;
                                 let hwnd = active_ctx.hwnd;
                                 match tokio::task::spawn_blocking(move || {
@@ -1900,12 +1906,7 @@ async fn run_daemon(
                                     }
                                 }
                             } else if !llm_on {
-                                if is_command {
-                                    println!("[EDIT] Clean-up LLM is off.");
-                                    command_miss = "Turn on Clean-up in Models first";
-                                } else {
-                                    println!("[EDIT] Clean-up LLM is off — pasting as dictation.");
-                                }
+                                println!("[EDIT] Clean-up LLM is off — pasting as dictation.");
                                 plugin_plan = None;
                             }
                         }

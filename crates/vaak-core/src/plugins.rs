@@ -12,11 +12,6 @@ fn may_be_terminal(ctx: &TargetContext) -> bool {
     ctx.kind != TargetKind::WindowsNative
 }
 
-/// A pack with no app matcher, which matches in every app (e.g. `zz-global`, `zz-edit`).
-fn is_global(plugin: &PluginSpec) -> bool {
-    plugin.matcher.processes.is_empty() && plugin.matcher.window_title_contains.is_empty()
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum ActionSafety {
@@ -464,14 +459,18 @@ impl PluginRegistry {
         })
     }
 
-    /// Matches a Tier-0-cleaned utterance against enabled plugins for `ctx`.
+    /// Matches a Tier-0-cleaned utterance spoken on the dictation key (Right Alt) against
+    /// enabled plugins for `ctx`.
+    ///
+    /// The dictation key is for dictating, so a sentence must not turn into a command by
+    /// accident. Only triggers of two or more words match here ("search google …", "make this
+    /// formal", "pause video"). One-word triggers ("google …", "pause", "search …") begin
+    /// ordinary sentences far more often than commands, in every app and every pack; they
+    /// belong to the command key (`match_command`).
     ///
     /// Terminals report "not editable" to UI Automation, so `allow_in_editable` never protects
-    /// them. Two extra rules apply while a terminal (or an unidentified window) is focused:
-    /// - actions that read the selection never match: copying there means Ctrl+C, which
-    ///   interrupts the running program;
-    /// - global packs ignore one-word triggers ("google …", "youtube …"), which begin ordinary
-    ///   sentences far more often than commands. Multi-word forms ("search google …") still work.
+    /// them. While a terminal (or an unidentified window) is focused, actions that read the
+    /// selection never match: copying there means Ctrl+C, which interrupts the running program.
     ///
     /// Triggers ignore case and punctuation (see `strip_trigger_prefix`). Only if nothing
     /// matches as said, a second pass lets the first word be a known Whisper mishearing
@@ -488,10 +487,10 @@ impl PluginRegistry {
     /// Matches an utterance spoken on the command key (Ctrl + Right Alt).
     ///
     /// The key already says "this is a command", so the one rule that exists only because a
-    /// sentence might not be one is dropped: global one-word triggers ("google …") also match
-    /// in terminals and unidentified windows. The rules that guard against a physical side
-    /// effect stay: `allow_in_editable`, and no selection actions in terminals (the copy there
-    /// is Ctrl+C, which interrupts the running program).
+    /// sentence might not be one is dropped: one-word triggers ("google …", "pause") match
+    /// here, in every app including terminals and unidentified windows. The rules that guard
+    /// against a physical side effect stay: `allow_in_editable`, and no selection actions in
+    /// terminals (the copy there is Ctrl+C, which interrupts the running program).
     pub fn match_command(&self, text: &str, ctx: &TargetContext) -> Option<ExecutionPlan> {
         let trimmed = text.trim();
         if trimmed.is_empty() {
@@ -514,8 +513,6 @@ impl PluginRegistry {
             if !plugin.enabled || !context_matches(&plugin.matcher, ctx) {
                 continue;
             }
-            let one_word_ok = explicit_command || !(terminal && is_global(plugin));
-
             // Rank every eligible (action, trigger) pair in this pack by longest prefix
             // first (most words, then most letters), keeping action declaration order on ties.
             // That ensures multi-word triggers like GitHub's "find file" always beat shorter
@@ -538,7 +535,10 @@ impl PluginRegistry {
                     .iter()
                     .map(String::as_str)
                     .filter(|t| !t.trim().is_empty())
-                    .filter(|t| one_word_ok || t.split_whitespace().count() > 1)
+                    // One-word triggers are for the command key only (see `match_intent`).
+                    // Words are counted the way triggers are matched, so "pause-video" is
+                    // two words and "pause !" is one.
+                    .filter(|t| explicit_command || trigger_words(t).len() > 1)
                 {
                     candidates.push((action, trigger));
                 }
@@ -745,7 +745,7 @@ mod tests {
     fn strips_punctuation_after_trigger_and_at_end() {
         let reg = yt_registry();
         let plan = reg
-            .match_intent("Search, Neovim LSP setup?!", &yt_ctx(false))
+            .match_command("Search, Neovim LSP setup?!", &yt_ctx(false))
             .expect("should match");
         assert_eq!(plan.payload, "Neovim LSP setup");
     }
@@ -761,7 +761,8 @@ mod tests {
     #[test]
     fn rejects_empty_payload_when_required() {
         let reg = yt_registry();
-        assert!(reg.match_intent("search.", &yt_ctx(false)).is_none());
+        assert!(reg.match_command("search.", &yt_ctx(false)).is_none());
+        assert!(reg.match_intent("search for.", &yt_ctx(false)).is_none());
     }
 
     #[test]
@@ -769,11 +770,11 @@ mod tests {
         let reg = yt_registry();
         let mut ctx = yt_ctx(false);
         ctx.window_title = "GitHub - Google Chrome".into();
-        assert!(reg.match_intent("search rust", &ctx).is_none());
+        assert!(reg.match_command("search rust", &ctx).is_none());
 
         let mut ctx2 = yt_ctx(false);
         ctx2.process_name = "notepad.exe".into();
-        assert!(reg.match_intent("search rust", &ctx2).is_none());
+        assert!(reg.match_command("search rust", &ctx2).is_none());
     }
 
     #[test]
@@ -783,12 +784,12 @@ mod tests {
         spec.actions[0].auto_submit = true;
         spec.actions[0].allow_mutating_auto_submit = false;
         let reg = PluginRegistry::from_specs(vec![spec.clone()]);
-        let plan = reg.match_intent("search test", &yt_ctx(false)).unwrap();
+        let plan = reg.match_command("search test", &yt_ctx(false)).unwrap();
         assert!(!plan.effective_auto_submit);
 
         spec.actions[0].allow_mutating_auto_submit = true;
         let reg2 = PluginRegistry::from_specs(vec![spec]);
-        let plan2 = reg2.match_intent("search test", &yt_ctx(false)).unwrap();
+        let plan2 = reg2.match_command("search test", &yt_ctx(false)).unwrap();
         assert!(plan2.effective_auto_submit);
     }
 
@@ -824,14 +825,16 @@ mod tests {
         assert_eq!(reg.plugins().len(), DEFAULT_PLUGINS.len());
 
         // App-specific YouTube wins when on YouTube
-        let yt = reg.match_intent("search rust", &yt_ctx(false)).unwrap();
+        let yt = reg.match_command("search rust", &yt_ctx(false)).unwrap();
+        assert_eq!(yt.plugin_id, "youtube");
+        let yt = reg.match_intent("search for rust", &yt_ctx(false)).unwrap();
         assert_eq!(yt.plugin_id, "youtube");
 
         // Global launcher works from any app (e.g. Notepad)
         let mut notepad = yt_ctx(false);
         notepad.process_name = "notepad.exe".into();
         notepad.window_title = "Untitled - Notepad".into();
-        let g = reg.match_intent("youtube rust async", &notepad).unwrap();
+        let g = reg.match_intent("search youtube rust async", &notepad).unwrap();
         assert_eq!(g.plugin_id, "zz-global");
         assert_eq!(g.action_id, "open_youtube");
         assert!(g.is_foreground_independent());
@@ -913,7 +916,7 @@ mod tests {
     }
 
     #[test]
-    fn global_one_word_triggers_are_ignored_in_terminals() {
+    fn the_dictation_key_ignores_one_word_triggers_everywhere() {
         let reg = default_registry();
         let term = terminal_ctx();
         // This sentence opened a Google search from tmux (daemon.log).
@@ -923,7 +926,34 @@ mod tests {
         assert!(reg.match_intent("YouTube Pause.", &term).is_none());
         assert!(reg.match_intent("Perplexity is down again", &term).is_none());
 
-        // Explicit multi-word forms still work in terminals.
+        // The same holds outside terminals, for global packs...
+        let notepad = notepad_ctx(false);
+        for said in [
+            "Google is hiring again.",
+            "google rust async",
+            "YouTube has too many ads.",
+            "Perplexity is down again",
+        ] {
+            assert!(reg.match_intent(said, &notepad).is_none(), "{said:?} in Notepad");
+        }
+        // ...and for app packs in their own app.
+        let yt = yt_ctx(false);
+        for said in [
+            "Pause.",
+            "Play it again later.",
+            "Mute",
+            "Search rust async",
+            "Find me a good tutorial.",
+            "Captions are wrong here.",
+        ] {
+            assert!(reg.match_intent(said, &yt).is_none(), "{said:?} on YouTube");
+        }
+        // Selection editing: "rewrite" and "proofread" alone are one word.
+        for said in ["Rewrite.", "Proofread."] {
+            assert!(reg.match_intent(said, &notepad_ctx(true)).is_none(), "{said:?}");
+        }
+
+        // Multi-word forms still work on the dictation key, in a terminal...
         let g = reg
             .match_intent("search google rust async", &term)
             .expect("search google in a terminal");
@@ -934,12 +964,75 @@ mod tests {
             .match_intent("insert todo fix pipe retry", &term)
             .expect("insert todo in a terminal");
         assert_eq!((t.action_id.as_str(), t.payload.as_str()), ("snippet_todo", "fix pipe retry"));
-
-        // Outside terminals the one-word form is unchanged.
+        // ...and elsewhere.
         let g2 = reg
-            .match_intent("google rust async", &notepad_ctx(false))
-            .expect("google in Notepad");
+            .match_intent("Search Google, rust async.", &notepad)
+            .expect("search google in Notepad");
         assert_eq!(g2.action_id, "open_google");
+        let p = reg.match_intent("Pause video.", &yt).expect("pause video on YouTube");
+        assert_eq!((p.plugin_id.as_str(), p.action_id.as_str()), ("youtube", "play_pause"));
+        let e = reg
+            .match_intent("Rewrite this.", &notepad_ctx(true))
+            .expect("rewrite this in Notepad");
+        assert_eq!(e.action_id, "rewrite");
+    }
+
+    #[test]
+    fn dictation_key_counts_trigger_words_the_way_they_are_matched() {
+        let spec: PluginSpec = toml::from_str(
+            r#"
+id = "odd-triggers"
+label = "Odd triggers"
+[[actions]]
+id = "hyphenated"
+label = "Hyphenated"
+triggers = ["pause-video"]
+require_payload = false
+allow_in_editable = true
+steps = [{ kind = "send_keys", keys = "k" }]
+
+[[actions]]
+id = "padded"
+label = "Padded"
+triggers = ["stop !", "halt ,"]
+require_payload = false
+allow_in_editable = true
+steps = [{ kind = "send_keys", keys = "s" }]
+"#,
+        )
+        .expect("valid spec");
+        let reg = PluginRegistry::from_specs(vec![spec]);
+        let notepad = notepad_ctx(true);
+        // A hyphen separates words, so this is a two-word trigger.
+        let plan = reg.match_intent("Pause video.", &notepad).expect("pause-video");
+        assert_eq!(plan.action_id, "hyphenated");
+        // Punctuation is not a word: these are one-word triggers and need the command key.
+        assert!(reg.match_intent("Stop the build.", &notepad).is_none());
+        assert!(reg.match_intent("Halt.", &notepad).is_none());
+        assert_eq!(
+            reg.match_command("Stop.", &notepad).expect("stop on the command key").action_id,
+            "padded"
+        );
+    }
+
+    #[test]
+    fn the_command_key_matches_one_word_triggers() {
+        let reg = default_registry();
+        let g = reg
+            .match_command("google rust async", &notepad_ctx(false))
+            .expect("google in Notepad");
+        assert_eq!((g.action_id.as_str(), g.payload.as_str()), ("open_google", "rust async"));
+        let p = reg.match_command("Pause.", &yt_ctx(false)).expect("pause on YouTube");
+        assert_eq!((p.plugin_id.as_str(), p.action_id.as_str()), ("youtube", "play_pause"));
+        let s = reg
+            .match_command("Search rust async", &yt_ctx(false))
+            .expect("search on YouTube");
+        assert_eq!((s.plugin_id.as_str(), s.payload.as_str()), ("youtube", "rust async"));
+        // Multi-word triggers work on the command key too.
+        let e = reg
+            .match_command("Make this formal.", &notepad_ctx(true))
+            .expect("make this formal");
+        assert_eq!(e.action_id, "make_formal");
     }
 
     #[test]
@@ -992,7 +1085,7 @@ mod tests {
     }
 
     #[test]
-    fn app_specific_packs_keep_one_word_triggers_in_terminals() {
+    fn app_specific_one_word_triggers_need_the_command_key() {
         let spec: PluginSpec = toml::from_str(
             r#"
 id = "rex-tools"
@@ -1010,9 +1103,12 @@ steps = [{ kind = "send_keys", keys = "Ctrl+L" }]
         )
         .expect("valid spec");
         let reg = PluginRegistry::from_specs(vec![spec]);
+        // Dictating "clear" must not send Ctrl+L, even though the pack is for this app.
+        assert!(reg.match_intent("clear", &terminal_ctx()).is_none());
+        assert!(reg.match_intent("Clear the cache first.", &terminal_ctx()).is_none());
         let plan = reg
-            .match_intent("clear", &terminal_ctx())
-            .expect("an app-specific pack chose its one-word trigger on purpose");
+            .match_command("clear", &terminal_ctx())
+            .expect("an app-specific one-word trigger on the command key");
         assert_eq!(plan.action_id, "clear");
     }
 
@@ -1061,7 +1157,7 @@ steps = [{ kind = "send_keys", keys = "Ctrl+L" }]
 
         // Global launchers and selection editing get the same tolerance.
         let g = reg
-            .match_intent("Google, Rust Async.", &notepad_ctx(false))
+            .match_command("Google, Rust Async.", &notepad_ctx(false))
             .expect("google with a comma");
         assert_eq!((g.action_id.as_str(), g.payload.as_str()), ("open_google", "Rust Async"));
         let e = reg
@@ -1099,9 +1195,9 @@ steps = [{ kind = "send_keys", keys = "Ctrl+L" }]
                 "{said:?} should be ordinary dictation"
             );
         }
-        // One-word global triggers keep the terminal rule with punctuation around them.
+        // One-word triggers stay off the dictation key with punctuation around them.
         assert!(reg.match_intent("Google, rust async.", &terminal_ctx()).is_none());
-        assert!(reg.match_intent("YouTube: lofi beats", &terminal_ctx()).is_none());
+        assert!(reg.match_intent("YouTube: lofi beats", &notepad).is_none());
 
         // Longest trigger still wins: "search for" over "search".
         let yt = yt_registry();
@@ -1188,9 +1284,9 @@ steps = [{ kind = "paste_payload" }]
         .expect("valid spec");
         let one_word = PluginRegistry::from_specs(vec![spec]);
         for said in ["Made.", "made a sandwich", "Fixed.", "Maid"] {
-            assert!(one_word.match_intent(said, &notepad).is_none(), "{said:?}");
+            assert!(one_word.match_command(said, &notepad).is_none(), "{said:?}");
         }
-        assert!(one_word.match_intent("Make.", &notepad).is_some());
+        assert!(one_word.match_command("Make.", &notepad).is_some());
     }
 
     #[test]
@@ -1357,7 +1453,7 @@ steps = [{ kind = "paste_payload" }]
             );
         }
         // The good pack still works.
-        assert!(reg.match_intent("search rust", &yt_ctx(false)).is_some());
+        assert!(reg.match_command("search rust", &yt_ctx(false)).is_some());
 
         // Fixing the files clears the errors.
         for name in ["broken.toml", "no-label.toml", "binary.toml"] {
@@ -1484,13 +1580,13 @@ steps = [{ kind = "paste_payload" }]
         };
 
         let find_file = reg
-            .match_intent("find file config.rs", &ctx)
+            .match_command("find file config.rs", &ctx)
             .expect("should match find_file");
         assert_eq!(find_file.action_id, "find_file");
         assert_eq!(find_file.payload, "config.rs");
 
         let search = reg
-            .match_intent("find retry logic", &ctx)
+            .match_command("find retry logic", &ctx)
             .expect("should match search");
         assert_eq!(search.action_id, "search");
         assert_eq!(search.payload, "retry logic");

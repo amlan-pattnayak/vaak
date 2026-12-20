@@ -797,6 +797,7 @@ async fn run_daemon(
     println!("\nvaak is LIVE (IPC {} ready)!", ipc_endpoint_display());
     println!("  • Hold Right-Alt to dictate (double-tap for hands-free)");
     println!("  • Hold Right-Alt + Shift for structured Agent Prompt mode");
+    println!("  • Hold Ctrl, then Right-Alt, for a voice command");
     println!("  • Press Escape to cancel, or Ctrl+C here to quit.\n");
 
     loop {

@@ -536,7 +536,9 @@ impl PluginRegistry {
                     .map(String::as_str)
                     .filter(|t| !t.trim().is_empty())
                     // One-word triggers are for the command key only (see `match_intent`).
-                    .filter(|t| explicit_command || t.split_whitespace().count() > 1)
+                    // Words are counted the way triggers are matched, so "pause-video" is
+                    // two words and "pause !" is one.
+                    .filter(|t| explicit_command || trigger_words(t).len() > 1)
                 {
                     candidates.push((action, trigger));
                 }
@@ -973,6 +975,44 @@ mod tests {
             .match_intent("Rewrite this.", &notepad_ctx(true))
             .expect("rewrite this in Notepad");
         assert_eq!(e.action_id, "rewrite");
+    }
+
+    #[test]
+    fn dictation_key_counts_trigger_words_the_way_they_are_matched() {
+        let spec: PluginSpec = toml::from_str(
+            r#"
+id = "odd-triggers"
+label = "Odd triggers"
+[[actions]]
+id = "hyphenated"
+label = "Hyphenated"
+triggers = ["pause-video"]
+require_payload = false
+allow_in_editable = true
+steps = [{ kind = "send_keys", keys = "k" }]
+
+[[actions]]
+id = "padded"
+label = "Padded"
+triggers = ["stop !", "halt ,"]
+require_payload = false
+allow_in_editable = true
+steps = [{ kind = "send_keys", keys = "s" }]
+"#,
+        )
+        .expect("valid spec");
+        let reg = PluginRegistry::from_specs(vec![spec]);
+        let notepad = notepad_ctx(true);
+        // A hyphen separates words, so this is a two-word trigger.
+        let plan = reg.match_intent("Pause video.", &notepad).expect("pause-video");
+        assert_eq!(plan.action_id, "hyphenated");
+        // Punctuation is not a word: these are one-word triggers and need the command key.
+        assert!(reg.match_intent("Stop the build.", &notepad).is_none());
+        assert!(reg.match_intent("Halt.", &notepad).is_none());
+        assert_eq!(
+            reg.match_command("Stop.", &notepad).expect("stop on the command key").action_id,
+            "padded"
+        );
     }
 
     #[test]

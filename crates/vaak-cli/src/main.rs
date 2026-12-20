@@ -387,11 +387,20 @@ const COPIED_FOR_PASTE: &str = "Copied — press Ctrl+V where you want it";
 
 /// Hides the pill after `ms`, for messages that should only show briefly.
 #[cfg(any(windows, target_os = "linux"))]
+/// Counts recordings started. A delayed pill hide belongs to the recording that scheduled it:
+/// if another has started since, the pill is showing that one's progress and must stay.
+static RECORDINGS_STARTED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Hides the pill after `ms`, unless a new recording has started in the meantime.
 fn hide_hud_after(hud: &std::sync::Arc<dyn vaak_core::ports::HudOverlay>, ms: u64) {
+    use std::sync::atomic::Ordering;
     let hud = std::sync::Arc::clone(hud);
+    let scheduled_in = RECORDINGS_STARTED.load(Ordering::SeqCst);
     tokio::spawn(async move {
         tokio::time::sleep(Duration::from_millis(ms)).await;
-        hud.set_state(vaak_core::ports::HudState::Hidden);
+        if RECORDINGS_STARTED.load(Ordering::SeqCst) == scheduled_in {
+            hud.set_state(vaak_core::ports::HudState::Hidden);
+        }
     });
 }
 
@@ -1526,6 +1535,8 @@ async fn run_daemon(
                         if is_recording {
                             continue;
                         }
+                        // Pending pill hides from earlier recordings no longer apply.
+                        RECORDINGS_STARTED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                         last_activity = Instant::now();
                         active_ctx = ctx_detector.detect().unwrap_or_default();
                         if active_ctx.kind == vaak_core::ports::TargetKind::TerminalWsl
@@ -1813,7 +1824,7 @@ async fn run_daemon(
                         // A short one-word command spoken on the dictation key ("pause",
                         // "google rust async") is typed like any dictation, with a hint that
                         // the command key would have run it.
-                        let command_hint = !is_command
+                        let command_hint = active_intent == RecordIntent::Dictate
                             && plugin_plan.is_none()
                             && plugins.looks_like_command_key_command(&tier0_text, &active_ctx);
 
@@ -2469,13 +2480,8 @@ async fn run_daemon(
                             Some(&wav),
                         );
 
-                        let hud_done = Arc::clone(&hud);
                         // The hint is a sentence to read, so it stays a little longer.
-                        let hide_after_ms = if command_hint { 2600 } else { 1500 };
-                        tokio::spawn(async move {
-                            tokio::time::sleep(Duration::from_millis(hide_after_ms)).await;
-                            hud_done.set_state(HudState::Hidden);
-                        });
+                        hide_hud_after(&hud, if command_hint { 2600 } else { 1500 });
                     }
                 }
             }

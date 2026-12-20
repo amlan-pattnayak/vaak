@@ -64,6 +64,10 @@ static ESC_SWALLOW: AtomicBool = AtomicBool::new(false);
 /// Set on the hook thread when an Esc key-down was swallowed, so its key-up is swallowed too.
 #[cfg(windows)]
 static ESC_PRESS_SWALLOWED: AtomicBool = AtomicBool::new(false);
+/// Mirror of the key-capture flag readable from the hook: while Settings is recording a key,
+/// Esc belongs to it, so a new Esc press is never swallowed.
+#[cfg(windows)]
+static CAPTURE_ACTIVE: AtomicBool = AtomicBool::new(false);
 
 /// Waits until neither Ctrl nor Shift is held, so a voice command's keystrokes are not turned
 /// into other shortcuts (`k` into Ctrl+K). Returns false if one is still down at the timeout.
@@ -196,7 +200,8 @@ unsafe extern "system" fn low_level_kb_proc(
                 // keeps the whole press swallowed, auto-repeats and key-up included.
                 let swallow_esc = vk == VK_ESCAPE.0
                     && if is_down {
-                        let swallow = ESC_SWALLOW.load(Ordering::Relaxed)
+                        let swallow = (ESC_SWALLOW.load(Ordering::SeqCst)
+                            && !CAPTURE_ACTIVE.load(Ordering::SeqCst))
                             || ESC_PRESS_SWALLOWED.load(Ordering::Relaxed);
                         if swallow {
                             ESC_PRESS_SWALLOWED.store(true, Ordering::Relaxed);
@@ -226,9 +231,18 @@ unsafe extern "system" fn low_level_kb_proc(
                         if state == RALT_UP {
                             state = if paused { RALT_PASSED } else { RALT_SWALLOWED };
                             RALT_PRESS.store(state, Ordering::Relaxed);
+                            // A command chord: suppress Esc from this moment, not from when
+                            // the state machine gets to this key, so an Esc that follows at
+                            // once is not passed through as Ctrl+Esc.
+                            if ctrl && !paused && !CAPTURE_ACTIVE.load(Ordering::SeqCst) {
+                                ESC_SWALLOW.store(true, Ordering::SeqCst);
+                            }
                         }
                         state == RALT_SWALLOWED
                     } else {
+                        // A command is hold-to-run, so letting go of Right Alt ends the
+                        // suppression even if the state machine ignored the press (busy).
+                        ESC_SWALLOW.store(false, Ordering::SeqCst);
                         match RALT_PRESS.swap(RALT_UP, Ordering::Relaxed) {
                             RALT_SWALLOWED => true,
                             RALT_PASSED => false,
@@ -301,6 +315,7 @@ impl Win32HotkeyProvider {
     }
 
     pub fn set_capture_mode(&self, enabled: bool) {
+        CAPTURE_ACTIVE.store(enabled, Ordering::SeqCst);
         self.capture_mode.store(enabled, Ordering::Relaxed);
     }
 
@@ -361,6 +376,13 @@ impl HotkeyProvider for Win32HotkeyProvider {
                                 recording_active.store(false, Ordering::Relaxed);
                                 ESC_SWALLOW.store(false, Ordering::Relaxed);
                                 let _ = out_tx.send(HotkeyEvent::Cancel);
+                            }
+                            // The hook arms the Esc suppression itself; if the Right Alt
+                            // key-up that ends it was lost, end it here.
+                            if GetAsyncKeyState(VK_RMENU.0 as i32) >= 0
+                                && !recording_active.load(Ordering::Relaxed)
+                            {
+                                ESC_SWALLOW.store(false, Ordering::SeqCst);
                             }
                         }
                         continue;

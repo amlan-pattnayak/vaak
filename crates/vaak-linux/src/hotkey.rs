@@ -19,23 +19,56 @@ use vaak_core::ports::{CapturedKey, HotkeyEvent, HotkeyProvider, RecordIntent};
 static CTRL_HELD: AtomicBool = AtomicBool::new(false);
 static SHIFT_HELD: AtomicBool = AtomicBool::new(false);
 
-/// One flag per physical modifier key on the evdev path. `CTRL_HELD` / `SHIFT_HELD` are the OR
-/// of the two sides, so releasing one Ctrl while the other is still down does not read as
-/// "Ctrl released".
-#[cfg(target_os = "linux")]
-static LEFT_CTRL: AtomicBool = AtomicBool::new(false);
-#[cfg(target_os = "linux")]
-static RIGHT_CTRL: AtomicBool = AtomicBool::new(false);
-#[cfg(target_os = "linux")]
-static LEFT_SHIFT: AtomicBool = AtomicBool::new(false);
-#[cfg(target_os = "linux")]
-static RIGHT_SHIFT: AtomicBool = AtomicBool::new(false);
+#[cfg(any(target_os = "linux", test))]
+const MOD_LEFT_CTRL: u8 = 1;
+#[cfg(any(target_os = "linux", test))]
+const MOD_RIGHT_CTRL: u8 = 2;
+#[cfg(any(target_os = "linux", test))]
+const MOD_LEFT_SHIFT: u8 = 4;
+#[cfg(any(target_os = "linux", test))]
+const MOD_RIGHT_SHIFT: u8 = 8;
 
-/// Records one side of a modifier pair and returns whether either side is now held.
+/// The modifier keys each evdev device currently holds down, as `MOD_*` bits keyed by device.
+/// Every keyboard has its own listener thread, so the state is kept per device and per side:
+/// releasing Ctrl on one keyboard, or one of two Ctrl keys, must not read as "Ctrl released"
+/// while another is still down. The lock also orders the threads' updates, so a stale result
+/// can never be published after a newer one.
 #[cfg(target_os = "linux")]
-fn set_side(this: &AtomicBool, other: &AtomicBool, down: bool) -> bool {
-    this.store(down, Ordering::Relaxed);
-    down || other.load(Ordering::Relaxed)
+static DEVICE_MODS: Mutex<std::collections::BTreeMap<usize, u8>> =
+    Mutex::new(std::collections::BTreeMap::new());
+
+/// (Ctrl held, Shift held) across every device's `MOD_*` bits.
+#[cfg(any(target_os = "linux", test))]
+fn held_modifiers(devices: impl Iterator<Item = u8>) -> (bool, bool) {
+    let all = devices.fold(0u8, |acc, bits| acc | bits);
+    (
+        all & (MOD_LEFT_CTRL | MOD_RIGHT_CTRL) != 0,
+        all & (MOD_LEFT_SHIFT | MOD_RIGHT_SHIFT) != 0,
+    )
+}
+
+/// Changes one device's held-modifier bits, then publishes the combined Ctrl / Shift state to
+/// `CTRL_HELD` / `SHIFT_HELD` and the state machine, all under one lock.
+#[cfg(target_os = "linux")]
+fn update_device_modifiers(
+    sm: &Mutex<HotkeyStateMachine>,
+    device: usize,
+    update: impl FnOnce(u8) -> u8,
+) {
+    let mut mods = DEVICE_MODS.lock().unwrap_or_else(|e| e.into_inner());
+    let bits = update(mods.get(&device).copied().unwrap_or(0));
+    if bits == 0 {
+        mods.remove(&device);
+    } else {
+        mods.insert(device, bits);
+    }
+    let (ctrl, shift) = held_modifiers(mods.values().copied());
+    CTRL_HELD.store(ctrl, Ordering::Relaxed);
+    SHIFT_HELD.store(shift, Ordering::Relaxed);
+    if let Ok(mut guard) = sm.lock() {
+        guard.on_ctrl(ctrl);
+        guard.on_shift(shift);
+    }
 }
 
 /// Waits until neither Ctrl nor Shift is held, so a voice command's keystrokes are not turned
@@ -302,15 +335,28 @@ fn start_evdev_listeners(
     use evdev::{EventSummary, KeyCode};
 
     let mut count = 0usize;
-    for (path, mut dev) in evdev::enumerate() {
-        let has_ralt = dev
+    for (device_id, (path, mut dev)) in evdev::enumerate().enumerate() {
+        let (has_ralt, has_modifier) = dev
             .supported_keys()
-            .map(|k| k.contains(KeyCode::KEY_RIGHTALT))
-            .unwrap_or(false);
-        if !has_ralt {
+            .map(|k| {
+                (
+                    k.contains(KeyCode::KEY_RIGHTALT),
+                    k.contains(KeyCode::KEY_LEFTCTRL)
+                        || k.contains(KeyCode::KEY_RIGHTCTRL)
+                        || k.contains(KeyCode::KEY_LEFTSHIFT)
+                        || k.contains(KeyCode::KEY_RIGHTSHIFT),
+                )
+            })
+            .unwrap_or((false, false));
+        // A device with Ctrl or Shift but no Right Alt (a macro pad, a split keyboard half) is
+        // still listened to, for its modifiers only: Ctrl held there must make Right Alt on
+        // another keyboard a command, not dictation.
+        if !has_ralt && !has_modifier {
             continue;
         }
-        count += 1;
+        if has_ralt {
+            count += 1;
+        }
         let sm = Arc::clone(&sm);
         let out_tx = out_tx.clone();
         let double_tap_ms = Arc::clone(&double_tap_ms);
@@ -321,12 +367,14 @@ fn start_evdev_listeners(
         let dev_path = path.display().to_string();
 
         let _ = std::thread::Builder::new()
-            .name(format!("vaak-evdev-{count}"))
+            .name(format!("vaak-evdev-{device_id}"))
             .spawn(move || loop {
                 let events = match dev.fetch_events() {
                     Ok(ev) => ev,
                     Err(e) => {
                         tracing::warn!("evdev device {dev_path} stopped: {e}");
+                        // An unplugged keyboard holds nothing down any more.
+                        update_device_modifiers(&sm, device_id, |_| 0);
                         break;
                     }
                 };
@@ -338,31 +386,24 @@ fn start_evdev_listeners(
                         let down = val == 1;
                         // Modifiers are tracked before anything can skip the event, so a
                         // release seen in capture mode is never lost.
-                        let shift = match code {
-                            KeyCode::KEY_LEFTSHIFT => {
-                                Some(set_side(&LEFT_SHIFT, &RIGHT_SHIFT, down))
-                            }
-                            KeyCode::KEY_RIGHTSHIFT => {
-                                Some(set_side(&RIGHT_SHIFT, &LEFT_SHIFT, down))
-                            }
+                        let modifier = match code {
+                            KeyCode::KEY_LEFTCTRL => Some(MOD_LEFT_CTRL),
+                            KeyCode::KEY_RIGHTCTRL => Some(MOD_RIGHT_CTRL),
+                            KeyCode::KEY_LEFTSHIFT => Some(MOD_LEFT_SHIFT),
+                            KeyCode::KEY_RIGHTSHIFT => Some(MOD_RIGHT_SHIFT),
                             _ => None,
                         };
-                        let ctrl = match code {
-                            KeyCode::KEY_LEFTCTRL => Some(set_side(&LEFT_CTRL, &RIGHT_CTRL, down)),
-                            KeyCode::KEY_RIGHTCTRL => Some(set_side(&RIGHT_CTRL, &LEFT_CTRL, down)),
-                            _ => None,
-                        };
-                        if let Some(held) = shift {
-                            SHIFT_HELD.store(held, Ordering::Relaxed);
-                            if let Ok(mut guard) = sm.lock() {
-                                guard.on_shift(held);
-                            }
+                        if let Some(bit) = modifier {
+                            update_device_modifiers(&sm, device_id, |bits| {
+                                if down {
+                                    bits | bit
+                                } else {
+                                    bits & !bit
+                                }
+                            });
                         }
-                        if let Some(held) = ctrl {
-                            CTRL_HELD.store(held, Ordering::Relaxed);
-                            if let Ok(mut guard) = sm.lock() {
-                                guard.on_ctrl(held);
-                            }
+                        if !has_ralt {
+                            continue; // modifier-only device
                         }
                         if capture_mode.load(Ordering::Relaxed) {
                             let label = format!("{code:?}");
@@ -515,6 +556,19 @@ mod tests {
                 intent: RecordIntent::Dictate
             })
         );
+    }
+
+    #[test]
+    fn modifiers_are_combined_across_sides_and_devices() {
+        // Two keyboards hold Left Ctrl; one lets go. Ctrl is still held.
+        assert_eq!(held_modifiers([0, MOD_LEFT_CTRL].into_iter()), (true, false));
+        // Right Ctrl on one device, Left Shift on another.
+        assert_eq!(
+            held_modifiers([MOD_RIGHT_CTRL, MOD_LEFT_SHIFT].into_iter()),
+            (true, true)
+        );
+        assert_eq!(held_modifiers([0u8, 0].into_iter()), (false, false));
+        assert_eq!(held_modifiers(std::iter::empty()), (false, false));
     }
 
     #[test]

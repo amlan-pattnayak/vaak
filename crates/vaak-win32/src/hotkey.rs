@@ -14,7 +14,7 @@ use crossbeam_channel::{bounded, Sender};
 #[cfg(windows)]
 use tokio::sync::broadcast;
 #[cfg(windows)]
-use vaak_core::ports::{CapturedKey, HotkeyEvent, HotkeyProvider};
+use vaak_core::ports::{CapturedKey, HotkeyEvent, HotkeyProvider, RecordIntent};
 #[cfg(windows)]
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
 #[cfg(windows)]
@@ -35,6 +35,99 @@ struct RawKey {
     vk: u16,
     is_down: bool,
     is_extended: bool,
+    /// Whether a real Ctrl / Shift was physically held when this key entered the hook. Read
+    /// there, not later on the state-machine thread, so the answer belongs to this key press
+    /// even if the modifier is released before the thread gets to it. Only used for Right Alt.
+    ctrl: bool,
+    shift: bool,
+}
+
+/// True between the key-down and key-up of the Left Ctrl that Windows generates alongside Right
+/// Alt on AltGr layouts. It is not a key the user pressed. Only touched on the hook thread.
+#[cfg(windows)]
+static ALTGR_CTRL_DOWN: AtomicBool = AtomicBool::new(false);
+/// Whether the real Left Ctrl was held just before that generated Ctrl arrived. While the
+/// generated one is down the OS reports Left Ctrl as held, so this is the only honest reading.
+#[cfg(windows)]
+static LCTRL_BEFORE_ALTGR: AtomicBool = AtomicBool::new(false);
+
+/// Scan-code bit that marks the Left Ctrl Windows generates for AltGr (a real Left Ctrl is 0x1D,
+/// the generated one 0x21D).
+#[cfg(windows)]
+const ALTGR_CTRL_SCAN_BIT: u32 = 0x200;
+
+/// Decides whether the hook swallows Esc. During a voice command (Ctrl + Right Alt) Ctrl is
+/// physically held, so an Esc that cancels it would reach Windows as Ctrl+Esc and open the
+/// Start menu.
+///
+/// Only the hook thread reads or writes this, in the order the keys arrive. The state-machine
+/// thread runs later and may still be working through older keys, so it has no say here: a
+/// write made for an earlier press could otherwise undo the suppression for the current one.
+#[cfg(any(windows, test))]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct EscGate {
+    /// A command chord is held: Right Alt went down with Ctrl held, and is not yet up.
+    chord: bool,
+    /// The current Esc press was swallowed, so its auto-repeats and key-up are too.
+    latched: bool,
+}
+
+#[cfg(any(windows, test))]
+impl EscGate {
+    const fn new() -> Self {
+        Self {
+            chord: false,
+            latched: false,
+        }
+    }
+
+    /// First key-down of a Right Alt press (not an auto-repeat).
+    fn right_alt_down(&mut self, ctrl: bool, paused: bool, capture: bool) {
+        self.chord = ctrl && !paused && !capture;
+    }
+
+    /// A command is hold-to-run, so letting go of Right Alt always ends the chord.
+    fn right_alt_up(&mut self) {
+        self.chord = false;
+    }
+
+    /// Returns whether this Esc event is swallowed. A new press is swallowed only while the
+    /// chord is held with Ctrl still down (otherwise there is no Ctrl+Esc to prevent) and
+    /// Settings is not recording a key.
+    fn escape(&mut self, down: bool, ctrl_held: bool, capture: bool) -> bool {
+        if down {
+            self.latched = self.latched || (self.chord && ctrl_held && !capture);
+            self.latched
+        } else {
+            std::mem::take(&mut self.latched)
+        }
+    }
+}
+
+#[cfg(windows)]
+static ESC_GATE: std::sync::Mutex<EscGate> = std::sync::Mutex::new(EscGate::new());
+/// Mirror of the key-capture flag readable from the hook: while Settings is recording a key,
+/// Esc belongs to it, so a new Esc press is never swallowed.
+#[cfg(windows)]
+static CAPTURE_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+/// Waits until neither Ctrl nor Shift is held, so a voice command's keystrokes are not turned
+/// into other shortcuts (`k` into Ctrl+K). Returns false if one is still down at the timeout.
+#[cfg(windows)]
+pub fn wait_modifiers_released(timeout: Duration) -> bool {
+    let deadline = Instant::now() + timeout;
+    loop {
+        let held = unsafe {
+            GetAsyncKeyState(VK_CONTROL.0 as i32) < 0 || GetAsyncKeyState(VK_SHIFT.0 as i32) < 0
+        };
+        if !held {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        thread::sleep(Duration::from_millis(15));
+    }
 }
 
 #[cfg(windows)]
@@ -117,12 +210,52 @@ unsafe extern "system" fn low_level_kb_proc(
             if !is_injected {
                 let is_extended = (kb.flags.0 & LLKHF_EXTENDED.0) != 0;
                 let vk = kb.vkCode as u16;
+                // Inside this callback the OS key state does not yet include the key being
+                // delivered, so these reads describe the moment just before it.
+                if vk == VK_LCONTROL.0 && (kb.scanCode & ALTGR_CTRL_SCAN_BIT) != 0 {
+                    if !is_down {
+                        ALTGR_CTRL_DOWN.store(false, Ordering::Relaxed);
+                    } else if !ALTGR_CTRL_DOWN.swap(true, Ordering::Relaxed) {
+                        // First key-down, not an auto-repeat: Left Ctrl still reads as the user
+                        // left it.
+                        LCTRL_BEFORE_ALTGR.store(
+                            GetAsyncKeyState(VK_LCONTROL.0 as i32) < 0,
+                            Ordering::Relaxed,
+                        );
+                    }
+                }
+                let (ctrl, shift) = if vk == VK_RMENU.0 && is_extended && is_down {
+                    let left_ctrl = if ALTGR_CTRL_DOWN.load(Ordering::Relaxed) {
+                        LCTRL_BEFORE_ALTGR.load(Ordering::Relaxed)
+                    } else {
+                        GetAsyncKeyState(VK_LCONTROL.0 as i32) < 0
+                    };
+                    (
+                        left_ctrl || GetAsyncKeyState(VK_RCONTROL.0 as i32) < 0,
+                        GetAsyncKeyState(VK_SHIFT.0 as i32) < 0,
+                    )
+                } else {
+                    (false, false)
+                };
+                // Each use of the gate takes the lock briefly; it is never held across
+                // `CallNextHookEx`.
+                let swallow_esc = vk == VK_ESCAPE.0
+                    && ESC_GATE.lock().unwrap_or_else(|e| e.into_inner()).escape(
+                        is_down,
+                        GetAsyncKeyState(VK_CONTROL.0 as i32) < 0,
+                        CAPTURE_ACTIVE.load(Ordering::SeqCst),
+                    );
                 if let Some(tx) = RAW_KEY_TX.get() {
                     let _ = tx.try_send(RawKey {
                         vk,
                         is_down,
                         is_extended,
+                        ctrl,
+                        shift,
                     });
+                }
+                if swallow_esc {
+                    return LRESULT(1);
                 }
                 // Swallow Right-Alt so Notepad/Chrome/Office never open Alt menu keytips ([F] [E] [V]),
                 // unless vaak is paused: then it passes through (AltGr for @ { € on intl layouts).
@@ -133,9 +266,23 @@ unsafe extern "system" fn low_level_kb_proc(
                         if state == RALT_UP {
                             state = if paused { RALT_PASSED } else { RALT_SWALLOWED };
                             RALT_PRESS.store(state, Ordering::Relaxed);
+                            // A command chord suppresses Esc from this moment, not from
+                            // when the state machine gets to this key.
+                            ESC_GATE
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .right_alt_down(
+                                    ctrl,
+                                    paused,
+                                    CAPTURE_ACTIVE.load(Ordering::SeqCst),
+                                );
                         }
                         state == RALT_SWALLOWED
                     } else {
+                        ESC_GATE
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .right_alt_up();
                         match RALT_PRESS.swap(RALT_UP, Ordering::Relaxed) {
                             RALT_SWALLOWED => true,
                             RALT_PASSED => false,
@@ -192,6 +339,8 @@ impl Win32HotkeyProvider {
                     vk: WAKE_VK,
                     is_down: false,
                     is_extended: false,
+                    ctrl: false,
+                    shift: false,
                 });
             }
         }
@@ -206,6 +355,7 @@ impl Win32HotkeyProvider {
     }
 
     pub fn set_capture_mode(&self, enabled: bool) {
+        CAPTURE_ACTIVE.store(enabled, Ordering::SeqCst);
         self.capture_mode.store(enabled, Ordering::Relaxed);
     }
 
@@ -231,10 +381,10 @@ impl HotkeyProvider for Win32HotkeyProvider {
         let recording_active_hook = Arc::clone(&recording_active);
         let key_tx = self.key_tx.clone();
 
-        // State machine thread: handles Hold-to-Talk, Double-Tap Hands-Free, Shift structured chord, Escape cancel.
+        // State machine thread: handles Hold-to-Talk, Double-Tap Hands-Free, the Shift (structured)
+        // and Ctrl (voice command) chords, and Escape cancel.
         thread::spawn(move || {
             let mut right_alt_down = false;
-            let mut shift_down = false;
             let mut hands_free = false;
             let mut press_started: Option<Instant> = None;
             let mut last_quick_tap: Option<Instant> = None;
@@ -265,9 +415,6 @@ impl HotkeyProvider for Win32HotkeyProvider {
                                 recording_active.store(false, Ordering::Relaxed);
                                 let _ = out_tx.send(HotkeyEvent::Cancel);
                             }
-                            if shift_down && GetAsyncKeyState(VK_SHIFT.0 as i32) >= 0 {
-                                shift_down = false;
-                            }
                         }
                         continue;
                     }
@@ -286,12 +433,10 @@ impl HotkeyProvider for Win32HotkeyProvider {
                 }
 
                 if paused.load(Ordering::Relaxed) {
-                    // Act on nothing, but keep tracking the physical keys so the state is
-                    // right on unpause: no stuck Shift, no auto-repeat mistaken for a new press.
+                    // Act on nothing, but keep tracking the physical key so the state is
+                    // right on unpause: no auto-repeat mistaken for a new press.
                     if ev.vk == VK_RMENU.0 && ev.is_extended {
                         right_alt_down = ev.is_down;
-                    } else if ev.vk == VK_LSHIFT.0 || ev.vk == VK_RSHIFT.0 {
-                        shift_down = ev.is_down;
                     }
                     continue;
                 }
@@ -304,11 +449,6 @@ impl HotkeyProvider for Win32HotkeyProvider {
                         press_started = None;
                         recording_active.store(hands_free, Ordering::Relaxed);
                     }
-                    continue;
-                }
-
-                if ev.vk == VK_LSHIFT.0 || ev.vk == VK_RSHIFT.0 {
-                    shift_down = ev.is_down;
                     continue;
                 }
 
@@ -339,24 +479,27 @@ impl HotkeyProvider for Win32HotkeyProvider {
                     }
 
                     let now = Instant::now();
+                    // The intent is fixed by the modifiers held as Right Alt went down.
+                    let intent = RecordIntent::from_modifiers(ev.ctrl, ev.shift);
+                    // A command is hold-to-run only: letting go of Right Alt always ends it,
+                    // so a second tap inside the double-tap window never makes it hands-free.
+                    if intent == RecordIntent::Command {
+                        last_quick_tap = None;
+                    }
                     if let Some(prev) = last_quick_tap {
                         if now.duration_since(prev) <= double_tap_window {
                             hands_free = true;
                             recording_active.store(true, Ordering::Relaxed);
                             last_quick_tap = None;
                             press_started = None;
-                            let _ = out_tx.send(HotkeyEvent::StartRecording {
-                                structured_override: shift_down,
-                            });
+                            let _ = out_tx.send(HotkeyEvent::StartRecording { intent });
                             continue;
                         }
                     }
 
                     press_started = Some(now);
                     recording_active.store(true, Ordering::Relaxed);
-                    let _ = out_tx.send(HotkeyEvent::StartRecording {
-                        structured_override: shift_down,
-                    });
+                    let _ = out_tx.send(HotkeyEvent::StartRecording { intent });
                 } else if !ev.is_down && right_alt_down {
                     right_alt_down = false;
                     if hands_free {
@@ -413,5 +556,70 @@ impl HotkeyProvider for Win32HotkeyProvider {
         });
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::EscGate;
+
+    #[test]
+    fn esc_right_after_the_command_chord_is_swallowed() {
+        // Nothing but the hook's own key order decides this, so an Esc that arrives before
+        // the state-machine thread has seen Right Alt is already suppressed.
+        let mut gate = EscGate::new();
+        gate.right_alt_down(true, false, false);
+        assert!(gate.escape(true, true, false));
+        // Auto-repeat and key-up of the same press stay swallowed.
+        assert!(gate.escape(true, true, false));
+        assert!(gate.escape(false, true, false));
+    }
+
+    #[test]
+    fn an_earlier_plain_press_does_not_undo_the_current_chord() {
+        // A plain Right Alt press and release, then the command chord. The state machine may
+        // still be working through the first press; it cannot touch the gate, so the chord
+        // stays armed.
+        let mut gate = EscGate::new();
+        gate.right_alt_down(false, false, false);
+        gate.right_alt_up();
+        gate.right_alt_down(true, false, false);
+        assert!(gate.escape(true, true, false));
+    }
+
+    #[test]
+    fn esc_is_not_swallowed_outside_a_command_chord() {
+        let mut gate = EscGate::new();
+        // Plain dictation.
+        gate.right_alt_down(false, false, false);
+        assert!(!gate.escape(true, false, false));
+        assert!(!gate.escape(false, false, false));
+        gate.right_alt_up();
+        // Paused, or Settings recording a key: the chord is not armed.
+        gate.right_alt_down(true, true, false);
+        assert!(!gate.escape(true, true, false));
+        gate.right_alt_up();
+        gate.right_alt_down(true, false, true);
+        assert!(!gate.escape(true, true, false));
+        gate.right_alt_up();
+        // Chord released: Ctrl+Esc is the user's own again.
+        gate.right_alt_down(true, false, false);
+        gate.right_alt_up();
+        assert!(!gate.escape(true, true, false));
+    }
+
+    #[test]
+    fn a_new_esc_press_passes_when_ctrl_is_up_or_capture_started() {
+        let mut gate = EscGate::new();
+        gate.right_alt_down(true, false, false);
+        // Ctrl already released: a plain Esc, nothing to prevent.
+        assert!(!gate.escape(true, false, false));
+        assert!(!gate.escape(false, false, false));
+        // Key capture began mid-chord: Esc belongs to Settings.
+        assert!(!gate.escape(true, true, true));
+        assert!(!gate.escape(false, true, true));
+        // A press that was swallowed stays paired even if capture starts before its key-up.
+        assert!(gate.escape(true, true, false));
+        assert!(gate.escape(false, true, true));
     }
 }

@@ -481,8 +481,24 @@ impl PluginRegistry {
         if trimmed.is_empty() {
             return None;
         }
-        self.match_pass(trimmed, ctx, false)
-            .or_else(|| self.match_pass(trimmed, ctx, true))
+        self.match_pass(trimmed, ctx, false, false)
+            .or_else(|| self.match_pass(trimmed, ctx, true, false))
+    }
+
+    /// Matches an utterance spoken on the command key (Ctrl + Right Alt).
+    ///
+    /// The key already says "this is a command", so the one rule that exists only because a
+    /// sentence might not be one is dropped: global one-word triggers ("google …") also match
+    /// in terminals and unidentified windows. The rules that guard against a physical side
+    /// effect stay: `allow_in_editable`, and no selection actions in terminals (the copy there
+    /// is Ctrl+C, which interrupts the running program).
+    pub fn match_command(&self, text: &str, ctx: &TargetContext) -> Option<ExecutionPlan> {
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        self.match_pass(trimmed, ctx, false, true)
+            .or_else(|| self.match_pass(trimmed, ctx, true, true))
     }
 
     fn match_pass(
@@ -490,6 +506,7 @@ impl PluginRegistry {
         trimmed: &str,
         ctx: &TargetContext,
         allow_alias: bool,
+        explicit_command: bool,
     ) -> Option<ExecutionPlan> {
         let terminal = may_be_terminal(ctx);
 
@@ -497,7 +514,7 @@ impl PluginRegistry {
             if !plugin.enabled || !context_matches(&plugin.matcher, ctx) {
                 continue;
             }
-            let one_word_ok = !(terminal && is_global(plugin));
+            let one_word_ok = explicit_command || !(terminal && is_global(plugin));
 
             // Rank every eligible (action, trigger) pair in this pack by longest prefix
             // first (most words, then most letters), keeping action declaration order on ties.
@@ -923,6 +940,55 @@ mod tests {
             .match_intent("google rust async", &notepad_ctx(false))
             .expect("google in Notepad");
         assert_eq!(g2.action_id, "open_google");
+    }
+
+    #[test]
+    fn command_key_allows_global_one_word_triggers_in_terminals() {
+        let reg = default_registry();
+        let term = terminal_ctx();
+        assert!(reg.match_intent("google rust async", &term).is_none());
+        let g = reg
+            .match_command("Google rust async.", &term)
+            .expect("google on the command key in a terminal");
+        assert_eq!((g.action_id.as_str(), g.payload.as_str()), ("open_google", "rust async"));
+
+        let mut unknown = terminal_ctx();
+        unknown.kind = TargetKind::Unknown;
+        unknown.process_name.clear();
+        let y = reg
+            .match_command("youtube lofi", &unknown)
+            .expect("youtube on the command key in an unidentified window");
+        assert_eq!(y.action_id, "open_youtube");
+
+        // Words that are not a command match nothing, so the daemon can refuse to type them.
+        assert!(reg.match_command("this is just a sentence", &term).is_none());
+        assert!(reg.match_command("   ", &term).is_none());
+    }
+
+    #[test]
+    fn command_key_keeps_the_guards_against_side_effects() {
+        let reg = default_registry();
+        // Selection actions still never run in a terminal: the copy would be Ctrl+C.
+        for said in ["Make this concise.", "Explain this.", "Fix grammar."] {
+            assert!(
+                reg.match_command(said, &terminal_ctx()).is_none(),
+                "{said:?} matched a selection action in a terminal on the command key"
+            );
+        }
+        assert_eq!(
+            reg.match_command("Make this concise.", &notepad_ctx(true))
+                .expect("edit in Notepad")
+                .plugin_id,
+            "zz-edit"
+        );
+
+        // `allow_in_editable = false` still stands down inside a text box.
+        let yt = yt_registry();
+        assert!(yt.match_command("pause", &yt_ctx(true)).is_none());
+        assert_eq!(
+            yt.match_command("pause", &yt_ctx(false)).expect("pause on YouTube").action_id,
+            "play_pause"
+        );
     }
 
     #[test]

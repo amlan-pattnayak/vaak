@@ -62,6 +62,7 @@ export type InputSettings = {
   dictate: Binding;
   handsFree: Binding;
   structured: Binding;
+  command: Binding;
   cancel: Binding;
   doubleTapMs: number;
   device: string;
@@ -70,19 +71,21 @@ export type InputSettings = {
   dictateAndSend: boolean;
 };
 
-/** The four bindings: shown, never saved. */
-export type HotkeyName = "dictate" | "handsFree" | "structured" | "cancel";
+/** The five bindings: shown, never saved. */
+export type HotkeyName = "dictate" | "handsFree" | "structured" | "command" | "cancel";
 
 const RIGHT_ALT: Key = { code: "AltRight", label: "Right Alt" };
 /**
  * The keys vaak listens for. They are fixed in vaak's keyboard hook (`crates/vaak-win32/src/hotkey.rs`): Right Alt
- * dictates, either Shift held as Right Alt goes down makes it structured, Esc cancels while listening. vaak reads only
+ * dictates, either Shift held as Right Alt goes down makes it structured, either Ctrl held as Right Alt goes down makes
+ * it a voice command (matched against the packs, never typed as dictation), Esc cancels while listening. vaak reads only
  * `double_tap_ms` from config.toml, so the bridge reports these and never the config's hotkey keys.
  */
 export const HOTKEYS: Pick<InputSettings, HotkeyName> = {
   dictate: { keys: [RIGHT_ALT], gesture: "hold" },
   handsFree: { keys: [RIGHT_ALT], gesture: "double-tap" },
   structured: { keys: [RIGHT_ALT, { code: "Shift", label: "Shift" }], gesture: "hold" },
+  command: { keys: [{ code: "Control", label: "Ctrl" }, RIGHT_ALT], gesture: "hold" },
   cancel: { keys: [{ code: "Escape", label: "Esc" }], gesture: "press" },
 };
 

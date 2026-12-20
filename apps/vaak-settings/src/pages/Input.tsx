@@ -1,6 +1,6 @@
 // Input: the hotkeys (shown, not yet changeable), the microphone, and what happens after pasting. Every change saves at once.
 import { useEffect, useState } from "react";
-import { CircleX, CornerDownLeft, Keyboard, Lock, Mic, Power, Repeat, Sparkles, Volume2 } from "@/components/icons";
+import { CircleX, CornerDownLeft, Keyboard, Lock, Mic, Power, Repeat, Sparkles, Volume2, Zap } from "@/components/icons";
 import { useBridge, type HotkeyName, type InputSettings } from "@/data";
 import { useLoad } from "@/lib/use";
 import { Group, PageHeader, Row } from "@/components/rows";
@@ -22,7 +22,7 @@ export function Input() {
   const [s, setS] = useLoad((b) => b.input());
   const [devices] = useLoad((b) => b.devices());
   const [status] = useLoad((b) => b.status());
-  if (!s || !status) return <PageSkeleton title="Input" groups={[4, 2, 2]} />;
+  if (!s || !status) return <PageSkeleton title="Input" groups={[5, 2, 2]} />;
   const off = !status.running;
   const chosen = devices?.find((d) => d.id === s.device);
 
@@ -50,6 +50,7 @@ export function Input() {
             </Select>
           } />
         <Row icon={Sparkles} title="Structured dictation" sub="Turns rambling into a goal and a list, for coding agents." control={hotkey("structured")} />
+        <Row icon={Zap} title="Voice command" sub="Hold Ctrl first. Runs a command such as “pause” or “google …”. Nothing is typed unless a command matches." control={hotkey("command")} />
         <Row icon={CircleX} title="Cancel" sub="Stops listening and throws the recording away." control={hotkey("cancel")} />
       </Group>
 

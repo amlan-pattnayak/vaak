@@ -500,6 +500,23 @@ impl PluginRegistry {
             .or_else(|| self.match_pass(trimmed, ctx, true, true))
     }
 
+    /// Whether words about to be typed by the dictation key look like a command meant for the
+    /// command key: nothing matches on the dictation key, the same words would run a command
+    /// on the command key (so only a one-word trigger separates the two), and the utterance
+    /// is at most [`COMMAND_HINT_MAX_WORDS`] words. The daemon still types the words; it only
+    /// adds a hint, so habits from before the one-word rule do not fail silently.
+    ///
+    /// The word limit keeps the hint off ordinary sentences that merely start with a trigger
+    /// word ("Google is hiring again this quarter").
+    pub fn looks_like_command_key_command(&self, text: &str, ctx: &TargetContext) -> bool {
+        let trimmed = text.trim();
+        let words = words_with_ends(trimmed).len();
+        words > 0
+            && words <= COMMAND_HINT_MAX_WORDS
+            && self.match_intent(trimmed, ctx).is_none()
+            && self.match_command(trimmed, ctx).is_some()
+    }
+
     fn match_pass(
         &self,
         trimmed: &str,
@@ -617,6 +634,10 @@ fn context_matches(matcher: &PluginMatch, ctx: &TargetContext) -> bool {
 
     true
 }
+
+/// The longest utterance, in words, that [`PluginRegistry::looks_like_command_key_command`]
+/// treats as a likely command: "pause", "google rust async", "search neovim lsp setup".
+pub const COMMAND_HINT_MAX_WORDS: usize = 4;
 
 /// Characters that separate the words of a spoken command. Whisper scatters punctuation between
 /// them ("Insert, To Do, Test the Card.") and writes "to-do" for "to do", so all of these count
@@ -1106,6 +1127,40 @@ steps = [{ kind = "send_keys", keys = "s" }]
         let spotify = app_ctx("Spotify.exe", "Spotify Premium");
         let pause = reg.match_intent("Pause song.", &spotify).expect("pause song in Spotify");
         assert_eq!((pause.plugin_id.as_str(), pause.action_id.as_str()), ("spotify", "play_pause"));
+    }
+
+    #[test]
+    fn short_one_word_commands_on_the_dictation_key_get_a_hint() {
+        let reg = default_registry();
+        let yt = yt_ctx(false);
+        let notepad = notepad_ctx(false);
+        // Typed by the dictation key, but they would run on the command key.
+        for (said, ctx) in [
+            ("Pause.", &yt),
+            ("Search rust async", &yt),
+            ("Google rust async.", &notepad),
+            ("youtube lofi beats", &notepad),
+        ] {
+            assert!(reg.match_intent(said, ctx).is_none(), "{said:?} should be typed");
+            assert!(reg.looks_like_command_key_command(said, ctx), "{said:?} should get the hint");
+        }
+
+        // No hint: it already runs on the dictation key.
+        assert!(!reg.looks_like_command_key_command("pause video", &yt));
+        assert!(!reg.looks_like_command_key_command("search google rust", &notepad));
+        // No hint: nothing would run on the command key either.
+        assert!(!reg.looks_like_command_key_command("hello there", &notepad));
+        assert!(!reg.looks_like_command_key_command("Pause.", &notepad));
+        assert!(!reg.looks_like_command_key_command("", &notepad));
+        assert!(!reg.looks_like_command_key_command("...", &notepad));
+        // No hint: the command would stand down inside a text box anyway.
+        assert!(!reg.looks_like_command_key_command("Pause.", &yt_ctx(true)));
+        // No hint: too long to be a likely command, however it starts.
+        assert!(!reg.looks_like_command_key_command(
+            "Google is hiring again this quarter.",
+            &notepad
+        ));
+        assert!(reg.looks_like_command_key_command("Google is hiring again", &notepad));
     }
 
     #[test]

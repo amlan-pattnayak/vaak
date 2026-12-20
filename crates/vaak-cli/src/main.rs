@@ -1810,6 +1810,12 @@ async fn run_daemon(
                         } else {
                             plugins.match_intent(&tier0_text, &active_ctx)
                         };
+                        // A short one-word command spoken on the dictation key ("pause",
+                        // "google rust async") is typed like any dictation, with a hint that
+                        // the command key would have run it.
+                        let command_hint = !is_command
+                            && plugin_plan.is_none()
+                            && plugins.looks_like_command_key_command(&tier0_text, &active_ctx);
 
                         // Why a command-key utterance ran nothing; shown on the pill and in History.
                         let mut command_miss: &'static str = "No command matched";
@@ -2381,6 +2387,19 @@ async fn run_daemon(
                                             mode.label
                                         )),
                                     )
+                                } else if command_hint {
+                                    println!("[HINT] typed; the command key would have run this as a command.");
+                                    hud.set_state(HudState::Warning {
+                                        message: "Typed — hold Ctrl for a command".to_string(),
+                                    });
+                                    (
+                                        "pasted".to_string(),
+                                        method.clone(),
+                                        Some(
+                                            "Typed as dictation. To run it as a voice command, hold Ctrl, then Right Alt."
+                                                .to_string(),
+                                        ),
+                                    )
                                 } else {
                                     hud.set_state(HudState::Done {
                                         preview: final_text.clone(),
@@ -2451,8 +2470,10 @@ async fn run_daemon(
                         );
 
                         let hud_done = Arc::clone(&hud);
+                        // The hint is a sentence to read, so it stays a little longer.
+                        let hide_after_ms = if command_hint { 2600 } else { 1500 };
                         tokio::spawn(async move {
-                            tokio::time::sleep(Duration::from_millis(1500)).await;
+                            tokio::time::sleep(Duration::from_millis(hide_after_ms)).await;
                             hud_done.set_state(HudState::Hidden);
                         });
                     }

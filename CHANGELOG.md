@@ -12,6 +12,9 @@ All notable changes to **vaak** are documented here.
 
 - **The longest matching voice command now wins across all packs**, not only inside one pack. Inside Gmail, GitHub, Slack or YouTube, *"search google …"* on the command key now opens a Google search, as it already did on plain `Right Alt`; before, the app's own one-word *"search"* took it and searched for "google …" inside the app. The app's own commands (*"search mail …"*, plain *"search …"*) are unchanged.
 
+- **Every built-in voice command now has a form of two or more words**, so all of them can run on plain `Right Alt`: Gmail gains *"reply with …"* and *"reply to this …"*, Spotify gains *"pause song"*, *"resume song"*, *"pause spotify"*, *"resume spotify"* and *"play spotify"*. Packs already installed keep their files and do not get these.
+- **A hint when a one-word command is typed.** If a short utterance (four words or fewer) is typed by plain `Right Alt` but would have run on the command key, the pill says "Typed — hold Ctrl for a command" and History notes it.
+
 ### Fixed
 - **Linux:** plugin templates are now expanded. `open_url` expands `{{query}}` and `{{payload}}`; `paste_template` expands `{{payload}}`, `{{date}}`, `{{time}}` and `{{clipboard}}`. Any other placeholder is left as written.
 - **Linux:** `focus_editable` is detected through AT-SPI where the app publishes accessibility data, instead of always being false.

@@ -1,7 +1,7 @@
 use vaak_core::plugins::ExecutionPlan;
 use vaak_core::ports::TargetContext;
 
-pub use vaak_core::ports::{parse_chord, ActionOutcome, KeyChord, KeyToken};
+pub use vaak_core::ports::{parse_chord, ActionFailure, ActionOutcome, KeyChord, KeyToken};
 
 #[cfg(windows)]
 pub struct Win32ActionExecutor;
@@ -82,14 +82,23 @@ impl Win32ActionExecutor {
                     }
                 }
                 ActionStep::OpenUrl { template } => {
-                    if let Some(url) =
+                    // `None`: the template is not an http(s) address. Reported, not skipped.
+                    let Some(url) =
                         vaak_core::plugins::expand_url_template(template, &plan.payload)
+                    else {
+                        return Ok(ActionOutcome::Failed(ActionFailure::Launch));
+                    };
+                    use std::os::windows::process::CommandExt;
+                    // This only tells us whether rundll32 itself started. It hands the
+                    // address to the default browser afterwards, and a failure there (no
+                    // browser registered) is not visible from here.
+                    if std::process::Command::new("rundll32")
+                        .creation_flags(0x0800_0000)
+                        .args(["url.dll,FileProtocolHandler", &url])
+                        .spawn()
+                        .is_err()
                     {
-                        use std::os::windows::process::CommandExt;
-                        let _ = std::process::Command::new("rundll32")
-                            .creation_flags(0x0800_0000)
-                            .args(["url.dll,FileProtocolHandler", &url])
-                            .spawn();
+                        return Ok(ActionOutcome::Failed(ActionFailure::Launch));
                     }
                 }
                 ActionStep::ReadSelection | ActionStep::LlmTransform { .. } => {

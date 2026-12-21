@@ -159,6 +159,20 @@ pub enum ActionOutcome {
     Executed { method: String },
     ForegroundChangedFallbackClipboard,
     BlockedByUipiFallbackClipboard,
+    /// A step could not be carried out, so the action stopped there. Earlier steps may have
+    /// run. Nothing is copied to the clipboard.
+    Failed(ActionFailure),
+}
+
+/// Why an action stopped part-way (see [`ActionOutcome::Failed`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ActionFailure {
+    /// The page could not be handed to the browser: the launcher did not start, or the
+    /// action's URL was not a usable web address. A launcher that starts is all that can be
+    /// known; whether the browser then opened the page is not.
+    Launch,
+    /// The keystrokes could not be sent (on Linux, no key tool that works in this session).
+    Keys,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

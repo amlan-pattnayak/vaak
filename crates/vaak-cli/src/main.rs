@@ -20,7 +20,9 @@ use vaak_core::wav::{encode_wav_16khz, trim_silence, TARGET_SAMPLE_RATE};
 
 #[cfg(windows)]
 mod sys {
-    pub use vaak_win32::action::{ActionOutcome, Win32ActionExecutor as PlatformActionExecutor};
+    pub use vaak_win32::action::{
+        ActionFailure, ActionOutcome, Win32ActionExecutor as PlatformActionExecutor,
+    };
     pub use vaak_win32::audio::{
         default_input_device_name, WasapiAudioCapture as PlatformAudioCapture,
     };
@@ -41,7 +43,9 @@ mod sys {
 
 #[cfg(target_os = "linux")]
 mod sys {
-    pub use vaak_linux::action::{ActionOutcome, LinuxActionExecutor as PlatformActionExecutor};
+    pub use vaak_linux::action::{
+        ActionFailure, ActionOutcome, LinuxActionExecutor as PlatformActionExecutor,
+    };
     pub use vaak_linux::audio::{
         default_input_device_name, LinuxAudioCapture as PlatformAudioCapture,
     };
@@ -377,6 +381,22 @@ fn paste_failed_messages(history_on: bool) -> (String, String) {
         pill.to_string(),
         "Couldn't use the clipboard, so this wasn't pasted. Copy it from here.".to_string(),
     )
+}
+
+/// Pill text and History note for a voice action that stopped part-way
+/// ([`ActionOutcome::Failed`]). Nothing was copied to the clipboard.
+#[cfg(any(windows, target_os = "linux"))]
+fn action_failed_messages(failure: sys::ActionFailure) -> (&'static str, &'static str) {
+    match failure {
+        sys::ActionFailure::Launch => (
+            "Couldn't open the browser",
+            "Couldn't open the page in your browser, so this command did not run.",
+        ),
+        sys::ActionFailure::Keys => (
+            "Couldn't send the keys",
+            "Couldn't send this command's keystrokes. Earlier steps of the command may have run.",
+        ),
+    }
 }
 
 /// Pill shown when a past dictation is copied for the user to paste (History → Paste elsewhere /
@@ -1981,11 +2001,7 @@ async fn run_daemon(
                                     hud.set_state(HudState::Warning {
                                         message: "Turn on Clean-up in Models to edit selection".to_string(),
                                     });
-                                    let hud_done = Arc::clone(&hud);
-                                    tokio::spawn(async move {
-                                        tokio::time::sleep(Duration::from_millis(2400)).await;
-                                        hud_done.set_state(HudState::Hidden);
-                                    });
+                                    hide_hud_after(&hud, 2400);
                                     continue;
                                 }
                                 let cloud_active = matches!(
@@ -2162,11 +2178,7 @@ async fn run_daemon(
                                     Some(&wav),
                                 );
 
-                                let hud_done = Arc::clone(&hud);
-                                tokio::spawn(async move {
-                                    tokio::time::sleep(Duration::from_millis(1800)).await;
-                                    hud_done.set_state(HudState::Hidden);
-                                });
+                                hide_hud_after(&hud, 1800);
                                 continue;
                             }
 
@@ -2209,6 +2221,16 @@ async fn run_daemon(
                                         Some("Admin window — copied to clipboard instead".to_string()),
                                     )
                                 }
+                                Ok(ActionOutcome::Failed(failure)) => {
+                                    let (pill, note) = action_failed_messages(failure);
+                                    println!(
+                                        "[WARN] {} stopped: {note}\n       -> {}",
+                                        plan.detail_label(),
+                                        plan.payload
+                                    );
+                                    hud.set_state(HudState::Warning { message: pill.to_string() });
+                                    ("failed".to_string(), plan.method_name(), Some(note.to_string()))
+                                }
                                 Err(e) => {
                                     // Steps before the failed paste may already have run (e.g. `/` focused search).
                                     eprintln!(
@@ -2222,6 +2244,7 @@ async fn run_daemon(
                                     ("failed".to_string(), plan.method_name(), Some(note))
                                 }
                             };
+                            let action_failed = outcome_str == "failed";
 
                             let _ = history.push(
                                 DictationRecord {
@@ -2242,11 +2265,8 @@ async fn run_daemon(
                                 Some(&wav),
                             );
 
-                            let hud_done = Arc::clone(&hud);
-                            tokio::spawn(async move {
-                                tokio::time::sleep(Duration::from_millis(1500)).await;
-                                hud_done.set_state(HudState::Hidden);
-                            });
+                            // A warning is a sentence to read, so it stays a little longer.
+                            hide_hud_after(&hud, if action_failed { 2400 } else { 1500 });
                             continue;
                         }
 

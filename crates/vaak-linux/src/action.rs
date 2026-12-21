@@ -7,7 +7,7 @@ use std::time::Duration;
 use vaak_core::plugins::{ActionStep, ExecutionPlan};
 use vaak_core::ports::{InjectOutcome, TargetContext, TextInjector};
 
-pub use vaak_core::ports::{parse_chord, ActionOutcome, KeyChord, KeyToken};
+pub use vaak_core::ports::{parse_chord, ActionFailure, ActionOutcome, KeyChord, KeyToken};
 
 use crate::clipboard::{
     foreground_unchanged, send_enter_key, write_clipboard_only, LinuxClipboardInjector,
@@ -30,7 +30,11 @@ impl LinuxActionExecutor {
             match step {
                 ActionStep::SendKeys { keys } => {
                     if let Some(chord) = parse_chord(keys) {
-                        let _ = send_key_chord(&chord);
+                        // No key tool worked (none installed, or none that can type in
+                        // this session): say so, do not report the action as done.
+                        if !send_key_chord(&chord) {
+                            return Ok(ActionOutcome::Failed(ActionFailure::Keys));
+                        }
                     }
                 }
                 ActionStep::WaitMs { ms } => {
@@ -73,10 +77,16 @@ impl LinuxActionExecutor {
                     }
                 }
                 ActionStep::OpenUrl { template } => {
-                    if let Some(url) =
+                    // `None`: the template is not an http(s) address. Reported, not skipped.
+                    let Some(url) =
                         vaak_core::plugins::expand_url_template(template, &plan.payload)
-                    {
-                        let _ = Command::new("xdg-open").arg(&url).spawn();
+                    else {
+                        return Ok(ActionOutcome::Failed(ActionFailure::Launch));
+                    };
+                    // This only tells us whether xdg-open started (it is missing on some
+                    // minimal installs). Whether it then found a browser is not visible here.
+                    if Command::new("xdg-open").arg(&url).spawn().is_err() {
+                        return Ok(ActionOutcome::Failed(ActionFailure::Launch));
                     }
                 }
                 ActionStep::PressEnter => {

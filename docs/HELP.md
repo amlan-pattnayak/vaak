@@ -251,5 +251,6 @@ Want step-by-step spoken prompts to try out every mode and voice action? See the
 - **Pill says *"Window changed, copied to clipboard"*:** You switched windows while vaak was still transcribing, so it avoided pasting into the wrong place. Return to your window and press `Ctrl+V` (`Ctrl+Shift+V` in a terminal).
 - **Pill says *"Couldn't transform, pasted your words"*:** The AI model was unavailable or returned an invalid output, so vaak fell back to your raw spoken words. Check History or `logs\daemon.log` for the exact reason.
 - **A plugin pack stopped working after editing its `.toml` file:** Check `logs\daemon.log` (`[Plugin] skipped: ...`) or run `vaak doctor` to see the syntax error; all other packs keep running.
+- **Pill says *"Couldn't read the selection — nothing edited"* (Linux):** You asked for an edit (*"make this formal"*), and vaak could not tell whether text was selected: the clipboard already held the same text. Nothing was typed or changed. Copy something else, select the text again and retry.
 - **Admin / elevated window warning:** Windows blocks standard apps from pasting keystrokes into Administrator windows. When that happens, vaak copies your text to the clipboard so you can press `Ctrl+V` manually.
 - **Need to inspect logs quickly:** Open **Settings → Diagnostics** and click **Open log folder** or **Open config folder**.

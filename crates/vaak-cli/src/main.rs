@@ -1918,15 +1918,27 @@ async fn run_daemon(
                                         }
                                         plugin_plan = None;
                                     }
-                                    SelectionCapture::WindowChanged => {
-                                        // The words were a command for a selection in the window
-                                        // the user has left: don't paste them anywhere and don't
-                                        // copy them either.
-                                        println!(
-                                            "[EDIT] window changed before the selection was read; nothing edited"
-                                        );
+                                    refused @ (SelectionCapture::WindowChanged
+                                    | SelectionCapture::Unclear) => {
+                                        // WindowChanged: the words were a command for a selection
+                                        // in the window the user has left. Unclear: text may be
+                                        // selected, but it could not be read for certain. Either
+                                        // way don't paste the words anywhere (they could replace
+                                        // the selection) and don't copy them either.
+                                        let (pill, note) = if refused == SelectionCapture::Unclear {
+                                            (
+                                                "Couldn't read the selection — nothing edited",
+                                                "Couldn't tell whether text was selected, so nothing was edited. Copy something else, select the text again and retry.",
+                                            )
+                                        } else {
+                                            (
+                                                "Window changed — nothing edited",
+                                                "Window changed before the selection was read — nothing edited",
+                                            )
+                                        };
+                                        println!("[EDIT] {pill}");
                                         hud.set_state(HudState::Warning {
-                                            message: "Window changed — nothing edited".to_string(),
+                                            message: pill.to_string(),
                                         });
                                         hide_hud_after(&hud, 2400);
                                         let total_ms = t_all.elapsed().as_millis() as u64;
@@ -1947,10 +1959,7 @@ async fn run_daemon(
                                                 words: tier0_text.split_whitespace().count(),
                                                 outcome: "failed".to_string(),
                                                 method,
-                                                note: Some(
-                                                    "Window changed before the selection was read — nothing edited"
-                                                        .to_string(),
-                                                ),
+                                                note: Some(note.to_string()),
                                                 audio_ms: Some(audio_ms),
                                                 total_ms,
                                             },

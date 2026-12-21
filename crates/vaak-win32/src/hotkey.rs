@@ -143,6 +143,11 @@ static HOOK_PAUSED: AtomicBool = AtomicBool::new(false);
 /// last seen pause flag, so a pause-then-unpause the thread has not looked at yet still cancels.
 #[cfg(windows)]
 static PAUSE_PENDING: AtomicBool = AtomicBool::new(false);
+/// Set by `set_capture_mode(true)` and consumed by the state machine thread, which then cancels
+/// any recording in progress. While Settings records a key the thread hands every key to it,
+/// the Right Alt release included, so a recording still running would never be told to stop.
+#[cfg(windows)]
+static CAPTURE_PENDING: AtomicBool = AtomicBool::new(false);
 
 /// Inert raw event (vk 0 is never a real key) that `set_paused` sends to wake the state machine
 /// out of its `recv_timeout`, so a pause cancels the recording now rather than on the next key.
@@ -357,6 +362,21 @@ impl Win32HotkeyProvider {
     pub fn set_capture_mode(&self, enabled: bool) {
         CAPTURE_ACTIVE.store(enabled, Ordering::SeqCst);
         self.capture_mode.store(enabled, Ordering::Relaxed);
+        if enabled {
+            // As with pause: the state machine owns the press state, so it does the cancel.
+            // This thread flags it and wakes it; without the wake it would only notice on
+            // the next key or the 5 s timeout.
+            CAPTURE_PENDING.store(true, Ordering::SeqCst);
+            if let Some(tx) = RAW_KEY_TX.get() {
+                let _ = tx.try_send(RawKey {
+                    vk: WAKE_VK,
+                    is_down: false,
+                    is_extended: false,
+                    ctrl: false,
+                    shift: false,
+                });
+            }
+        }
     }
 
     pub fn subscribe_keys(&self) -> broadcast::Receiver<CapturedKey> {
@@ -402,6 +422,18 @@ impl HotkeyProvider for Win32HotkeyProvider {
                     last_quick_tap = None;
                     recording_active.store(false, Ordering::Relaxed);
                 }
+                // Settings started recording a key while a dictation or command was being
+                // recorded (held or hands-free): end it. `right_alt_down` is left alone; it
+                // follows the physical key, below.
+                if CAPTURE_PENDING.swap(false, Ordering::SeqCst) {
+                    if hands_free || press_started.is_some() {
+                        let _ = out_tx.send(HotkeyEvent::Cancel);
+                    }
+                    hands_free = false;
+                    press_started = None;
+                    last_quick_tap = None;
+                    recording_active.store(false, Ordering::Relaxed);
+                }
 
                 let ev = match raw_rx.recv_timeout(Duration::from_secs(5)) {
                     Ok(ev) => ev,
@@ -422,6 +454,12 @@ impl HotkeyProvider for Win32HotkeyProvider {
                 };
 
                 if capture_mode.load(Ordering::Relaxed) {
+                    // Keep following the physical Right Alt, so a release during capture is
+                    // not missed and a later auto-repeat is not taken for a new press.
+                    if ev.vk == VK_RMENU.0 && ev.is_extended {
+                        right_alt_down = ev.is_down;
+                    }
+                    // (The wake sentinel maps to no key, so it is never sent to Settings.)
                     if let Some(captured) = vk_to_captured(ev.vk, ev.is_extended, ev.is_down) {
                         let _ = key_tx.send(captured);
                     }

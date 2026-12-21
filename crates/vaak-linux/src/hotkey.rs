@@ -120,6 +120,27 @@ impl HotkeyStateMachine {
         self.ctrl_down = down;
     }
 
+    /// Ends any recording because something else now owns the keyboard: Settings has started
+    /// recording a key, and from here every key goes to it, the Right Alt release included.
+    /// Returns `Cancel` if a recording (held or hands-free) was in progress. `alt_down` is
+    /// left alone; it follows the physical key through [`Self::track_right_alt`].
+    pub fn cancel_for_key_capture(&mut self) -> Option<HotkeyEvent> {
+        self.hands_free = false;
+        self.press_started = None;
+        self.last_quick_tap = None;
+        if self.recording {
+            self.recording = false;
+            return Some(HotkeyEvent::Cancel);
+        }
+        None
+    }
+
+    /// Follows the physical Right Alt while key capture has the keyboard, so a release during
+    /// capture is not missed and a later auto-repeat is not taken for a new press.
+    pub fn track_right_alt(&mut self, down: bool) {
+        self.alt_down = down;
+    }
+
     pub fn on_escape(&mut self, down: bool) -> Option<HotkeyEvent> {
         if down && self.recording {
             self.recording = false;
@@ -218,6 +239,9 @@ pub struct LinuxHotkeyProvider {
     busy: Arc<AtomicBool>,
     capture_mode: Arc<AtomicBool>,
     key_tx: tokio::sync::broadcast::Sender<CapturedKey>,
+    /// The running listeners' state machine and event channel, set by `start`. Lets
+    /// `set_capture_mode` end a recording at once instead of waiting for the next key.
+    live: Mutex<Option<(Arc<Mutex<HotkeyStateMachine>>, Sender<HotkeyEvent>)>>,
 }
 
 impl LinuxHotkeyProvider {
@@ -229,6 +253,7 @@ impl LinuxHotkeyProvider {
             busy: Arc::new(AtomicBool::new(false)),
             capture_mode: Arc::new(AtomicBool::new(false)),
             key_tx,
+            live: Mutex::new(None),
         }
     }
 
@@ -250,6 +275,20 @@ impl LinuxHotkeyProvider {
 
     pub fn set_capture_mode(&self, enabled: bool) {
         self.capture_mode.store(enabled, Ordering::SeqCst);
+        if !enabled {
+            return;
+        }
+        // A recording in progress would never see its Right Alt release: end it now.
+        let live = self.live.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((sm, out_tx)) = live.as_ref() {
+            let cancelled = sm
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .cancel_for_key_capture();
+            if let Some(evt) = cancelled {
+                let _ = out_tx.send(evt);
+            }
+        }
     }
 
     pub fn subscribe_keys(&self) -> tokio::sync::broadcast::Receiver<CapturedKey> {
@@ -262,6 +301,8 @@ impl HotkeyProvider for LinuxHotkeyProvider {
         #[cfg(target_os = "linux")]
         {
             let sm = Arc::new(Mutex::new(HotkeyStateMachine::new()));
+            *self.live.lock().unwrap_or_else(|e| e.into_inner()) =
+                Some((Arc::clone(&sm), out_tx.clone()));
             let started_evdev = start_evdev_listeners(
                 Arc::clone(&sm),
                 out_tx.clone(),
@@ -406,6 +447,11 @@ fn start_evdev_listeners(
                             continue; // modifier-only device
                         }
                         if capture_mode.load(Ordering::Relaxed) {
+                            if code == KeyCode::KEY_RIGHTALT {
+                                if let Ok(mut guard) = sm.lock() {
+                                    guard.track_right_alt(down);
+                                }
+                            }
                             let label = format!("{code:?}");
                             let _ = key_tx.send(CapturedKey {
                                 code: label.clone(),
@@ -569,6 +615,53 @@ mod tests {
         );
         assert_eq!(held_modifiers([0u8, 0].into_iter()), (false, false));
         assert_eq!(held_modifiers(std::iter::empty()), (false, false));
+    }
+
+    #[test]
+    fn key_capture_ends_a_recording_in_progress() {
+        let t0 = Instant::now();
+        // Held: Right Alt is down and a command is being recorded.
+        let mut sm = HotkeyStateMachine::new();
+        sm.on_ctrl(true);
+        assert!(sm.on_right_alt(true, t0, 350, false, false).is_some());
+        assert_eq!(sm.cancel_for_key_capture(), Some(HotkeyEvent::Cancel));
+        // The release is seen during capture; nothing further is emitted for it.
+        sm.track_right_alt(false);
+        sm.on_ctrl(false);
+        // After capture a fresh press starts a fresh recording.
+        assert_eq!(
+            sm.on_right_alt(true, t0 + Duration::from_secs(3), 350, false, false),
+            Some(HotkeyEvent::StartRecording {
+                intent: RecordIntent::Dictate
+            })
+        );
+
+        // Held, and capture ends before the key is released: the late release stops nothing.
+        let mut sm = HotkeyStateMachine::new();
+        assert!(sm.on_right_alt(true, t0, 350, false, false).is_some());
+        assert_eq!(sm.cancel_for_key_capture(), Some(HotkeyEvent::Cancel));
+        assert_eq!(
+            sm.on_right_alt(false, t0 + Duration::from_secs(1), 350, false, false),
+            None
+        );
+
+        // Hands-free (double tap).
+        let mut sm = HotkeyStateMachine::new();
+        sm.on_right_alt(true, t0, 350, false, false);
+        sm.on_right_alt(false, t0 + Duration::from_millis(80), 350, false, false);
+        sm.on_right_alt(true, t0 + Duration::from_millis(200), 350, false, false);
+        sm.on_right_alt(false, t0 + Duration::from_millis(260), 350, false, false);
+        assert_eq!(sm.cancel_for_key_capture(), Some(HotkeyEvent::Cancel));
+        // It is over: the next press starts a new recording, it does not "stop" the old one.
+        assert_eq!(
+            sm.on_right_alt(true, t0 + Duration::from_secs(3), 350, false, false),
+            Some(HotkeyEvent::StartRecording {
+                intent: RecordIntent::Dictate
+            })
+        );
+
+        // Nothing being recorded: nothing to cancel.
+        assert_eq!(HotkeyStateMachine::new().cancel_for_key_capture(), None);
     }
 
     #[test]

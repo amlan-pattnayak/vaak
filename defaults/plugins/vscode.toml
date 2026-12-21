@@ -48,3 +48,21 @@ steps = [
   { kind = "paste_payload" },
   { kind = "press_enter" },
 ]
+
+# `{n:number}` is a slot: it takes a whole number from what you say ("240", or "two hundred
+# and forty") and puts it wherever a step has `{{n}}`. A trigger with a slot only matches
+# when nothing else is said after it, so "go to line 240 of the spec" is typed as dictation.
+[[actions]]
+id = "goto_line"
+label = "Go to Line"
+triggers = ["go to line {n:number}", "jump to line {n:number}"]
+safety = "read_only"
+allow_in_editable = true
+require_payload = false
+auto_submit = true
+steps = [
+  { kind = "send_keys", keys = "Ctrl+G" },
+  { kind = "wait_ms", ms = 90 },
+  { kind = "paste_template", template = "{{n}}" },
+  { kind = "press_enter" },
+]

@@ -429,7 +429,13 @@ impl PluginRegistry {
                 continue;
             }
             match load_plugin_file(&path) {
-                Ok(spec) => plugins.push(spec),
+                Ok(spec) => {
+                    // The pack loads; a trigger with a slot mistake is left out of matching.
+                    for problem in trigger_problems(&spec) {
+                        load_errors.push(format!("{problem} (in {})", path.display()));
+                    }
+                    plugins.push(spec)
+                }
                 Err(e) => load_errors.push(format!("{e:#}")),
             }
         }
@@ -439,8 +445,9 @@ impl PluginRegistry {
         Ok(reg)
     }
 
-    /// One message per pack file that `load_dir` skipped because it couldn't be read or parsed
-    /// (each names the file). Empty when every pack loaded.
+    /// One message per pack file that `load_dir` skipped because it couldn't be read or parsed,
+    /// and one per trigger it left out because of a slot mistake (each names the file). Empty
+    /// when every pack and trigger loaded.
     pub fn load_errors(&self) -> &[String] {
         &self.load_errors
     }
@@ -472,7 +479,7 @@ impl PluginRegistry {
     /// them. While a terminal (or an unidentified window) is focused, actions that read the
     /// selection never match: copying there means Ctrl+C, which interrupts the running program.
     ///
-    /// Triggers ignore case and punctuation (see `strip_trigger_prefix`). Only if nothing
+    /// Triggers ignore case and punctuation (see `match_trigger`). Only if nothing
     /// matches as said, a second pass lets the first word be a known Whisper mishearing
     /// (`FIRST_WORD_ALIASES`), so an alias never changes a match the triggers already make.
     pub fn match_intent(&self, tier0_text: &str, ctx: &TargetContext) -> Option<ExecutionPlan> {
@@ -528,7 +535,7 @@ impl PluginRegistry {
 
         // Every eligible (pack, action, trigger) for this window, from every pack that
         // matches it.
-        let mut candidates: Vec<(&PluginSpec, &PluginAction, &str)> = Vec::new();
+        let mut candidates: Vec<(&PluginSpec, &PluginAction, Vec<TriggerPart>)> = Vec::new();
         for plugin in &self.plugins {
             if !plugin.enabled || !context_matches(&plugin.matcher, ctx) {
                 continue;
@@ -550,12 +557,19 @@ impl PluginRegistry {
                     .iter()
                     .map(String::as_str)
                     .filter(|t| !t.trim().is_empty())
+                {
+                    // A trigger whose slots are malformed never matches; `load_dir` reports it.
+                    let Ok(parts) = parse_trigger(trigger) else {
+                        continue;
+                    };
                     // One-word triggers are for the command key only (see `match_intent`).
                     // Words are counted the way triggers are matched, so "pause-video" is
-                    // two words and "pause !" is one.
-                    .filter(|t| explicit_command || trigger_words(t).len() > 1)
-                {
-                    candidates.push((plugin, action, trigger));
+                    // two words and "pause !" is one. Slots are not words: "tab {n:number}"
+                    // is a one-word trigger.
+                    if !explicit_command && literal_words(&parts) < 2 {
+                        continue;
+                    }
+                    candidates.push((plugin, action, parts));
                 }
             }
         }
@@ -568,14 +582,42 @@ impl PluginRegistry {
         // agree: in Gmail, "search google rust" is the global "search google" on both keys,
         // not Gmail's shorter "search" on the command key and the global one on the
         // dictation key. It also keeps GitHub's "find file" ahead of its own "find".
-        candidates.sort_by_cached_key(|(_, _, t)| {
-            let words = trigger_words(t);
-            let letters: usize = words.iter().map(String::len).sum();
-            std::cmp::Reverse((words.len(), letters))
+        // A slot counts as one word and no letters, so "go to line {n:number}" outranks
+        // "go to", and a fully literal trigger outranks a slotted one of the same length.
+        candidates.sort_by_cached_key(|(_, _, parts)| {
+            let letters: usize = parts
+                .iter()
+                .map(|p| match p {
+                    TriggerPart::Word(w) => w.len(),
+                    TriggerPart::Slot(_) => 0,
+                })
+                .sum();
+            std::cmp::Reverse((parts.len(), letters))
         });
 
-        for (plugin, action, trigger) in candidates {
-            if let Some(rest) = strip_trigger_prefix(trimmed, trigger, allow_alias) {
+        for (plugin, action, parts) in &candidates {
+            if let Some(found) = match_trigger(trimmed, parts, allow_alias) {
+                let rest = found.rest;
+                let has_slots = !found.slots.is_empty();
+                // A slotted trigger must account for the whole utterance: "go to line 240" is
+                // a command, "go to line 240 of the contract and check it" is a sentence.
+                // Only an action that asks for a payload may have words after its slots.
+                if has_slots
+                    && !action.require_payload
+                    && !rest.trim_matches(is_word_separator).is_empty()
+                {
+                    continue;
+                }
+                // Slot values go into the steps here, so the plan the executors get is fully
+                // resolved. `None`: a keystroke built from a slot is not a real chord.
+                let Some(steps) = resolve_slots(&action.steps, &found.slots) else {
+                    continue;
+                };
+                // A trigger that lacks a slot the steps use would type `{{n}}` out as it
+                // stands. `load_dir` reports such a trigger; here it simply does not match.
+                if leaves_a_slot_unfilled(action, &steps) {
+                    continue;
+                }
                 let mut payload = rest.trim().to_string();
                 if action.strip_trailing_punctuation {
                     payload = payload
@@ -600,7 +642,7 @@ impl PluginRegistry {
                     action_label: action.label.clone(),
                     payload,
                     effective_auto_submit,
-                    steps: action.steps.clone(),
+                    steps,
                 });
             }
         }
@@ -673,45 +715,467 @@ fn trigger_words(trigger: &str) -> Vec<String> {
         .collect()
 }
 
-/// Matches `trigger` against the first words of `input`, ignoring case and the punctuation in
-/// [`is_word_separator`], whole words only ("googled" never matches "google"). Returns the rest
-/// of the original `input` after the trigger, with leading separators trimmed and its own
-/// capitalization kept: `("Insert, To Do, Test the Card.", "insert to-do")` → `"Test the Card."`.
+/// One element of a trigger: a word to be said, or a slot that takes a value from what is
+/// said. `"go to line {n:number}"` is three words and a slot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum TriggerPart {
+    /// Lowercased, as [`trigger_words`] gives it.
+    Word(String),
+    Slot(Slot),
+}
+
+/// A named value in a trigger, written `{name:type}`. Its value replaces `{{name}}` in the
+/// action's `send_keys`, `paste_template` and `open_url` steps.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Slot {
+    name: String,
+    kind: SlotKind,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum SlotKind {
+    /// `{n:number}` or `{n:number:1-9}`: a whole number, said as digits ("240", "1,240") or
+    /// in words ("two hundred and forty"), optionally limited to a range.
+    Number { min: u64, max: u64 },
+    /// `{way:up|down}`: one word from a fixed list. The value is the word as the pack
+    /// spells it.
+    Choice(Vec<String>),
+}
+
+/// Names a slot may not take, because steps already give them a meaning.
+const RESERVED_SLOT_NAMES: &[&str] = &["payload", "query", "clipboard", "date", "time"];
+
+/// Splits a trigger into words and slots. A trigger with no `{` or `}` is just its words, as
+/// before slots existed. `Err` describes a slot mistake; such a trigger never matches.
+fn parse_trigger(trigger: &str) -> std::result::Result<Vec<TriggerPart>, String> {
+    let mut parts = Vec::new();
+    let mut names: Vec<&str> = Vec::new();
+    for token in trigger.split_whitespace() {
+        if !token.contains(['{', '}']) {
+            parts.extend(trigger_words(token).into_iter().map(TriggerPart::Word));
+            continue;
+        }
+        let inner = token
+            .strip_prefix('{')
+            .and_then(|t| t.strip_suffix('}'))
+            .filter(|t| !t.contains(['{', '}']))
+            .ok_or_else(|| {
+                format!("`{token}` is not a slot: write `{{name:number}}` or `{{name:a|b}}` with spaces around it")
+            })?;
+        let (name, spec) = inner
+            .split_once(':')
+            .ok_or_else(|| format!("slot `{token}` needs a type: `{{name:number}}` or `{{name:a|b}}`"))?;
+        if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+            return Err(format!("slot `{token}`: the name may only use letters, digits and `_`"));
+        }
+        if RESERVED_SLOT_NAMES.contains(&name) {
+            return Err(format!("slot `{token}`: `{name}` already has a meaning in steps; pick another name"));
+        }
+        if names.contains(&name) {
+            return Err(format!("slot name `{name}` is used twice"));
+        }
+        names.push(name);
+        let kind = parse_slot_kind(spec).map_err(|why| format!("slot `{token}`: {why}"))?;
+        parts.push(TriggerPart::Slot(Slot {
+            name: name.to_string(),
+            kind,
+        }));
+    }
+    Ok(parts)
+}
+
+/// The part of a slot after `name:`.
+fn parse_slot_kind(spec: &str) -> std::result::Result<SlotKind, String> {
+    if spec == "number" {
+        return Ok(SlotKind::Number {
+            min: 0,
+            max: u64::MAX,
+        });
+    }
+    if let Some(range) = spec.strip_prefix("number:") {
+        let bounds = range
+            .split_once('-')
+            .and_then(|(lo, hi)| Some((lo.parse::<u64>().ok()?, hi.parse::<u64>().ok()?)))
+            .filter(|(lo, hi)| lo <= hi);
+        let (min, max) =
+            bounds.ok_or_else(|| format!("`{range}` is not a range; write it like `1-9`"))?;
+        return Ok(SlotKind::Number { min, max });
+    }
+    let options: Vec<String> = spec.split('|').map(str::to_string).collect();
+    if options.len() < 2 {
+        return Err(format!(
+            "unknown type `{spec}`; use `number`, `number:1-9`, or a list like `up|down`"
+        ));
+    }
+    for o in &options {
+        // One spoken word each, so it lines up with one word of the utterance.
+        if o.is_empty() || trigger_words(o) != [o.to_lowercase()] {
+            return Err(format!("`{o}` is not a single word"));
+        }
+    }
+    Ok(SlotKind::Choice(options))
+}
+
+/// How many of a trigger's parts are words to be said.
+fn literal_words(parts: &[TriggerPart]) -> usize {
+    parts
+        .iter()
+        .filter(|p| matches!(p, TriggerPart::Word(_)))
+        .count()
+}
+
+/// The names in `{{name}}` placeholders in `text`.
+fn placeholder_names(text: &str) -> Vec<&str> {
+    let mut names = Vec::new();
+    let mut rest = text;
+    while let Some(open) = rest.find("{{") {
+        let after = &rest[open + 2..];
+        let Some(close) = after.find("}}") else { break };
+        let name = &after[..close];
+        if !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+            names.push(name);
+        }
+        rest = &after[close + 2..];
+    }
+    names
+}
+
+/// The text of a step that slot values are put into.
+fn step_template(step: &ActionStep) -> Option<&str> {
+    match step {
+        ActionStep::SendKeys { keys } => Some(keys),
+        ActionStep::PasteTemplate { template } | ActionStep::OpenUrl { template } => Some(template),
+        _ => None,
+    }
+}
+
+/// Slot mistakes in a pack, one message per trigger, each naming the pack and action. These
+/// triggers never match; the rest of the pack works.
 ///
-/// With `allow_alias`, the first word of a trigger of two or more words may also be heard as one
-/// of its [`FIRST_WORD_ALIASES`], but then the utterance must be the whole trigger: "Made this
-/// concise." matches "make this concise"; "Made this concise for the client." does not.
-fn strip_trigger_prefix<'a>(input: &'a str, trigger: &str, allow_alias: bool) -> Option<&'a str> {
-    let trig = trigger_words(trigger);
-    if trig.is_empty() {
+/// Besides malformed slots, in an action that uses slots every trigger must supply each slot
+/// its steps ask for. Otherwise `{{n}}` would be typed out literally by the trigger that lacks
+/// it. (Actions with no slots are not checked, so a template may still contain a literal
+/// `{{something}}` as before.)
+fn trigger_problems(spec: &PluginSpec) -> Vec<String> {
+    let mut problems = Vec::new();
+    for action in &spec.actions {
+        let parsed: Vec<(&str, std::result::Result<Vec<TriggerPart>, String>)> = action
+            .triggers
+            .iter()
+            .map(|t| (t.as_str(), parse_trigger(t)))
+            .collect();
+        let uses_slots = parsed.iter().any(|(_, p)| {
+            p.as_ref()
+                .is_ok_and(|parts| literal_words(parts) < parts.len())
+        });
+        let wanted: Vec<&str> = action
+            .steps
+            .iter()
+            .filter_map(step_template)
+            .flat_map(placeholder_names)
+            .filter(|n| !RESERVED_SLOT_NAMES.contains(n))
+            .collect();
+        for (trigger, result) in &parsed {
+            let why = match result {
+                Err(why) => why.clone(),
+                Ok(parts) if uses_slots => {
+                    let missing = wanted.iter().find(|n| !slot_names(parts).contains(*n));
+                    match missing {
+                        Some(n) => format!("the steps use `{{{{{n}}}}}`, which this trigger has no slot for"),
+                        None => continue,
+                    }
+                }
+                Ok(_) => continue,
+            };
+            problems.push(format!(
+                "trigger \"{trigger}\" of {}.{} left out: {why}",
+                spec.id, action.id
+            ));
+        }
+    }
+    problems
+}
+
+/// True if `steps` (already resolved for one trigger) still hold a `{{name}}` that another
+/// trigger of the same action declares as a slot.
+fn leaves_a_slot_unfilled(action: &PluginAction, steps: &[ActionStep]) -> bool {
+    let mut left = steps
+        .iter()
+        .filter_map(step_template)
+        .flat_map(placeholder_names)
+        .filter(|n| !RESERVED_SLOT_NAMES.contains(n))
+        .peekable();
+    if left.peek().is_none() {
+        return false; // the usual case: nothing to look up
+    }
+    let declared: Vec<String> = action
+        .triggers
+        .iter()
+        .filter_map(|t| parse_trigger(t).ok())
+        .flat_map(|parts| slot_names(&parts).into_iter().map(str::to_string).collect::<Vec<_>>())
+        .collect();
+    left.any(|n| declared.iter().any(|d| d == n))
+}
+
+fn slot_names(parts: &[TriggerPart]) -> Vec<&str> {
+    parts
+        .iter()
+        .filter_map(|p| match p {
+            TriggerPart::Slot(s) => Some(s.name.as_str()),
+            TriggerPart::Word(_) => None,
+        })
+        .collect()
+}
+
+/// A trigger matched against an utterance.
+struct TriggerMatch<'a> {
+    /// What was said after the trigger.
+    rest: &'a str,
+    /// Each slot's name and value, in trigger order.
+    slots: Vec<(String, String)>,
+}
+
+/// Matches a parsed trigger against the first words of `input`, ignoring case and the
+/// punctuation in [`is_word_separator`], whole words only ("googled" never matches "google").
+/// A slot takes the word or words its type accepts. The rest of the original `input` after the
+/// trigger is returned with leading separators trimmed and its own capitalization kept:
+/// `("Insert, To Do, Test the Card.", "insert to-do")` → `"Test the Card."`.
+///
+/// With `allow_alias`, the first word of a trigger of two or more parts may also be heard as
+/// one of its [`FIRST_WORD_ALIASES`], but then the utterance must be the whole trigger: "Made
+/// this concise." matches "make this concise"; "Made this concise for the client." does not.
+fn match_trigger<'a>(
+    input: &'a str,
+    parts: &[TriggerPart],
+    allow_alias: bool,
+) -> Option<TriggerMatch<'a>> {
+    if parts.is_empty() {
         return None; // a trigger of only punctuation would match everything
     }
     let said = words_with_ends(input);
-    if said.len() < trig.len() {
-        return None;
-    }
+    let mut at = 0; // index into `said`
     let mut via_alias = false;
-    for (i, (t, (w, _))) in trig.iter().zip(&said).enumerate() {
-        let w = w.to_lowercase();
-        if w == *t {
-            continue;
+    let mut slots = Vec::new();
+    for (i, part) in parts.iter().enumerate() {
+        let (heard, _) = *said.get(at)?;
+        match part {
+            TriggerPart::Word(want) => {
+                let heard = heard.to_lowercase();
+                if heard != *want {
+                    let alias = allow_alias
+                        && i == 0
+                        && parts.len() >= 2
+                        && first_word_alias(&heard) == Some(want.as_str());
+                    if !alias {
+                        return None;
+                    }
+                    via_alias = true;
+                }
+                at += 1;
+            }
+            TriggerPart::Slot(slot) => match &slot.kind {
+                SlotKind::Number { min, max } => {
+                    let (value, used) = spoken_number(input, &said[at..])?;
+                    if value < *min || value > *max {
+                        return None;
+                    }
+                    slots.push((slot.name.clone(), value.to_string()));
+                    at += used;
+                }
+                SlotKind::Choice(options) => {
+                    let heard = heard.to_lowercase();
+                    let option = options.iter().find(|o| o.to_lowercase() == heard)?;
+                    slots.push((slot.name.clone(), option.clone()));
+                    at += 1;
+                }
+            },
         }
-        if allow_alias && i == 0 && trig.len() >= 2 && first_word_alias(&w) == Some(t.as_str()) {
-            via_alias = true;
-            continue;
-        }
-        return None;
     }
-    let end = said[trig.len() - 1].1;
+    let end = said[at - 1].1;
     let rest = input[end..].trim_start_matches(is_word_separator);
     if via_alias && !rest.is_empty() {
         return None;
     }
-    Some(rest)
+    Some(TriggerMatch { rest, slots })
+}
+
+/// Reads a whole number from the start of `words` (the words of `input`, with their end
+/// offsets). Returns the value and how many words it took.
+///
+/// Two forms, never mixed:
+/// - digits: "240". Whisper writes thousands with a comma, and the comma splits words, so
+///   "1,240" arrives as "1" and "240"; a three-digit word straight after a comma is joined on.
+/// - English words: "seven", "twenty three", "two hundred and forty", "three thousand".
+///
+/// Decimals are not numbers here ("1.5" is the words "1" and "5", and reads as 1). Nor are
+/// digit-by-digit readings ("two four zero") or ordinals ("third").
+fn spoken_number(input: &str, words: &[(&str, usize)]) -> Option<(u64, usize)> {
+    let (first, first_end) = *words.first()?;
+    if first.bytes().all(|b| b.is_ascii_digit()) {
+        let mut digits = first.to_string();
+        let mut used = 1;
+        let mut prev_end = first_end;
+        // "1,240" and "1,240,000": only groups of exactly three digits, only after a comma.
+        if first.len() <= 3 {
+            while let Some(&(next, next_end)) = words.get(used) {
+                let gap = &input[prev_end..next_end - next.len()];
+                if gap != "," || next.len() != 3 || !next.bytes().all(|b| b.is_ascii_digit()) {
+                    break;
+                }
+                digits.push_str(next);
+                used += 1;
+                prev_end = next_end;
+            }
+        }
+        return digits.parse::<u64>().ok().map(|v| (v, used));
+    }
+    number_from_words(words.iter().map(|(w, _)| *w))
+}
+
+/// What a number word contributes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NumberWord {
+    /// 1 to 9.
+    Unit(u64),
+    /// 10 to 19.
+    Teen(u64),
+    /// 20, 30, … 90.
+    Tens(u64),
+    Hundred,
+    Thousand,
+    And,
+}
+
+fn number_word(word: &str) -> Option<NumberWord> {
+    use NumberWord::*;
+    Some(match word {
+        "one" => Unit(1),
+        "two" => Unit(2),
+        "three" => Unit(3),
+        "four" => Unit(4),
+        "five" => Unit(5),
+        "six" => Unit(6),
+        "seven" => Unit(7),
+        "eight" => Unit(8),
+        "nine" => Unit(9),
+        "ten" => Teen(10),
+        "eleven" => Teen(11),
+        "twelve" => Teen(12),
+        "thirteen" => Teen(13),
+        "fourteen" => Teen(14),
+        "fifteen" => Teen(15),
+        "sixteen" => Teen(16),
+        "seventeen" => Teen(17),
+        "eighteen" => Teen(18),
+        "nineteen" => Teen(19),
+        "twenty" => Tens(20),
+        "thirty" => Tens(30),
+        "forty" => Tens(40),
+        "fifty" => Tens(50),
+        "sixty" => Tens(60),
+        "seventy" => Tens(70),
+        "eighty" => Tens(80),
+        "ninety" => Tens(90),
+        "hundred" => Hundred,
+        "thousand" => Thousand,
+        "and" => And,
+        _ => return None,
+    })
+}
+
+/// Reads an English cardinal below one million from the start of `words`, taking as many
+/// words as form one number: "twenty three files" is 23 from two words. Returns the value and
+/// the number of words taken, or `None` if the first word starts no number.
+fn number_from_words<'a>(words: impl Iterator<Item = &'a str>) -> Option<(u64, usize)> {
+    use NumberWord::*;
+    let words: Vec<String> = words.map(str::to_lowercase).collect();
+    if words.first().map(String::as_str) == Some("zero") {
+        return Some((0, 1));
+    }
+    let mut total = 0u64; // thousands already closed off
+    let mut group = 0u64; // the hundreds, tens and units being built
+    let mut used = 0;
+    let mut last: Option<NumberWord> = None;
+    let mut had_thousand = false;
+    for (i, word) in words.iter().enumerate() {
+        let Some(kind) = number_word(word) else { break };
+        // Each word must be able to follow the one before it.
+        let fresh = matches!(last, None | Some(Hundred) | Some(Thousand) | Some(And));
+        let ok = match kind {
+            Unit(_) => fresh || matches!(last, Some(Tens(_))),
+            Teen(_) | Tens(_) => fresh,
+            Hundred => matches!(last, Some(Unit(_))) && group < 10,
+            Thousand => group > 0 && !had_thousand && !matches!(last, Some(And)),
+            // "and" only joins: after "hundred" or "thousand", before more of the number.
+            And => {
+                matches!(last, Some(Hundred) | Some(Thousand))
+                    && words.get(i + 1).and_then(|w| number_word(w)).is_some_and(|next| {
+                        matches!(next, Unit(_) | Teen(_) | Tens(_))
+                    })
+            }
+        };
+        if !ok {
+            break;
+        }
+        match kind {
+            Unit(v) | Teen(v) | Tens(v) => group += v,
+            Hundred => group *= 100,
+            Thousand => {
+                total = group * 1000;
+                group = 0;
+                had_thousand = true;
+            }
+            And => {}
+        }
+        last = Some(kind);
+        used = i + 1;
+    }
+    (used > 0).then_some((total + group, used))
+}
+
+/// Puts slot values into the steps that take them: `{{name}}` in `send_keys`, `paste_template`
+/// and `open_url` (percent-encoded there). Other placeholders are left for the executors.
+///
+/// Returns `None` if a keystroke built from a slot is not a chord `parse_chord` accepts, so
+/// the trigger does not match: the executors skip an unparseable chord silently, and the
+/// action would otherwise run without it.
+fn resolve_slots(steps: &[ActionStep], slots: &[(String, String)]) -> Option<Vec<ActionStep>> {
+    if slots.is_empty() {
+        return Some(steps.to_vec());
+    }
+    let fill = |text: &str, encode: bool| {
+        let mut out = text.to_string();
+        for (name, value) in slots {
+            let value = if encode { percent_encode_query(value) } else { value.clone() };
+            out = out.replace(&format!("{{{{{name}}}}}"), &value);
+        }
+        out
+    };
+    steps
+        .iter()
+        .map(|step| {
+            Some(match step {
+                ActionStep::SendKeys { keys } => {
+                    let filled = fill(keys, false);
+                    if filled != *keys && crate::ports::parse_chord(&filled).is_none() {
+                        return None;
+                    }
+                    ActionStep::SendKeys { keys: filled }
+                }
+                ActionStep::PasteTemplate { template } => ActionStep::PasteTemplate {
+                    template: fill(template, false),
+                },
+                ActionStep::OpenUrl { template } => ActionStep::OpenUrl {
+                    template: fill(template, true),
+                },
+                other => other.clone(),
+            })
+        })
+        .collect()
 }
 
 /// Words Whisper writes for the first word of a spoken command, as `(heard, meant)`. Kept short
-/// and explicit on purpose (no fuzzy matching); see `strip_trigger_prefix` for where they apply.
+/// and explicit on purpose (no fuzzy matching); see `match_trigger` for where they apply.
 const FIRST_WORD_ALIASES: &[(&str, &str)] = &[
     // daemon.log: "Made this concise." for "make this concise".
     ("made", "make"),
@@ -1492,6 +1956,342 @@ steps = [{ kind = "paste_payload" }]
         assert_eq!(plan.action_id, "made_notes");
         let plan = reg.match_intent("Make notes.", &notepad_ctx(true)).expect("make notes");
         assert_eq!(plan.action_id, "make_notes");
+    }
+
+    fn parts(trigger: &str) -> Vec<TriggerPart> {
+        parse_trigger(trigger).unwrap_or_else(|e| panic!("{trigger}: {e}"))
+    }
+
+    fn word(w: &str) -> TriggerPart {
+        TriggerPart::Word(w.to_string())
+    }
+
+    #[test]
+    fn triggers_parse_into_words_and_slots() {
+        // No braces: exactly the words, as before slots existed.
+        assert_eq!(parts("Insert To-Do"), vec![word("insert"), word("to"), word("do")]);
+        assert!(parts("...").is_empty());
+
+        assert_eq!(
+            parts("go to line {n:number}"),
+            vec![
+                word("go"),
+                word("to"),
+                word("line"),
+                TriggerPart::Slot(Slot {
+                    name: "n".into(),
+                    kind: SlotKind::Number { min: 0, max: u64::MAX },
+                }),
+            ]
+        );
+        assert_eq!(
+            parts("tab {n:number:1-8}")[1],
+            TriggerPart::Slot(Slot {
+                name: "n".into(),
+                kind: SlotKind::Number { min: 1, max: 8 },
+            })
+        );
+        assert_eq!(
+            parts("scroll {way:Up|down}")[1],
+            TriggerPart::Slot(Slot {
+                name: "way".into(),
+                kind: SlotKind::Choice(vec!["Up".into(), "down".into()]),
+            })
+        );
+        // A slot is not a word to be said.
+        assert_eq!(literal_words(&parts("tab {n:number}")), 1);
+        assert_eq!(literal_words(&parts("go to line {n:number}")), 3);
+
+        for bad in [
+            "line {n}",                  // no type
+            "line {n:numbr}",            // unknown type
+            "line {n:number:9-1}",       // empty range
+            "line {n:number:a-b}",       // not a range
+            "line {:number}",            // no name
+            "line {my-n:number}",        // bad name
+            "line {payload:number}",     // name already means something in steps
+            "from {n:number} to {n:number}", // same name twice
+            "line{n:number}",            // not on its own
+            "line {n:number}.",          // not on its own
+            "turn {way:up|}",            // empty option
+            "turn {way:up|far-down}",    // an option of two words
+            "line {n:number",            // unclosed
+        ] {
+            assert!(parse_trigger(bad).is_err(), "{bad} should be rejected");
+        }
+    }
+
+    #[test]
+    fn numbers_are_read_as_digits_or_as_words() {
+        let read = |text: &str| spoken_number(text, &words_with_ends(text));
+        // Digits, and Whisper's comma for thousands (which the tokenizer splits).
+        assert_eq!(read("240"), Some((240, 1)));
+        assert_eq!(read("240."), Some((240, 1)));
+        assert_eq!(read("1,240"), Some((1240, 2)));
+        assert_eq!(read("1,240,000 rows"), Some((1_240_000, 3)));
+        assert_eq!(read("7 files"), Some((7, 1)));
+        // Only a comma joins, and only groups of three digits.
+        assert_eq!(read("1, 240"), Some((1, 1)));
+        assert_eq!(read("1 240"), Some((1, 1)));
+        assert_eq!(read("12,34"), Some((12, 1)));
+        assert_eq!(read("1240,500"), Some((1240, 1)));
+        // A decimal is not a number here: only its whole part is read, and the rest is left.
+        assert_eq!(read("1.5"), Some((1, 1)));
+
+        // Words.
+        assert_eq!(read("zero"), Some((0, 1)));
+        assert_eq!(read("Seven"), Some((7, 1)));
+        assert_eq!(read("nineteen"), Some((19, 1)));
+        assert_eq!(read("twenty"), Some((20, 1)));
+        assert_eq!(read("twenty-three"), Some((23, 2)));
+        assert_eq!(read("two hundred"), Some((200, 2)));
+        assert_eq!(read("two hundred and forty"), Some((240, 4)));
+        assert_eq!(read("two hundred forty one"), Some((241, 4)));
+        assert_eq!(read("three thousand"), Some((3000, 2)));
+        assert_eq!(read("one thousand two hundred and forty"), Some((1240, 6)));
+        assert_eq!(read("twelve thousand and five"), Some((12_005, 4)));
+        assert_eq!(read("nine hundred ninety nine thousand nine hundred ninety nine"), Some((999_999, 8)));
+
+        // It stops where the number stops.
+        assert_eq!(read("twenty three files"), Some((23, 2)));
+        assert_eq!(read("two hundred and done"), Some((200, 2)));
+        assert_eq!(read("five and six"), Some((5, 1)));
+        // Digit-by-digit readings and odd orders are not joined up.
+        assert_eq!(read("two four zero"), Some((2, 1)));
+        assert_eq!(read("twenty thirty"), Some((20, 1)));
+        assert_eq!(read("nineteen two"), Some((19, 1)));
+        assert_eq!(read("twenty one hundred"), Some((21, 2)));
+        assert_eq!(read("two thousand three thousand"), Some((2003, 3)));
+
+        // Not numbers.
+        for text in ["", "line", "hundred", "thousand", "and five", "third", "2nd", "30%", "x2"] {
+            assert_eq!(read(text), None, "{text:?}");
+        }
+    }
+
+    fn vscode_ctx() -> TargetContext {
+        TargetContext {
+            // The editor has focus, so only `allow_in_editable` actions can run.
+            focus_editable: true,
+            ..app_ctx("Code.exe", "main.rs - vaak - Visual Studio Code")
+        }
+    }
+
+    #[test]
+    fn the_built_in_go_to_line_takes_a_number_and_nothing_else() {
+        let reg = default_registry();
+        let ctx = vscode_ctx();
+
+        for (said, line) in [
+            ("Go to line 240.", "240"),
+            ("go to line 1,240", "1240"),
+            ("Go to line two hundred and forty.", "240"),
+            ("Jump to line seven", "7"),
+            ("Go to, line 12!", "12"),
+        ] {
+            // Three words are said, so the dictation key takes it too.
+            for plan in [reg.match_intent(said, &ctx), reg.match_command(said, &ctx)] {
+                let plan = plan.unwrap_or_else(|| panic!("{said:?} should match"));
+                assert_eq!((plan.plugin_id.as_str(), plan.action_id.as_str()), ("vscode", "goto_line"));
+                assert_eq!(plan.payload, "", "{said:?}");
+                assert!(plan.effective_auto_submit);
+                // The plan is fully resolved: the executors see the number, not `{{n}}`.
+                assert_eq!(
+                    plan.steps,
+                    vec![
+                        ActionStep::SendKeys { keys: "Ctrl+G".into() },
+                        ActionStep::WaitMs { ms: 90 },
+                        ActionStep::PasteTemplate { template: line.into() },
+                        ActionStep::PressEnter,
+                    ],
+                    "{said:?}"
+                );
+            }
+        }
+
+        // The whole utterance must be the command: anything after the number makes it a
+        // sentence, and it is typed.
+        for said in [
+            "Go to line 240 of the contract and check it.",
+            "Go to line 240 please",
+            "Go to line 1.5", // a decimal leaves "5" over
+            "Go to line",
+            "Go to line forty-ish",
+            "Go to line number 240",
+            "Go to the line 240",
+        ] {
+            let plan = reg.match_intent(said, &ctx);
+            assert!(
+                plan.as_ref().map_or(true, |p| p.action_id != "goto_line"),
+                "{said:?} should not go to a line"
+            );
+            let plan = reg.match_command(said, &ctx);
+            assert!(
+                plan.as_ref().map_or(true, |p| p.action_id != "goto_line"),
+                "{said:?} should not go to a line on the command key"
+            );
+        }
+
+        // Only in VS Code.
+        assert!(reg
+            .match_command("go to line 240", &app_ctx("WINWORD.EXE", "Report - Word"))
+            .is_none());
+    }
+
+    const SLOT_PACK: &str = r#"
+id = "slots"
+label = "Slots"
+
+[[actions]]
+id = "tab"
+label = "Tab"
+triggers = ["tab {n:number:1-8}"]
+require_payload = false
+steps = [{ kind = "send_keys", keys = "Ctrl+{{n}}" }]
+
+[[actions]]
+id = "scroll"
+label = "Scroll"
+triggers = ["scroll page {way:Up|down}"]
+require_payload = false
+steps = [{ kind = "send_keys", keys = "{{way}}" }]
+
+[[actions]]
+id = "zoom"
+label = "Zoom"
+triggers = ["set zoom {pct:number} {unit:percent|times}"]
+require_payload = false
+steps = [{ kind = "send_keys", keys = "Ctrl+{{pct}}" }]
+
+[[actions]]
+id = "issue"
+label = "Open issue"
+triggers = ["open issue {id:number} in {repo:core|docs}"]
+require_payload = false
+steps = [{ kind = "open_url", template = "https://example.com/{{repo}}/issues/{{id}}?q={{query}}" }]
+
+[[actions]]
+id = "note"
+label = "Note on line"
+triggers = ["note on line {n:number}"]
+steps = [{ kind = "paste_template", template = "L{{n}}: {{payload}}" }]
+"#;
+
+    fn slot_registry() -> PluginRegistry {
+        PluginRegistry::from_specs(vec![toml::from_str(SLOT_PACK).expect("valid slot pack")])
+    }
+
+    #[test]
+    fn slot_values_are_resolved_into_the_plan() {
+        let reg = slot_registry();
+        let ctx = app_ctx("chrome.exe", "Example - Google Chrome");
+        let keys = |said: &str| {
+            reg.match_command(said, &ctx).map(|p| match &p.steps[0] {
+                ActionStep::SendKeys { keys } => keys.clone(),
+                other => panic!("unexpected step {other:?}"),
+            })
+        };
+
+        // A number inside a chord, within its range, said either way.
+        assert_eq!(keys("tab 3").as_deref(), Some("Ctrl+3"));
+        assert_eq!(keys("Tab three.").as_deref(), Some("Ctrl+3"));
+        assert_eq!(keys("tab 0"), None);
+        assert_eq!(keys("tab 9"), None);
+        assert_eq!(keys("tab twelve"), None);
+        assert_eq!(keys("tab 3 please"), None);
+
+        // A choice gives the word as the pack spells it, whatever case was heard.
+        assert_eq!(keys("scroll page up").as_deref(), Some("Up"));
+        assert_eq!(keys("Scroll page DOWN.").as_deref(), Some("down"));
+        assert_eq!(keys("scroll page sideways"), None);
+        assert_eq!(keys("scroll page"), None);
+
+        // A keystroke built from a slot that is not a real chord is not sent as nothing:
+        // the trigger does not match. ("Ctrl+150" is not a key; "Ctrl+5" is.)
+        assert_eq!(keys("set zoom 150 percent"), None);
+        assert_eq!(keys("set zoom 5 times").as_deref(), Some("Ctrl+5"));
+
+        // Slots in a URL; `{{query}}` is still the executor's to fill.
+        let plan = reg.match_command("open issue 1,204 in docs", &ctx).expect("issue");
+        assert_eq!(
+            plan.steps,
+            vec![ActionStep::OpenUrl {
+                template: "https://example.com/docs/issues/1204?q={{query}}".into()
+            }]
+        );
+
+        // An action that asks for a payload keeps the words after its slots.
+        let plan = reg.match_command("Note on line 12: check the retry.", &ctx).expect("note");
+        assert_eq!(plan.payload, "check the retry");
+        assert_eq!(
+            plan.steps,
+            vec![ActionStep::PasteTemplate { template: "L12: {{payload}}".into() }]
+        );
+        assert!(reg.match_command("note on line 12", &ctx).is_none());
+    }
+
+    #[test]
+    fn a_slot_is_not_a_word_for_the_dictation_key() {
+        let reg = slot_registry();
+        let ctx = app_ctx("chrome.exe", "Example - Google Chrome");
+        // "tab {n}" has one word to say, so like "pause" it needs the command key.
+        assert!(reg.match_intent("tab 3", &ctx).is_none());
+        assert!(reg.match_command("tab 3", &ctx).is_some());
+        assert!(reg.looks_like_command_key_command("tab 3", &ctx));
+        // Two words or more work on both.
+        assert!(reg.match_intent("scroll page up", &ctx).is_some());
+    }
+
+    #[test]
+    fn slot_mistakes_are_reported_and_only_that_trigger_is_left_out() {
+        let spec: PluginSpec = toml::from_str(
+            r#"
+id = "p"
+label = "P"
+
+[[actions]]
+id = "goto"
+label = "Go to"
+triggers = ["go to line {n:number}", "line {n:numbr}", "go to line"]
+require_payload = false
+steps = [{ kind = "paste_template", template = "{{n}}" }]
+
+[[actions]]
+id = "snippet"
+label = "Snippet"
+triggers = ["insert greeting"]
+require_payload = false
+steps = [{ kind = "paste_template", template = "Hello {{name}}, today is {{date}}" }]
+"#,
+        )
+        .expect("valid pack");
+
+        let problems = trigger_problems(&spec);
+        assert_eq!(problems.len(), 2, "{problems:?}");
+        // A malformed slot.
+        assert!(problems[0].contains("\"line {n:numbr}\" of p.goto"), "{problems:?}");
+        assert!(problems[0].contains("unknown type"), "{problems:?}");
+        // A trigger that would leave `{{n}}` to be typed out.
+        assert!(problems[1].contains("\"go to line\" of p.goto"), "{problems:?}");
+        assert!(problems[1].contains("`{{n}}`"), "{problems:?}");
+        // An action without slots may keep a literal `{{name}}` in its template, as before.
+
+        let reg = PluginRegistry::from_specs(vec![spec]);
+        let ctx = app_ctx("notepad.exe", "Notes - Notepad");
+        assert!(reg.match_command("go to line 5", &ctx).is_some());
+        assert!(reg.match_command("line 5", &ctx).is_none());
+        assert!(reg.match_command("go to line", &ctx).is_none());
+        // The literal `{{name}}` of the slot-free action is left for the executor.
+        assert_eq!(
+            reg.match_command("insert greeting", &ctx).expect("snippet").steps,
+            vec![ActionStep::PasteTemplate {
+                template: "Hello {{name}}, today is {{date}}".into()
+            }]
+        );
+        // The built-in packs have no such mistakes.
+        for plugin in default_registry().plugins() {
+            assert_eq!(trigger_problems(plugin), Vec::<String>::new());
+        }
     }
 
     #[test]

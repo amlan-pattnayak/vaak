@@ -168,10 +168,45 @@ vaak ships with **8 declarative TOML plugin packs** in `%APPDATA%\vaak\plugins\`
 - `"open file <name>"` / `"go to file <name>"`: Quick Open (`Ctrl+P`).
 - `"run command <name>"` / `"command palette <name>"`: Command Palette (`Ctrl+Shift+P`).
 - `"search workspace <query>"` / `"grep workspace <query>"`: Workspace Search (`Ctrl+Shift+F`).
+- `"go to line <number>"` / `"jump to line <number>"`: Go to Line (`Ctrl+G`). Say the number as you like: *"240"* or *"two hundred and forty"*. New installs only; see below to add it to a pack you already have.
 
 ### Spotify (`spotify.toml`)
 - `"search <query>"` / `"find song <query>"` / `"play track <query>"`: Opens Spotify Search (`Ctrl+K`).
 - `"pause"` / `"play"` / `"resume"` / `"pause song"` / `"resume song"` / `"pause spotify"` / `"resume spotify"` / `"play spotify"`: Toggles playback (`Space`).
+
+### Commands that take a number or a choice (slots)
+
+A trigger in a pack file can take a value from what you say. Write a **slot** as `{name:type}`, on its own between spaces, and use the value in a step as `{{name}}`:
+
+```toml
+[[actions]]
+id = "goto_line"
+label = "Go to Line"
+triggers = ["go to line {n:number}"]
+safety = "read_only"
+allow_in_editable = true
+require_payload = false
+auto_submit = true
+steps = [
+  { kind = "send_keys", keys = "Ctrl+G" },
+  { kind = "wait_ms", ms = 90 },
+  { kind = "paste_template", template = "{{n}}" },
+  { kind = "press_enter" },
+]
+```
+
+| Slot | Takes | Example |
+|---|---|---|
+| `{n:number}` | A whole number, said as digits or in words, up to 999,999 in words | *"go to line 240"*, *"go to line two hundred and forty"* |
+| `{n:number:1-8}` | A whole number within the range | `tab {n:number:1-8}` with `keys = "Ctrl+{{n}}"` |
+| `{way:up|down}` | One word from the list; the value is the word as you wrote it | `scroll page {way:up|down}` |
+
+- `{{name}}` works in `send_keys`, `paste_template` and `open_url`.
+- **The command must be the whole sentence.** *"Go to line 240 of the contract and check it"* is typed as dictation. Words after the slots are allowed only if the action has `require_payload = true`, and they become `{{payload}}`.
+- **A slot is not a word.** `tab {n:number}` has one word to say, so like *"pause"* it runs only on the command key (`Ctrl + Right Alt`).
+- Not understood as numbers: decimals (*"1.5"*), digit-by-digit readings (*"two four zero"*) and ordinals (*"third"*).
+- A mistake in a slot (an unknown type, a name used twice, a step that uses `{{n}}` when the trigger has no `n`) leaves out that one trigger; the rest of the pack still works. The daemon log names the trigger and the reason.
+- **Packs you already have are never overwritten**, so the new *"go to line"* command is not added to an existing `vscode.toml`. Copy the block above into it, or delete the file and restart vaak to get the current one.
 
 ---
 

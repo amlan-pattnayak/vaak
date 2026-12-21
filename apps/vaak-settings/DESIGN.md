@@ -226,7 +226,9 @@ that were turned down are in `../../../docs/05-ui-stack-and-design-research.md` 
   that open sub-pages (Your modes, Apps and terminals, Inside terminal panes, Voice actions; each shows its count), and
   the fallback mode. **Your modes** makes each mode understandable at a glance (plain-English purpose + concrete
   *"What you say → What vaak writes"* example) and creates or edits custom modes alongside built-ins; **Voice actions**
-  holds the plugin toggles. Chosen from four layouts in `docs/prototypes/modes-ia.html`.
+  holds the plugin toggles. Each action shows its first trigger as it is said: what the user supplies is in angle
+  brackets, never in the pack's own syntax (`go to line <number>`, `scroll <up|down>`, and `<text>` for a free
+  payload). Chosen from four layouts in `docs/prototypes/modes-ia.html`.
 - **Dictionary page (shipped — unified single list):** Merges terms, 1–3 spoken voice calibration samples (smart VAD
   auto-stop), and auto-learned or manual mishearings into a single expandable **Your words** list (one row per word,
   A–Z, in pages; see Long lists; the options are in `docs/prototypes/lists-ia.html`), with a top **Add / Add & teach** bar and live **Test sentence** before/after verification (`Whisper heard → vaak wrote ✓`).

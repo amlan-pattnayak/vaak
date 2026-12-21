@@ -183,16 +183,20 @@ fn parse_clipboard_types(stdout: &str) -> Vec<String> {
         .collect()
 }
 
-/// True if a type-list tool's error output says the clipboard is empty, as opposed to the
-/// query failing (no display, no compositor). Both cases exit non-zero.
-fn reports_empty_clipboard(stderr: &str) -> bool {
+/// True if a type-list tool's error output says there is nothing to list, as opposed to the
+/// query itself failing (no display, no compositor). Both cases exit non-zero.
+///
+/// `xclip` prints the same message when the clipboard's owner refuses the query, so this is
+/// "no types to list", not proof of an empty clipboard. It is only used as evidence about
+/// text, alongside a text read; nothing is cleared or written on the strength of it.
+fn reports_nothing_to_list(stderr: &str) -> bool {
     let lower = stderr.to_ascii_lowercase();
     // `wl-paste`: "Nothing is copied". `xclip`: "Error: target TARGETS not available".
     lower.contains("nothing is copied") || lower.contains("target targets not available")
 }
 
-/// What the clipboard holds, by type name. `Some(vec![])` is a clipboard a tool reported as
-/// empty. `None` means nothing is known: no tool ran, or every one failed for another reason.
+/// What the clipboard offers, by type name. `Some(vec![])` means a tool reported nothing to
+/// list. `None` means nothing is known: no tool ran, or every one failed for another reason.
 fn clipboard_types() -> Option<Vec<String>> {
     let candidates: &[(&str, &[&str])] = if is_wayland_session() {
         &[
@@ -210,7 +214,7 @@ fn clipboard_types() -> Option<Vec<String>> {
             if out.status.success() {
                 return Some(parse_clipboard_types(&String::from_utf8_lossy(&out.stdout)));
             }
-            if reports_empty_clipboard(&String::from_utf8_lossy(&out.stderr)) {
+            if reports_nothing_to_list(&String::from_utf8_lossy(&out.stderr)) {
                 return Some(Vec::new());
             }
             // A failed query: try the next tool.
@@ -219,39 +223,18 @@ fn clipboard_types() -> Option<Vec<String>> {
     None
 }
 
-/// A type list that contradicts the text read is not trusted: "empty" alongside text that
-/// was just read means the list came from a tool looking at the wrong clipboard.
+/// A type list that contradicts the text read is not trusted: "nothing to list" alongside
+/// non-empty text that was just read means the list came from a tool looking elsewhere.
 fn trusted_types(types: Option<Vec<String>>, previous: Option<&str>) -> Option<Vec<String>> {
     match types {
-        Some(ts) if ts.is_empty() && previous.is_some() => None,
+        Some(ts) if ts.is_empty() && previous.is_some_and(|t| !t.is_empty()) => None,
         other => other,
     }
 }
 
-/// Empties the clipboard. Used to put back "nothing" after a probe that started from an empty
-/// clipboard.
-fn clear_clipboard() {
-    let candidates: &[(&str, &[&str])] = if is_wayland_session() {
-        &[("wl-copy", &["--clear"]), ("xsel", &["--clipboard", "--clear"])]
-    } else {
-        &[("xsel", &["--clipboard", "--clear"]), ("wl-copy", &["--clear"])]
-    };
-    for (bin, args) in candidates {
-        if has_bin(bin)
-            && Command::new(bin)
-                .args(*args)
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status()
-                .map(|s| s.success())
-                .unwrap_or(false)
-        {
-            return;
-        }
-    }
-    // `xclip` has no clear; an empty string is the closest it can do.
-    let _ = write_clipboard_only("");
+/// True if a type list was obtained and offers no plain text.
+fn known_to_hold_no_text(types: Option<&[String]>) -> bool {
+    types.is_some_and(|ts| !ts.iter().any(|t| is_plain_text_type(t)))
 }
 
 /// How the probe tells a real copy from no copy.
@@ -268,23 +251,16 @@ enum ProbeMode {
 enum Probe {
     Selected(String),
     Nothing,
-    /// There is text on the clipboard, but no evidence either way that `Ctrl+C` put it there.
+    /// No evidence either way: there is text that `Ctrl+C` may or may not have put there, or
+    /// the clipboard could not be read after it.
     Unclear,
 }
 
-/// What to do to the clipboard once the probe is over.
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum ProbeRestore {
-    /// The clipboard was never changed, or holds something that cannot be put back.
-    Leave,
-    Text(String),
-    Clear,
-}
-
 /// The sentinel is used only when it can be undone exactly: the clipboard is known to hold
-/// plain text and nothing else. Over an image, a file list, or text that also carries HTML,
-/// writing it would destroy formats these tools cannot restore (each can offer one type at a
-/// time), so those are probed without writing. `previous` is the clipboard text, if any.
+/// non-empty plain text and nothing else. Over an image, a file list, or text that also
+/// carries HTML, writing it would destroy formats these tools cannot restore (each can offer
+/// one type at a time), so those are probed without writing. `previous` is the clipboard
+/// text, if a read succeeded.
 fn probe_mode(previous: Option<&str>, types: Option<&[String]>) -> ProbeMode {
     let has_text = previous.is_some_and(|t| !t.is_empty());
     let text_only =
@@ -296,26 +272,38 @@ fn probe_mode(previous: Option<&str>, types: Option<&[String]>) -> ProbeMode {
     }
 }
 
-/// What the probe found, given the clipboard text before (`previous`), the types it held
-/// before, and the text read after `Ctrl+C` (`copied`).
+/// What the probe found. `previous` and `types` describe the clipboard before `Ctrl+C`;
+/// `copied` is the text read after it, and `types_after` the types offered after it (only
+/// consulted when that read returned nothing).
 ///
 /// Text counts as the selection only with evidence that the app just copied it:
 /// - the sentinel was on the clipboard and is gone;
-/// - or the text differs from the text that was there;
-/// - or the clipboard is known to have held no text at all (empty, or only an image).
+/// - or the text differs from the text read before (an empty string counts as read);
+/// - or no text could be read before and the clipboard is known to have offered none.
 ///
-/// Anything else is [`Probe::Unclear`], never a selection: the same text as before may be a
-/// fresh copy or no copy, and text appearing after a failed first read may have been there
-/// all along. The caller must not treat that as "nothing selected" either.
+/// "Nothing selected" likewise needs evidence: the sentinel is still there, the text read is
+/// blank, or the clipboard verifiably offers no text. Everything else is [`Probe::Unclear`]:
+/// the same text as before may be a fresh copy or no copy, text appearing after a failed
+/// first read may have been there all along, and a failed read afterwards says nothing.
 fn probe_selection(
     sentinel_written: bool,
     previous: Option<&str>,
     types: Option<&[String]>,
     copied: Option<&str>,
+    types_after: Option<&[String]>,
 ) -> Probe {
-    let Some(copied) = copied.filter(|t| !t.trim().is_empty()) else {
-        return Probe::Nothing;
+    let Some(copied) = copied else {
+        // No text could be read. That is "nothing copied" only if the clipboard is known to
+        // offer no text now; otherwise the read failed.
+        return if known_to_hold_no_text(types_after) {
+            Probe::Nothing
+        } else {
+            Probe::Unclear
+        };
     };
+    if copied.trim().is_empty() {
+        return Probe::Nothing;
+    }
     if sentinel_written {
         return if copied == PROBE_SENTINEL {
             Probe::Nothing
@@ -326,45 +314,40 @@ fn probe_selection(
     match previous {
         Some(prev) if prev != copied => Probe::Selected(copied.to_string()),
         Some(_) => Probe::Unclear,
-        None if types.is_some_and(|ts| !ts.iter().any(|t| is_plain_text_type(t))) => {
-            Probe::Selected(copied.to_string())
-        }
+        None if known_to_hold_no_text(types) => Probe::Selected(copied.to_string()),
         None => Probe::Unclear,
     }
 }
 
-/// What to put back, from the same inputs. It depends on whether the clipboard text changed,
-/// not on whether a usable selection was read: a copy of only whitespace is undone too.
+/// The text to put back, if any. It depends on whether the clipboard text changed, not on
+/// whether a usable selection was read: a copy of only whitespace is undone too.
+///
+/// Only text that was read before can be put back. If none was (an empty clipboard, an image,
+/// a failed read), whatever the app copied stays: nothing is cleared, because none of these
+/// states can be confirmed well enough to justify deleting what is there now.
 fn probe_restore(
     sentinel_written: bool,
     previous: Option<&str>,
-    types: Option<&[String]>,
     copied: Option<&str>,
-) -> ProbeRestore {
+) -> Option<String> {
     let changed = sentinel_written || copied.is_some_and(|c| Some(c) != previous);
-    if !changed {
-        return ProbeRestore::Leave;
-    }
-    match previous {
-        Some(prev) => ProbeRestore::Text(prev.to_string()),
-        // Known to have been empty: empty it again.
-        None if types.is_some_and(|ts| ts.is_empty()) => ProbeRestore::Clear,
-        // An image or other non-text content, now replaced by the app's own copy. It cannot
-        // be put back with these tools, so the copied text stays. Likewise when nothing is
-        // known about what was there.
-        None => ProbeRestore::Leave,
+    if changed {
+        previous.map(str::to_string)
+    } else {
+        None
     }
 }
 
 /// Captures highlighted text using Linux PRIMARY selection first, falling back to Ctrl+C.
 ///
-/// The fallback has to go through the clipboard. It leaves the clipboard as it found it when
-/// nothing is selected, whatever it held. When a selection is copied, plain text is put back
-/// and an empty clipboard is emptied again; an image or other non-text content is replaced by
-/// the copied selection, because the app's own copy overwrites it and it cannot be restored.
+/// The fallback has to go through the clipboard. With nothing selected it leaves the
+/// clipboard as it found it, whatever it held. When the app copies a selection, text that was
+/// there is put back; an empty clipboard, or an image or other non-text content, ends up
+/// holding the copied selection, because the app's own copy replaces it and there is nothing
+/// these tools can put back.
 ///
-/// Returns [`SelectionCapture::Unclear`] when it cannot tell whether the text on the clipboard
-/// was copied by the probe (see [`probe_selection`]).
+/// Returns [`SelectionCapture::Unclear`] when it cannot tell whether text is selected (see
+/// [`probe_selection`]).
 pub fn capture_selection_text(expected_hwnd: isize) -> SelectionCapture {
     if !foreground_unchanged(expected_hwnd) {
         return SelectionCapture::WindowChanged;
@@ -373,8 +356,9 @@ pub fn capture_selection_text(expected_hwnd: isize) -> SelectionCapture {
         return SelectionCapture::Text(primary);
     }
 
-    // Some tools print nothing and exit 0 for an empty clipboard; that is not text.
-    let previous = read_clipboard_text().filter(|t| !t.is_empty());
+    // `Some("")` is kept: a successful read of empty text is knowledge that a failed read
+    // (`None`) is not.
+    let previous = read_clipboard_text();
     let types = trusted_types(clipboard_types(), previous.as_deref());
     let sentinel_written = probe_mode(previous.as_deref(), types.as_deref()) == ProbeMode::Sentinel
         && write_clipboard_only(PROBE_SENTINEL).is_ok();
@@ -391,33 +375,26 @@ pub fn capture_selection_text(expected_hwnd: isize) -> SelectionCapture {
         previous.clone()
     };
     let found = if sent {
+        // Only needed to tell "no text there" from "could not read".
+        let types_after = if copied.is_none() { clipboard_types() } else { None };
         probe_selection(
             sentinel_written,
             previous.as_deref(),
             types.as_deref(),
             copied.as_deref(),
+            types_after.as_deref(),
         )
     } else {
         // No keystroke went out, so nothing can have been copied.
         Probe::Nothing
     };
 
-    let restore = probe_restore(
-        sentinel_written,
-        previous.as_deref(),
-        types.as_deref(),
-        copied.as_deref(),
-    );
     // Undo only the probe's own state. If the clipboard no longer holds what was read after
     // `Ctrl+C`, another copy has landed since and it is left alone. This is a check just
     // before the write, not a lock; a copy in the instant between the two is still lost.
-    if restore != ProbeRestore::Leave && read_clipboard_text() == copied {
-        match restore {
-            ProbeRestore::Leave => {}
-            ProbeRestore::Text(prev) => {
-                let _ = write_clipboard_only(&prev);
-            }
-            ProbeRestore::Clear => clear_clipboard(),
+    if let Some(prev) = probe_restore(sentinel_written, previous.as_deref(), copied.as_deref()) {
+        if read_clipboard_text() == copied {
+            let _ = write_clipboard_only(&prev);
         }
     }
 
@@ -689,16 +666,17 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_clipboard_is_told_from_a_failed_query() {
-        assert!(reports_empty_clipboard("Nothing is copied\n"));
-        assert!(reports_empty_clipboard("Error: target TARGETS not available\n"));
-        assert!(!reports_empty_clipboard("Failed to connect to a Wayland server\n"));
-        assert!(!reports_empty_clipboard("Error: Can't open display: (null)\n"));
-        assert!(!reports_empty_clipboard(""));
+    fn nothing_to_list_is_told_from_a_failed_query() {
+        assert!(reports_nothing_to_list("Nothing is copied\n"));
+        assert!(reports_nothing_to_list("Error: target TARGETS not available\n"));
+        assert!(!reports_nothing_to_list("Failed to connect to a Wayland server\n"));
+        assert!(!reports_nothing_to_list("Error: Can't open display: (null)\n"));
+        assert!(!reports_nothing_to_list(""));
 
-        // "Empty" next to text that was just read is not believed.
+        // "Nothing to list" next to non-empty text that was just read is not believed.
         assert_eq!(trusted_types(Some(Vec::new()), Some("old")), None);
         assert_eq!(trusted_types(Some(Vec::new()), None), Some(Vec::new()));
+        assert_eq!(trusted_types(Some(Vec::new()), Some("")), Some(Vec::new()));
         let text = types(&["UTF8_STRING"]);
         assert_eq!(trusted_types(Some(text.clone()), Some("old")), Some(text));
         assert_eq!(trusted_types(None, None), None);
@@ -711,88 +689,97 @@ mod tests {
         let image = types(&["image/png"]);
         let rich = types(&["text/html", "text/plain"]);
         let picked = Probe::Selected("picked".to_string());
+        let sel = |sentinel, previous, types: &Vec<String>, copied| {
+            probe_selection(sentinel, previous, Some(types.as_slice()), copied, None)
+        };
 
         // Sentinel on the clipboard.
-        assert_eq!(probe_selection(true, Some("old"), Some(text.as_slice()), Some("picked")), picked);
-        assert_eq!(
-            probe_selection(true, Some("old"), Some(text.as_slice()), Some("old")),
-            Probe::Selected("old".to_string())
-        );
-        assert_eq!(
-            probe_selection(true, Some("old"), Some(text.as_slice()), Some(PROBE_SENTINEL)),
-            Probe::Nothing
-        );
-        assert_eq!(probe_selection(true, Some("old"), Some(text.as_slice()), None), Probe::Nothing);
+        assert_eq!(sel(true, Some("old"), &text, Some("picked")), picked);
+        assert_eq!(sel(true, Some("old"), &text, Some("old")), Probe::Selected("old".to_string()));
+        assert_eq!(sel(true, Some("old"), &text, Some(PROBE_SENTINEL)), Probe::Nothing);
 
         // No sentinel, text was there: different text is a copy; the same text proves nothing.
-        assert_eq!(probe_selection(false, Some("old"), Some(rich.as_slice()), Some("picked")), picked);
-        assert_eq!(
-            probe_selection(false, Some("old"), Some(rich.as_slice()), Some("old")),
-            Probe::Unclear
-        );
+        assert_eq!(sel(false, Some("old"), &rich, Some("picked")), picked);
+        assert_eq!(sel(false, Some("old"), &rich, Some("old")), Probe::Unclear);
         // (Also the case where the sentinel should have been written and could not be.)
-        assert_eq!(
-            probe_selection(false, Some("old"), Some(text.as_slice()), Some("old")),
-            Probe::Unclear
-        );
+        assert_eq!(sel(false, Some("old"), &text, Some("old")), Probe::Unclear);
 
-        // No text before, and known so: an empty clipboard is not proof of no selection.
-        assert_eq!(probe_selection(false, None, Some(empty.as_slice()), Some("picked")), picked);
-        assert_eq!(probe_selection(false, None, Some(image.as_slice()), Some("picked")), picked);
-        assert_eq!(probe_selection(false, None, Some(image.as_slice()), None), Probe::Nothing);
-        assert_eq!(
-            probe_selection(false, None, Some(empty.as_slice()), Some("  \n")),
-            Probe::Nothing
-        );
+        // An empty string that was read successfully is knowledge too.
+        assert_eq!(sel(false, Some(""), &text, Some("picked")), picked);
+        assert_eq!(sel(false, Some(""), &empty, Some("picked")), picked);
+
+        // No text could be read before, and the clipboard offered none: a clipboard that
+        // started empty is not proof of no selection.
+        assert_eq!(sel(false, None, &empty, Some("picked")), picked);
+        assert_eq!(sel(false, None, &image, Some("picked")), picked);
+        assert_eq!(sel(false, None, &empty, Some("  \n")), Probe::Nothing);
 
         // No text was read before, but text may have been there (the read failed, or nothing
         // is known): what is read afterwards is not handed on as a selection.
+        assert_eq!(sel(false, None, &text, Some("already there")), Probe::Unclear);
         assert_eq!(
-            probe_selection(false, None, Some(text.as_slice()), Some("already there")),
+            probe_selection(false, None, None, Some("already there"), None),
             Probe::Unclear
         );
-        assert_eq!(probe_selection(false, None, None, Some("already there")), Probe::Unclear);
     }
 
     #[test]
-    fn the_probe_puts_back_what_it_can_and_touches_nothing_otherwise() {
+    fn a_failed_read_after_the_copy_is_not_nothing_selected() {
         let empty: Vec<String> = Vec::new();
         let text = types(&["UTF8_STRING"]);
         let image = types(&["image/png"]);
-        let rich = types(&["text/html", "text/plain"]);
-        let old = ProbeRestore::Text("old".to_string());
+        let after = |previous, types: &Vec<String>, types_after: Option<&Vec<String>>| {
+            probe_selection(
+                false,
+                previous,
+                Some(types.as_slice()),
+                None,
+                types_after.map(|t| t.as_slice()),
+            )
+        };
+
+        // Nothing readable, and the clipboard verifiably offers no text: nothing was copied.
+        assert_eq!(after(None, &empty, Some(&empty)), Probe::Nothing);
+        assert_eq!(after(None, &image, Some(&image)), Probe::Nothing);
+        // Text is offered but could not be read, or nothing is known: the read failed, and
+        // there may be a selection the words must not be typed over.
+        assert_eq!(after(None, &empty, Some(&text)), Probe::Unclear);
+        assert_eq!(after(Some("old"), &text, None), Probe::Unclear);
+        assert_eq!(after(None, &empty, None), Probe::Unclear);
+        // The same with the sentinel written.
+        assert_eq!(
+            probe_selection(true, Some("old"), Some(text.as_slice()), None, None),
+            Probe::Unclear
+        );
+        assert_eq!(
+            probe_selection(true, Some("old"), Some(text.as_slice()), None, Some(image.as_slice())),
+            Probe::Nothing
+        );
+    }
+
+    #[test]
+    fn the_probe_puts_back_text_it_read_and_touches_nothing_otherwise() {
+        let old = Some("old".to_string());
 
         // Sentinel written: the old text goes back whether or not anything was copied.
-        assert_eq!(probe_restore(true, Some("old"), Some(text.as_slice()), Some(PROBE_SENTINEL)), old);
-        assert_eq!(probe_restore(true, Some("old"), Some(text.as_slice()), Some("picked")), old);
-        assert_eq!(probe_restore(true, Some("old"), Some(text.as_slice()), None), old);
+        assert_eq!(probe_restore(true, Some("old"), Some(PROBE_SENTINEL)), old);
+        assert_eq!(probe_restore(true, Some("old"), Some("picked")), old);
+        assert_eq!(probe_restore(true, Some("old"), None), old);
 
         // Nothing written and the text did not change: the clipboard is left alone. This is
         // the case that used to leave the sentinel behind, or destroy an image.
-        assert_eq!(probe_restore(false, None, Some(empty.as_slice()), None), ProbeRestore::Leave);
-        assert_eq!(probe_restore(false, None, Some(image.as_slice()), None), ProbeRestore::Leave);
-        assert_eq!(
-            probe_restore(false, Some("old"), Some(rich.as_slice()), Some("old")),
-            ProbeRestore::Leave
-        );
+        assert_eq!(probe_restore(false, None, None), None);
+        assert_eq!(probe_restore(false, Some("old"), Some("old")), None);
+        assert_eq!(probe_restore(false, Some(""), Some("")), None);
 
-        // The app copied something.
-        assert_eq!(
-            probe_restore(false, None, Some(empty.as_slice()), Some("picked")),
-            ProbeRestore::Clear
-        );
-        assert_eq!(probe_restore(false, Some("old"), Some(rich.as_slice()), Some("picked")), old);
+        // The app copied something: text that was read before goes back.
+        assert_eq!(probe_restore(false, Some("old"), Some("picked")), old);
+        assert_eq!(probe_restore(false, Some(""), Some("picked")), Some(String::new()));
         // Also when what it copied is not a usable selection.
-        assert_eq!(probe_restore(false, Some("old"), Some(rich.as_slice()), Some("  \n")), old);
-        assert_eq!(
-            probe_restore(false, None, Some(empty.as_slice()), Some(" ")),
-            ProbeRestore::Clear
-        );
-        // An image cannot be put back; nor can contents nothing is known about.
-        assert_eq!(
-            probe_restore(false, None, Some(image.as_slice()), Some("picked")),
-            ProbeRestore::Leave
-        );
-        assert_eq!(probe_restore(false, None, None, Some("picked")), ProbeRestore::Leave);
+        assert_eq!(probe_restore(false, Some("old"), Some("  \n")), old);
+
+        // No text was read before (empty, an image, a failed read): there is nothing to put
+        // back, and nothing is cleared.
+        assert_eq!(probe_restore(false, None, Some("picked")), None);
     }
 }

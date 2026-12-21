@@ -431,6 +431,12 @@ jobs:
         working-directory: apps/vaak-settings/src-tauri
         run: cargo build --release --bin vaak-settings
 
+      # The Settings app's own tests (the updater's version rules among them). Run here
+      # because this job already has the frontend built, which the Tauri build needs.
+      - name: Test vaak-settings
+        working-directory: apps/vaak-settings/src-tauri
+        run: cargo test --release --bin vaak-settings
+
       - name: Upload Linux vaak-settings
         uses: actions/upload-artifact@v4
         with:

@@ -18,7 +18,10 @@ pub struct LinuxActionExecutor;
 
 impl LinuxActionExecutor {
     pub fn execute(plan: &ExecutionPlan, ctx: &TargetContext) -> anyhow::Result<ActionOutcome> {
-        if !foreground_unchanged(ctx.hwnd) {
+        // Stop if the user switched windows while the speech was being transcribed. A plan
+        // that only opens a page (and waits) sends nothing to the window in front, so it
+        // runs wherever the user is now, as on Windows.
+        if !plan.is_foreground_independent() && !foreground_unchanged(ctx.hwnd) {
             if !plan.payload.is_empty() {
                 let _ = write_clipboard_only(&plan.payload);
             }
@@ -124,7 +127,7 @@ impl LinuxActionExecutor {
         }
 
         Ok(ActionOutcome::Executed {
-            method: format!("plugin:{}.{}", plan.plugin_id, plan.action_id),
+            method: plan.method_name(),
         })
     }
 }

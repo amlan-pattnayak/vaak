@@ -17,8 +17,10 @@ All notable changes to **vaak** are documented here.
 
 ### Fixed
 - **A voice command that could not run is no longer reported as done.** If the browser launcher does not start, or (on Linux) no key tool can send the keys, the pill says so and History records the command as failed, noting that earlier steps of the command may have run. Before, the pill said Done and History said "pasted".
+- **Linux:** a selection command ("make this formal", "explain this") with nothing selected no longer changes the clipboard. Before, it could leave the text `__vaak_sel_probe__` on an empty clipboard, or replace a copied image or file with it. When something is selected, text that was on the clipboard is put back; an empty clipboard, or a copied image, ends up holding the selected text, because there is nothing vaak can put back. If vaak cannot tell whether text is selected (the clipboard already holds the same text along with other formats, or it cannot be read), it now says *"Couldn't read the selection — nothing edited"* and does nothing, instead of guessing.
+- **Linux:** a command that only opens a web page ("search google …") now opens it even if you switched windows while speaking, as on Windows. Before, it was dropped and the search words were copied to the clipboard.
+- **Linux:** History now labels a voice command `plugin:pack:action`, the same as on Windows (it was `plugin:pack.action`).
 - **A voice command stops if `Ctrl` or `Shift` is held when its next keystroke is due**, instead of sending a different shortcut. vaak waits about a third of a second for the key to be released first. The command may have partly run; the pill and History say so.
-- **Recording a key in Settings now ends a dictation or command that was being recorded**, instead of leaving it recording with no way to stop it but `Esc`. (Not on the Linux X11 keymap fallback, which has no key capture.)
 - **Linux:** plugin templates are now expanded. `open_url` expands `{{query}}` and `{{payload}}`; `paste_template` expands `{{payload}}`, `{{date}}`, `{{time}}` and `{{clipboard}}`. Any other placeholder is left as written.
 - **Linux:** `focus_editable` is detected through AT-SPI where the app publishes accessibility data, instead of always being false.
 

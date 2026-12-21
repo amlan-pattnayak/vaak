@@ -151,6 +151,10 @@ pub enum SelectionCapture {
     NothingSelected,
     /// Focus moved away from the dictation start window before capture completed.
     WindowChanged,
+    /// There is text on the clipboard, but the capture cannot tell whether the app just
+    /// copied it or it was already there. Not a selection, and not proof of none: the caller
+    /// must neither edit with it nor fall back to typing over what may be selected.
+    Unclear,
 }
 
 /// Outcome of executing a voice-action plugin plan.

@@ -167,10 +167,20 @@ jobs:
           pnpm build
           pnpm build:installer
 
+      # A CI build is not a release, so it must not claim a release's version. It used to
+      # carry a hard-coded old one, and Settings then offered the latest release as an
+      # "update" to a newer build. `<Cargo version>-dev.<run>` sorts above that version's
+      # alpha and beta releases and below its stable release.
+      - name: Set the dev build version
+        shell: bash
+        run: |
+          base=$(grep -m1 '^version' Cargo.toml | sed 's/.*"\(.*\)".*/\1/')
+          test -n "$base"
+          echo "VAAK_VERSION=${base}-dev.${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
+          echo "Dev build version: ${base}-dev.${GITHUB_RUN_NUMBER}"
+
       - name: Build vaak-settings.exe (Tauri v2 release)
         working-directory: apps/vaak-settings/src-tauri
-        env:
-          VAAK_VERSION: 0.1.0-alpha.1
         run: cargo build --release --bin vaak-settings
 
       - name: Upload vaak-settings.exe
@@ -244,11 +254,18 @@ jobs:
           }
           Get-ChildItem dist-payload
 
+      - name: Set the dev build version
+        shell: bash
+        run: |
+          base=$(grep -m1 '^version' Cargo.toml | sed 's/.*"\(.*\)".*/\1/')
+          test -n "$base"
+          echo "VAAK_VERSION=${base}-dev.${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
+          echo "Dev build version: ${base}-dev.${GITHUB_RUN_NUMBER}"
+
       - name: Build Custom Tally Installer (vaak-setup-x64.exe)
         shell: pwsh
         run: |
           $env:VAAK_PAYLOAD_ZIP = (Resolve-Path "dist-payload\payload.zip").Path
-          $env:VAAK_VERSION = "0.1.0-alpha.1"
           Push-Location apps/vaak-installer/src-tauri
           cargo build --release --bin vaak-setup
           $code = $LASTEXITCODE
@@ -402,10 +419,16 @@ jobs:
         working-directory: apps/vaak-settings
         run: pnpm build
 
+      - name: Set the dev build version
+        shell: bash
+        run: |
+          base=$(grep -m1 '^version' Cargo.toml | sed 's/.*"\(.*\)".*/\1/')
+          test -n "$base"
+          echo "VAAK_VERSION=${base}-dev.${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
+          echo "Dev build version: ${base}-dev.${GITHUB_RUN_NUMBER}"
+
       - name: Build vaak-settings (Tauri v2 release)
         working-directory: apps/vaak-settings/src-tauri
-        env:
-          VAAK_VERSION: 0.2.0-alpha.1
         run: cargo build --release --bin vaak-settings
 
       - name: Upload Linux vaak-settings

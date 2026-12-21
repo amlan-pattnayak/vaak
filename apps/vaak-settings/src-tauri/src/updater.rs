@@ -878,6 +878,18 @@ mod tests {
     }
 
     #[test]
+    fn a_ci_build_is_offered_the_stable_release_but_not_its_prereleases() {
+        // CI builds are versioned `<Cargo version>-dev.<run>` (see build.yml).
+        assert!(!is_newer_version("0.2.0-alpha.1", "0.2.0-dev.412"));
+        assert!(!is_newer_version("0.2.0-alpha.9", "0.2.0-dev.412"));
+        assert!(!is_newer_version("0.2.0-beta.1", "0.2.0-dev.412"));
+        assert!(is_newer_version("0.2.0", "0.2.0-dev.412"));
+        assert!(is_newer_version("0.3.0-alpha.1", "0.2.0-dev.412"));
+        // The old hard-coded CI version, for contrast: this is what offered the "update".
+        assert!(is_newer_version("0.2.0-alpha.1", "0.1.0-alpha.1"));
+    }
+
+    #[test]
     fn parses_sha256sums_line() {
         let txt = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef  vaak-win-x64.zip\n";
         assert_eq!(

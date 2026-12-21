@@ -120,6 +120,27 @@ impl HotkeyStateMachine {
         self.ctrl_down = down;
     }
 
+    /// Ends any recording because something else now owns the keyboard: Settings has started
+    /// recording a key, and from here every key goes to it, the Right Alt release included.
+    /// Returns `Cancel` if a recording (held or hands-free) was in progress. `alt_down` is
+    /// left alone; it follows the physical key through [`Self::track_right_alt`].
+    pub fn cancel_for_key_capture(&mut self) -> Option<HotkeyEvent> {
+        self.hands_free = false;
+        self.press_started = None;
+        self.last_quick_tap = None;
+        if self.recording {
+            self.recording = false;
+            return Some(HotkeyEvent::Cancel);
+        }
+        None
+    }
+
+    /// Follows the physical Right Alt while key capture has the keyboard, so a release during
+    /// capture is not missed and a later auto-repeat is not taken for a new press.
+    pub fn track_right_alt(&mut self, down: bool) {
+        self.alt_down = down;
+    }
+
     pub fn on_escape(&mut self, down: bool) -> Option<HotkeyEvent> {
         if down && self.recording {
             self.recording = false;
@@ -218,6 +239,10 @@ pub struct LinuxHotkeyProvider {
     busy: Arc<AtomicBool>,
     capture_mode: Arc<AtomicBool>,
     key_tx: tokio::sync::broadcast::Sender<CapturedKey>,
+    /// The evdev listeners' state machine and event channel, set by `start` once they are
+    /// running. Lets `set_capture_mode` end a recording at once instead of waiting for the
+    /// next key. Stays `None` on the X11 keymap fallback, which has no key capture.
+    live: Mutex<Option<(Arc<Mutex<HotkeyStateMachine>>, Sender<HotkeyEvent>)>>,
 }
 
 impl LinuxHotkeyProvider {
@@ -229,6 +254,7 @@ impl LinuxHotkeyProvider {
             busy: Arc::new(AtomicBool::new(false)),
             capture_mode: Arc::new(AtomicBool::new(false)),
             key_tx,
+            live: Mutex::new(None),
         }
     }
 
@@ -249,7 +275,27 @@ impl LinuxHotkeyProvider {
     }
 
     pub fn set_capture_mode(&self, enabled: bool) {
+        let live = self.live.lock().unwrap_or_else(|e| e.into_inner());
+        let Some((sm, out_tx)) = live.as_ref() else {
+            // No evdev listeners (not started, or the X11 keymap fallback, which cannot
+            // deliver captured keys and ignores this flag). Nothing is cancelled: ending a
+            // dictation for a capture that cannot work would only lose the dictation.
+            self.capture_mode.store(enabled, Ordering::SeqCst);
+            return;
+        };
+        // The state-machine lock is held across the flag, the cancel and the send. The
+        // listeners take the same lock to read the flag, change state and send their event,
+        // so events reach the daemon in the order the state changed: a `Cancel` can never
+        // overtake the `StartRecording` it cancels, and no press can start a recording after
+        // capture is on.
+        let mut machine = sm.lock().unwrap_or_else(|e| e.into_inner());
         self.capture_mode.store(enabled, Ordering::SeqCst);
+        if enabled {
+            // A recording in progress would never see its Right Alt release: end it now.
+            if let Some(evt) = machine.cancel_for_key_capture() {
+                let _ = out_tx.send(evt);
+            }
+        }
     }
 
     pub fn subscribe_keys(&self) -> tokio::sync::broadcast::Receiver<CapturedKey> {
@@ -272,6 +318,8 @@ impl HotkeyProvider for LinuxHotkeyProvider {
                 self.key_tx.clone(),
             );
             if started_evdev > 0 {
+                *self.live.lock().unwrap_or_else(|e| e.into_inner()) =
+                    Some((Arc::clone(&sm), out_tx.clone()));
                 println!(
                     "[HOTKEY] Listening on {started_evdev} evdev keyboard device(s) (Right Alt / Shift / Ctrl / Esc)"
                 );
@@ -405,7 +453,17 @@ fn start_evdev_listeners(
                         if !has_ralt {
                             continue; // modifier-only device
                         }
-                        if capture_mode.load(Ordering::Relaxed) {
+                        // One lock for the capture check, the state change and the send
+                        // (the channel is unbounded, so the send never waits). See
+                        // `set_capture_mode`, which takes the same lock.
+                        let Ok(mut guard) = sm.lock() else {
+                            continue;
+                        };
+                        if capture_mode.load(Ordering::SeqCst) {
+                            if code == KeyCode::KEY_RIGHTALT {
+                                guard.track_right_alt(down);
+                            }
+                            drop(guard);
                             let label = format!("{code:?}");
                             let _ = key_tx.send(CapturedKey {
                                 code: label.clone(),
@@ -414,21 +472,16 @@ fn start_evdev_listeners(
                             });
                             continue;
                         }
-                        let emitted = {
-                            let Ok(mut guard) = sm.lock() else {
-                                continue;
-                            };
-                            match code {
-                                KeyCode::KEY_ESC => guard.on_escape(down),
-                                KeyCode::KEY_RIGHTALT => guard.on_right_alt(
-                                    down,
-                                    Instant::now(),
-                                    double_tap_ms.load(Ordering::Relaxed),
-                                    paused.load(Ordering::Relaxed),
-                                    busy.load(Ordering::Relaxed),
-                                ),
-                                _ => None,
-                            }
+                        let emitted = match code {
+                            KeyCode::KEY_ESC => guard.on_escape(down),
+                            KeyCode::KEY_RIGHTALT => guard.on_right_alt(
+                                down,
+                                Instant::now(),
+                                double_tap_ms.load(Ordering::Relaxed),
+                                paused.load(Ordering::Relaxed),
+                                busy.load(Ordering::Relaxed),
+                            ),
+                            _ => None,
                         };
                         if let Some(evt) = emitted {
                             let _ = out_tx.send(evt);
@@ -569,6 +622,53 @@ mod tests {
         );
         assert_eq!(held_modifiers([0u8, 0].into_iter()), (false, false));
         assert_eq!(held_modifiers(std::iter::empty()), (false, false));
+    }
+
+    #[test]
+    fn key_capture_ends_a_recording_in_progress() {
+        let t0 = Instant::now();
+        // Held: Right Alt is down and a command is being recorded.
+        let mut sm = HotkeyStateMachine::new();
+        sm.on_ctrl(true);
+        assert!(sm.on_right_alt(true, t0, 350, false, false).is_some());
+        assert_eq!(sm.cancel_for_key_capture(), Some(HotkeyEvent::Cancel));
+        // The release is seen during capture; nothing further is emitted for it.
+        sm.track_right_alt(false);
+        sm.on_ctrl(false);
+        // After capture a fresh press starts a fresh recording.
+        assert_eq!(
+            sm.on_right_alt(true, t0 + Duration::from_secs(3), 350, false, false),
+            Some(HotkeyEvent::StartRecording {
+                intent: RecordIntent::Dictate
+            })
+        );
+
+        // Held, and capture ends before the key is released: the late release stops nothing.
+        let mut sm = HotkeyStateMachine::new();
+        assert!(sm.on_right_alt(true, t0, 350, false, false).is_some());
+        assert_eq!(sm.cancel_for_key_capture(), Some(HotkeyEvent::Cancel));
+        assert_eq!(
+            sm.on_right_alt(false, t0 + Duration::from_secs(1), 350, false, false),
+            None
+        );
+
+        // Hands-free (double tap).
+        let mut sm = HotkeyStateMachine::new();
+        sm.on_right_alt(true, t0, 350, false, false);
+        sm.on_right_alt(false, t0 + Duration::from_millis(80), 350, false, false);
+        sm.on_right_alt(true, t0 + Duration::from_millis(200), 350, false, false);
+        sm.on_right_alt(false, t0 + Duration::from_millis(260), 350, false, false);
+        assert_eq!(sm.cancel_for_key_capture(), Some(HotkeyEvent::Cancel));
+        // It is over: the next press starts a new recording, it does not "stop" the old one.
+        assert_eq!(
+            sm.on_right_alt(true, t0 + Duration::from_secs(3), 350, false, false),
+            Some(HotkeyEvent::StartRecording {
+                intent: RecordIntent::Dictate
+            })
+        );
+
+        // Nothing being recorded: nothing to cancel.
+        assert_eq!(HotkeyStateMachine::new().cancel_for_key_capture(), None);
     }
 
     #[test]

@@ -159,7 +159,31 @@ pub enum ActionOutcome {
     Executed { method: String },
     ForegroundChangedFallbackClipboard,
     BlockedByUipiFallbackClipboard,
+    /// A step could not be carried out, so the action stopped there. Earlier steps may have
+    /// run, and what they did stays done: text already pasted stays pasted, and anything an
+    /// earlier paste step left on the clipboard stays there. Unlike the two fallbacks above,
+    /// no copy of the payload is made for the user to paste by hand.
+    Failed(ActionFailure),
 }
+
+/// Why an action stopped part-way (see [`ActionOutcome::Failed`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ActionFailure {
+    /// The page could not be handed to the browser: the launcher did not start, or the
+    /// action's URL was not a usable web address. A launcher that starts is all that can be
+    /// known; whether the browser then opened the page is not.
+    Launch,
+    /// The keystrokes could not be sent (on Linux, no key tool that works in this session).
+    Keys,
+    /// Ctrl or Shift was physically held when the next keystroke was due, and stayed held.
+    /// Sending it would have produced a different shortcut (`k` as Ctrl+K).
+    ModifierHeld,
+}
+
+/// How long an executor waits, before each keystroke step, for the user to let go of Ctrl and
+/// Shift. Short: the daemon has already waited for the command chord to be released, so this
+/// only catches a modifier pressed again while a multi-step action is running.
+pub const STEP_MODIFIER_WAIT_MS: u64 = 350;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeyChord {

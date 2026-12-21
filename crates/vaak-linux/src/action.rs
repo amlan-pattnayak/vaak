@@ -7,7 +7,7 @@ use std::time::Duration;
 use vaak_core::plugins::{ActionStep, ExecutionPlan};
 use vaak_core::ports::{InjectOutcome, TargetContext, TextInjector};
 
-pub use vaak_core::ports::{parse_chord, ActionOutcome, KeyChord, KeyToken};
+pub use vaak_core::ports::{parse_chord, ActionFailure, ActionOutcome, KeyChord, KeyToken};
 
 use crate::clipboard::{
     foreground_unchanged, send_enter_key, write_clipboard_only, LinuxClipboardInjector,
@@ -26,11 +26,26 @@ impl LinuxActionExecutor {
         }
 
         let injector = LinuxClipboardInjector;
+        // Ctrl or Shift held when a keystroke is due would change what it sends. This reads
+        // the state the hotkey listeners track (it is always "released" if none is running),
+        // and it is a check just before the keys go out, not a lock.
+        let modifiers_released = || {
+            crate::hotkey::wait_modifiers_released(Duration::from_millis(
+                vaak_core::ports::STEP_MODIFIER_WAIT_MS,
+            ))
+        };
         for step in &plan.steps {
             match step {
                 ActionStep::SendKeys { keys } => {
                     if let Some(chord) = parse_chord(keys) {
-                        let _ = send_key_chord(&chord);
+                        if !modifiers_released() {
+                            return Ok(ActionOutcome::Failed(ActionFailure::ModifierHeld));
+                        }
+                        // No key tool worked (none installed, or none that can type in
+                        // this session): say so, do not report the action as done.
+                        if !send_key_chord(&chord) {
+                            return Ok(ActionOutcome::Failed(ActionFailure::Keys));
+                        }
                     }
                 }
                 ActionStep::WaitMs { ms } => {
@@ -38,6 +53,9 @@ impl LinuxActionExecutor {
                 }
                 ActionStep::PastePayload => {
                     if !plan.payload.is_empty() {
+                        if !modifiers_released() {
+                            return Ok(ActionOutcome::Failed(ActionFailure::ModifierHeld));
+                        }
                         match injector.inject_into_start_window(&plan.payload, ctx, false)? {
                             InjectOutcome::ForegroundChangedFallbackClipboard => {
                                 return Ok(ActionOutcome::ForegroundChangedFallbackClipboard);
@@ -61,6 +79,9 @@ impl LinuxActionExecutor {
                         &clip,
                     );
                     if !rendered.is_empty() {
+                        if !modifiers_released() {
+                            return Ok(ActionOutcome::Failed(ActionFailure::ModifierHeld));
+                        }
                         match injector.inject_into_start_window(&rendered, ctx, false)? {
                             InjectOutcome::ForegroundChangedFallbackClipboard => {
                                 return Ok(ActionOutcome::ForegroundChangedFallbackClipboard);
@@ -73,14 +94,28 @@ impl LinuxActionExecutor {
                     }
                 }
                 ActionStep::OpenUrl { template } => {
-                    if let Some(url) =
+                    // `None`: the template is not an http(s) address. Reported, not skipped.
+                    let Some(url) =
                         vaak_core::plugins::expand_url_template(template, &plan.payload)
-                    {
-                        let _ = Command::new("xdg-open").arg(&url).spawn();
+                    else {
+                        return Ok(ActionOutcome::Failed(ActionFailure::Launch));
+                    };
+                    // This only tells us whether xdg-open started (it is missing on some
+                    // minimal installs). Whether it then found a browser is not visible here.
+                    if Command::new("xdg-open").arg(&url).spawn().is_err() {
+                        return Ok(ActionOutcome::Failed(ActionFailure::Launch));
                     }
                 }
                 ActionStep::PressEnter => {
-                    if plan.effective_auto_submit && foreground_unchanged(ctx.hwnd) {
+                    if plan.effective_auto_submit {
+                        if !modifiers_released() {
+                            return Ok(ActionOutcome::Failed(ActionFailure::ModifierHeld));
+                        }
+                        // Checked after the wait, not before: the window can change while
+                        // waiting, and Enter goes to whatever is in front.
+                        if !foreground_unchanged(ctx.hwnd) {
+                            continue;
+                        }
                         let _ = send_enter_key();
                     }
                 }

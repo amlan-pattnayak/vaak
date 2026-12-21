@@ -183,20 +183,48 @@ fn parse_clipboard_types(stdout: &str) -> Vec<String> {
         .collect()
 }
 
-/// True if a type-list tool's error output says there is nothing to list, as opposed to the
-/// query itself failing (no display, no compositor). Both cases exit non-zero.
-///
-/// `xclip` prints the same message when the clipboard's owner refuses the query, so this is
-/// "no types to list", not proof of an empty clipboard. It is only used as evidence about
-/// text, alongside a text read; nothing is cleared or written on the strength of it.
-fn reports_nothing_to_list(stderr: &str) -> bool {
-    let lower = stderr.to_ascii_lowercase();
-    // `wl-paste`: "Nothing is copied". `xclip`: "Error: target TARGETS not available".
-    lower.contains("nothing is copied") || lower.contains("target targets not available")
+/// True if `wl-paste`'s error output says nothing is copied. On Wayland that means there is
+/// no offer at all, so the clipboard is empty.
+fn says_nothing_is_copied(stderr: &str) -> bool {
+    stderr.to_ascii_lowercase().contains("nothing is copied")
 }
 
-/// What the clipboard offers, by type name. `Some(vec![])` means a tool reported nothing to
-/// list. `None` means nothing is known: no tool ran, or every one failed for another reason.
+/// True if `xclip`'s error output says the TARGETS query got no answer. That happens for an
+/// empty clipboard, and also when the clipboard's owner refuses the query, so on its own it
+/// proves nothing about the contents.
+fn says_targets_unavailable(stderr: &str) -> bool {
+    stderr.to_ascii_lowercase().contains("target targets not available")
+}
+
+/// Whether a failed type-list query shows the clipboard to be empty. `xclip`'s message counts
+/// only when the X server also says the clipboard has no owner (`clipboard_unowned`), which
+/// rules out an owner that refused the query. Anything else is a failed query: unknown.
+fn confirms_empty_clipboard(stderr: &str, clipboard_unowned: impl FnOnce() -> Option<bool>) -> bool {
+    says_nothing_is_copied(stderr)
+        || (says_targets_unavailable(stderr) && clipboard_unowned() == Some(true))
+}
+
+/// Asks the X server whether the CLIPBOARD selection has no owner, i.e. is empty. `None` if
+/// the server cannot be asked.
+#[cfg(target_os = "linux")]
+fn x11_clipboard_unowned() -> Option<bool> {
+    use x11rb::connection::Connection;
+    use x11rb::protocol::xproto::ConnectionExt;
+
+    let (conn, _) = x11rb::connect(None).ok()?;
+    let clipboard = conn.intern_atom(false, b"CLIPBOARD").ok()?.reply().ok()?.atom;
+    let owner = conn.get_selection_owner(clipboard).ok()?.reply().ok()?.owner;
+    Some(owner == x11rb::NONE)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn x11_clipboard_unowned() -> Option<bool> {
+    None
+}
+
+/// What the clipboard offers, by type name. `Some(vec![])` means the clipboard is shown to be
+/// empty (see [`confirms_empty_clipboard`]). `None` means nothing is known: no tool ran, or
+/// every query failed or was refused.
 fn clipboard_types() -> Option<Vec<String>> {
     let candidates: &[(&str, &[&str])] = if is_wayland_session() {
         &[
@@ -214,17 +242,18 @@ fn clipboard_types() -> Option<Vec<String>> {
             if out.status.success() {
                 return Some(parse_clipboard_types(&String::from_utf8_lossy(&out.stdout)));
             }
-            if reports_nothing_to_list(&String::from_utf8_lossy(&out.stderr)) {
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            if confirms_empty_clipboard(&stderr, x11_clipboard_unowned) {
                 return Some(Vec::new());
             }
-            // A failed query: try the next tool.
+            // A failed or refused query: try the next tool.
         }
     }
     None
 }
 
-/// A type list that contradicts the text read is not trusted: "nothing to list" alongside
-/// non-empty text that was just read means the list came from a tool looking elsewhere.
+/// A type list that contradicts the text read is not trusted: "empty" alongside non-empty
+/// text that was just read means the list came from a tool looking elsewhere.
 fn trusted_types(types: Option<Vec<String>>, previous: Option<&str>) -> Option<Vec<String>> {
     match types {
         Some(ts) if ts.is_empty() && previous.is_some_and(|t| !t.is_empty()) => None,
@@ -666,14 +695,23 @@ mod tests {
     }
 
     #[test]
-    fn nothing_to_list_is_told_from_a_failed_query() {
-        assert!(reports_nothing_to_list("Nothing is copied\n"));
-        assert!(reports_nothing_to_list("Error: target TARGETS not available\n"));
-        assert!(!reports_nothing_to_list("Failed to connect to a Wayland server\n"));
-        assert!(!reports_nothing_to_list("Error: Can't open display: (null)\n"));
-        assert!(!reports_nothing_to_list(""));
+    fn an_empty_clipboard_is_told_from_a_failed_or_refused_query() {
+        let unasked = || -> Option<bool> { panic!("the X server is asked only for xclip's message") };
+        // wl-paste: no offer at all.
+        assert!(confirms_empty_clipboard("Nothing is copied\n", unasked));
+        // Failed queries.
+        assert!(!confirms_empty_clipboard("Failed to connect to a Wayland server\n", unasked));
+        assert!(!confirms_empty_clipboard("Error: Can't open display: (null)\n", unasked));
+        assert!(!confirms_empty_clipboard("", unasked));
 
-        // "Nothing to list" next to non-empty text that was just read is not believed.
+        // xclip's message alone proves nothing: an owner may have refused the query. It
+        // counts only when the X server says nobody owns the clipboard.
+        let xclip = "Error: target TARGETS not available\n";
+        assert!(confirms_empty_clipboard(xclip, || Some(true)));
+        assert!(!confirms_empty_clipboard(xclip, || Some(false)));
+        assert!(!confirms_empty_clipboard(xclip, || None));
+
+        // "Empty" next to non-empty text that was just read is not believed.
         assert_eq!(trusted_types(Some(Vec::new()), Some("old")), None);
         assert_eq!(trusted_types(Some(Vec::new()), None), Some(Vec::new()));
         assert_eq!(trusted_types(Some(Vec::new()), Some("")), Some(Vec::new()));
@@ -746,6 +784,11 @@ mod tests {
         assert_eq!(after(None, &empty, Some(&text)), Probe::Unclear);
         assert_eq!(after(Some("old"), &text, None), Probe::Unclear);
         assert_eq!(after(None, &empty, None), Probe::Unclear);
+        // A refused TARGETS query is "unknown" before and after (`clipboard_types` returns
+        // `None` for it), so a failed read is never taken for "nothing selected".
+        assert_eq!(probe_selection(false, None, None, None, None), Probe::Unclear);
+        // And text that then appears is not taken for a selection either.
+        assert_eq!(probe_selection(false, None, None, Some("picked"), None), Probe::Unclear);
         // The same with the sentinel written.
         assert_eq!(
             probe_selection(true, Some("old"), Some(text.as_slice()), None, None),

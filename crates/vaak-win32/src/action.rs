@@ -29,11 +29,23 @@ impl Win32ActionExecutor {
         }
 
         let injector = Win32ClipboardInjector;
+        let modifiers_released = || {
+            crate::hotkey::wait_modifiers_released(Duration::from_millis(
+                vaak_core::ports::STEP_MODIFIER_WAIT_MS,
+            ))
+        };
 
         for step in &plan.steps {
             match step {
                 ActionStep::SendKeys { keys } => {
                     if let Some(chord) = parse_chord(keys) {
+                        // Ctrl or Shift held now would change what this step sends. This is a check
+                        // just before the keys go out, not a lock: a key pressed in the instant
+                        // after it still gets through. It closes the practical window, not all
+                        // of it.
+                        if !modifiers_released() {
+                            return Ok(ActionOutcome::Failed(ActionFailure::ModifierHeld));
+                        }
                         if !send_chord(&chord) {
                             let _ = write_clipboard_only(&plan.payload);
                             return Ok(ActionOutcome::BlockedByUipiFallbackClipboard);
@@ -45,6 +57,9 @@ impl Win32ActionExecutor {
                 }
                 ActionStep::PastePayload => {
                     if !plan.payload.is_empty() {
+                        if !modifiers_released() {
+                            return Ok(ActionOutcome::Failed(ActionFailure::ModifierHeld));
+                        }
                         match injector.inject(&plan.payload, ctx, false)? {
                             InjectOutcome::Injected { .. } => {}
                             InjectOutcome::BlockedByUipiFallbackClipboard => {
@@ -69,6 +84,9 @@ impl Win32ActionExecutor {
                         &clip,
                     );
                     if !text.is_empty() {
+                        if !modifiers_released() {
+                            return Ok(ActionOutcome::Failed(ActionFailure::ModifierHeld));
+                        }
                         match injector.inject(&text, ctx, false)? {
                             InjectOutcome::Injected { .. } => {}
                             InjectOutcome::BlockedByUipiFallbackClipboard => {
@@ -106,6 +124,9 @@ impl Win32ActionExecutor {
                 }
                 ActionStep::PressEnter => {
                     if plan.effective_auto_submit {
+                        if !modifiers_released() {
+                            return Ok(ActionOutcome::Failed(ActionFailure::ModifierHeld));
+                        }
                         let enter = KeyChord {
                             ctrl: false,
                             alt: false,

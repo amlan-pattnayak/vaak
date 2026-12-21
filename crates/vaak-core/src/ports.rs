@@ -173,7 +173,15 @@ pub enum ActionFailure {
     Launch,
     /// The keystrokes could not be sent (on Linux, no key tool that works in this session).
     Keys,
+    /// Ctrl or Shift was physically held when the next keystroke was due, and stayed held.
+    /// Sending it would have produced a different shortcut (`k` as Ctrl+K).
+    ModifierHeld,
 }
+
+/// How long an executor waits, before each keystroke step, for the user to let go of Ctrl and
+/// Shift. Short: the daemon has already waited for the command chord to be released, so this
+/// only catches a modifier pressed again while a multi-step action is running.
+pub const STEP_MODIFIER_WAIT_MS: u64 = 350;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeyChord {

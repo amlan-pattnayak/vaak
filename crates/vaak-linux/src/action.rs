@@ -26,10 +26,21 @@ impl LinuxActionExecutor {
         }
 
         let injector = LinuxClipboardInjector;
+        // Ctrl or Shift held when a keystroke is due would change what it sends. This reads
+        // the state the hotkey listeners track (it is always "released" if none is running),
+        // and it is a check just before the keys go out, not a lock.
+        let modifiers_released = || {
+            crate::hotkey::wait_modifiers_released(Duration::from_millis(
+                vaak_core::ports::STEP_MODIFIER_WAIT_MS,
+            ))
+        };
         for step in &plan.steps {
             match step {
                 ActionStep::SendKeys { keys } => {
                     if let Some(chord) = parse_chord(keys) {
+                        if !modifiers_released() {
+                            return Ok(ActionOutcome::Failed(ActionFailure::ModifierHeld));
+                        }
                         // No key tool worked (none installed, or none that can type in
                         // this session): say so, do not report the action as done.
                         if !send_key_chord(&chord) {
@@ -42,6 +53,9 @@ impl LinuxActionExecutor {
                 }
                 ActionStep::PastePayload => {
                     if !plan.payload.is_empty() {
+                        if !modifiers_released() {
+                            return Ok(ActionOutcome::Failed(ActionFailure::ModifierHeld));
+                        }
                         match injector.inject_into_start_window(&plan.payload, ctx, false)? {
                             InjectOutcome::ForegroundChangedFallbackClipboard => {
                                 return Ok(ActionOutcome::ForegroundChangedFallbackClipboard);
@@ -65,6 +79,9 @@ impl LinuxActionExecutor {
                         &clip,
                     );
                     if !rendered.is_empty() {
+                        if !modifiers_released() {
+                            return Ok(ActionOutcome::Failed(ActionFailure::ModifierHeld));
+                        }
                         match injector.inject_into_start_window(&rendered, ctx, false)? {
                             InjectOutcome::ForegroundChangedFallbackClipboard => {
                                 return Ok(ActionOutcome::ForegroundChangedFallbackClipboard);
@@ -91,6 +108,9 @@ impl LinuxActionExecutor {
                 }
                 ActionStep::PressEnter => {
                     if plan.effective_auto_submit && foreground_unchanged(ctx.hwnd) {
+                        if !modifiers_released() {
+                            return Ok(ActionOutcome::Failed(ActionFailure::ModifierHeld));
+                        }
                         let _ = send_enter_key();
                     }
                 }

@@ -389,16 +389,27 @@ const COPIED_FOR_PASTE: &str = "Copied — press Ctrl+V where you want it";
 #[cfg(any(windows, target_os = "linux"))]
 /// Counts recordings started. A delayed pill hide belongs to the recording that scheduled it:
 /// if another has started since, the pill is showing that one's progress and must stay.
-static RECORDINGS_STARTED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+///
+/// A mutex, not an atomic: a delayed hide holds it across "is this still my recording?" and
+/// the hide itself, and a new recording takes it to count itself before it shows anything.
+/// So the hide either finishes before the new recording's first pill state, or sees the new
+/// count and does nothing. It can never land in between.
+static RECORDINGS_STARTED: std::sync::Mutex<u64> = std::sync::Mutex::new(0);
+
+/// Marks the start of a recording. Call before showing any pill state for it.
+fn note_recording_started() {
+    *RECORDINGS_STARTED.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+}
 
 /// Hides the pill after `ms`, unless a new recording has started in the meantime.
 fn hide_hud_after(hud: &std::sync::Arc<dyn vaak_core::ports::HudOverlay>, ms: u64) {
-    use std::sync::atomic::Ordering;
     let hud = std::sync::Arc::clone(hud);
-    let scheduled_in = RECORDINGS_STARTED.load(Ordering::SeqCst);
+    let scheduled_in = *RECORDINGS_STARTED.lock().unwrap_or_else(|e| e.into_inner());
     tokio::spawn(async move {
         tokio::time::sleep(Duration::from_millis(ms)).await;
-        if RECORDINGS_STARTED.load(Ordering::SeqCst) == scheduled_in {
+        // Held across the check and the hide; no await in between.
+        let started = RECORDINGS_STARTED.lock().unwrap_or_else(|e| e.into_inner());
+        if *started == scheduled_in {
             hud.set_state(vaak_core::ports::HudState::Hidden);
         }
     });
@@ -1536,7 +1547,7 @@ async fn run_daemon(
                             continue;
                         }
                         // Pending pill hides from earlier recordings no longer apply.
-                        RECORDINGS_STARTED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        note_recording_started();
                         last_activity = Instant::now();
                         active_ctx = ctx_detector.detect().unwrap_or_default();
                         if active_ctx.kind == vaak_core::ports::TargetKind::TerminalWsl

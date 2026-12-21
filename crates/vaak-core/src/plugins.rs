@@ -2050,7 +2050,10 @@ steps = [{ kind = "paste_payload" }]
         assert_eq!(read("three thousand"), Some((3000, 2)));
         assert_eq!(read("one thousand two hundred and forty"), Some((1240, 6)));
         assert_eq!(read("twelve thousand and five"), Some((12_005, 4)));
-        assert_eq!(read("nine hundred ninety nine thousand nine hundred ninety nine"), Some((999_999, 8)));
+        assert_eq!(
+            read("nine hundred ninety nine thousand nine hundred ninety nine"),
+            Some((999_999, 9))
+        );
 
         // It stops where the number stops.
         assert_eq!(read("twenty three files"), Some((23, 2)));

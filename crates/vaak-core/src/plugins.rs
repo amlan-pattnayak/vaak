@@ -896,25 +896,23 @@ fn trigger_problems(spec: &PluginSpec) -> Vec<String> {
     problems
 }
 
-/// True if `steps` (already resolved for one trigger) still hold a `{{name}}` that another
-/// trigger of the same action declares as a slot.
+/// True if the action uses slots and `steps` (already resolved for one trigger) still hold a
+/// `{{name}}` that is not one of the executors' own placeholders. That is the same condition
+/// [`trigger_problems`] reports, so a trigger it calls "left out" really is: whether the
+/// name is a slot of another trigger or of none (`{{line}}` where the slot is `n`).
+///
+/// An action with no slots is not checked: its templates may hold a literal `{{something}}`.
 fn leaves_a_slot_unfilled(action: &PluginAction, steps: &[ActionStep]) -> bool {
-    let mut left = steps
+    let unfilled = steps
         .iter()
         .filter_map(step_template)
         .flat_map(placeholder_names)
-        .filter(|n| !RESERVED_SLOT_NAMES.contains(n))
-        .peekable();
-    if left.peek().is_none() {
-        return false; // the usual case: nothing to look up
-    }
-    let declared: Vec<String> = action
-        .triggers
-        .iter()
-        .filter_map(|t| parse_trigger(t).ok())
-        .flat_map(|parts| slot_names(&parts).into_iter().map(str::to_string).collect::<Vec<_>>())
-        .collect();
-    left.any(|n| declared.iter().any(|d| d == n))
+        .any(|n| !RESERVED_SLOT_NAMES.contains(&n));
+    // Parsing the triggers is only needed in the rare case that something is left over.
+    unfilled
+        && action.triggers.iter().any(|t| {
+            parse_trigger(t).is_ok_and(|parts| literal_words(&parts) < parts.len())
+        })
 }
 
 fn slot_names(parts: &[TriggerPart]) -> Vec<&str> {
@@ -2284,6 +2282,30 @@ steps = [{ kind = "paste_template", template = "Hello {{name}}, today is {{date}
         assert!(reg.match_command("go to line 5", &ctx).is_some());
         assert!(reg.match_command("line 5", &ctx).is_none());
         assert!(reg.match_command("go to line", &ctx).is_none());
+
+        // A placeholder that no trigger declares (`{{line}}` where the slot is `n`) is
+        // reported the same way, and that trigger does not run either.
+        let typo: PluginSpec = toml::from_str(
+            r#"
+id = "t"
+label = "T"
+
+[[actions]]
+id = "goto"
+label = "Go to"
+triggers = ["go to line {n:number}"]
+require_payload = false
+steps = [{ kind = "paste_template", template = "{{line}}" }]
+"#,
+        )
+        .expect("valid pack");
+        let problems = trigger_problems(&typo);
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(problems[0].contains("`{{line}}`"), "{problems:?}");
+        assert!(PluginRegistry::from_specs(vec![typo])
+            .match_command("go to line 5", &ctx)
+            .is_none());
+
         // The literal `{{name}}` of the slot-free action is left for the executor.
         assert_eq!(
             reg.match_command("insert greeting", &ctx).expect("snippet").steps,

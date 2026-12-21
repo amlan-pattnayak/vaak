@@ -239,8 +239,9 @@ pub struct LinuxHotkeyProvider {
     busy: Arc<AtomicBool>,
     capture_mode: Arc<AtomicBool>,
     key_tx: tokio::sync::broadcast::Sender<CapturedKey>,
-    /// The running listeners' state machine and event channel, set by `start`. Lets
-    /// `set_capture_mode` end a recording at once instead of waiting for the next key.
+    /// The evdev listeners' state machine and event channel, set by `start` once they are
+    /// running. Lets `set_capture_mode` end a recording at once instead of waiting for the
+    /// next key. Stays `None` on the X11 keymap fallback, which has no key capture.
     live: Mutex<Option<(Arc<Mutex<HotkeyStateMachine>>, Sender<HotkeyEvent>)>>,
 }
 
@@ -274,18 +275,24 @@ impl LinuxHotkeyProvider {
     }
 
     pub fn set_capture_mode(&self, enabled: bool) {
-        self.capture_mode.store(enabled, Ordering::SeqCst);
-        if !enabled {
-            return;
-        }
-        // A recording in progress would never see its Right Alt release: end it now.
         let live = self.live.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((sm, out_tx)) = live.as_ref() {
-            let cancelled = sm
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .cancel_for_key_capture();
-            if let Some(evt) = cancelled {
+        let Some((sm, out_tx)) = live.as_ref() else {
+            // No evdev listeners (not started, or the X11 keymap fallback, which cannot
+            // deliver captured keys and ignores this flag). Nothing is cancelled: ending a
+            // dictation for a capture that cannot work would only lose the dictation.
+            self.capture_mode.store(enabled, Ordering::SeqCst);
+            return;
+        };
+        // The state-machine lock is held across the flag, the cancel and the send. The
+        // listeners take the same lock to read the flag, change state and send their event,
+        // so events reach the daemon in the order the state changed: a `Cancel` can never
+        // overtake the `StartRecording` it cancels, and no press can start a recording after
+        // capture is on.
+        let mut machine = sm.lock().unwrap_or_else(|e| e.into_inner());
+        self.capture_mode.store(enabled, Ordering::SeqCst);
+        if enabled {
+            // A recording in progress would never see its Right Alt release: end it now.
+            if let Some(evt) = machine.cancel_for_key_capture() {
                 let _ = out_tx.send(evt);
             }
         }
@@ -301,8 +308,6 @@ impl HotkeyProvider for LinuxHotkeyProvider {
         #[cfg(target_os = "linux")]
         {
             let sm = Arc::new(Mutex::new(HotkeyStateMachine::new()));
-            *self.live.lock().unwrap_or_else(|e| e.into_inner()) =
-                Some((Arc::clone(&sm), out_tx.clone()));
             let started_evdev = start_evdev_listeners(
                 Arc::clone(&sm),
                 out_tx.clone(),
@@ -313,6 +318,8 @@ impl HotkeyProvider for LinuxHotkeyProvider {
                 self.key_tx.clone(),
             );
             if started_evdev > 0 {
+                *self.live.lock().unwrap_or_else(|e| e.into_inner()) =
+                    Some((Arc::clone(&sm), out_tx.clone()));
                 println!(
                     "[HOTKEY] Listening on {started_evdev} evdev keyboard device(s) (Right Alt / Shift / Ctrl / Esc)"
                 );
@@ -446,12 +453,17 @@ fn start_evdev_listeners(
                         if !has_ralt {
                             continue; // modifier-only device
                         }
-                        if capture_mode.load(Ordering::Relaxed) {
+                        // One lock for the capture check, the state change and the send
+                        // (the channel is unbounded, so the send never waits). See
+                        // `set_capture_mode`, which takes the same lock.
+                        let Ok(mut guard) = sm.lock() else {
+                            continue;
+                        };
+                        if capture_mode.load(Ordering::SeqCst) {
                             if code == KeyCode::KEY_RIGHTALT {
-                                if let Ok(mut guard) = sm.lock() {
-                                    guard.track_right_alt(down);
-                                }
+                                guard.track_right_alt(down);
                             }
+                            drop(guard);
                             let label = format!("{code:?}");
                             let _ = key_tx.send(CapturedKey {
                                 code: label.clone(),
@@ -460,21 +472,16 @@ fn start_evdev_listeners(
                             });
                             continue;
                         }
-                        let emitted = {
-                            let Ok(mut guard) = sm.lock() else {
-                                continue;
-                            };
-                            match code {
-                                KeyCode::KEY_ESC => guard.on_escape(down),
-                                KeyCode::KEY_RIGHTALT => guard.on_right_alt(
-                                    down,
-                                    Instant::now(),
-                                    double_tap_ms.load(Ordering::Relaxed),
-                                    paused.load(Ordering::Relaxed),
-                                    busy.load(Ordering::Relaxed),
-                                ),
-                                _ => None,
-                            }
+                        let emitted = match code {
+                            KeyCode::KEY_ESC => guard.on_escape(down),
+                            KeyCode::KEY_RIGHTALT => guard.on_right_alt(
+                                down,
+                                Instant::now(),
+                                double_tap_ms.load(Ordering::Relaxed),
+                                paused.load(Ordering::Relaxed),
+                                busy.load(Ordering::Relaxed),
+                            ),
+                            _ => None,
                         };
                         if let Some(evt) = emitted {
                             let _ = out_tx.send(evt);

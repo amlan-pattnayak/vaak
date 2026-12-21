@@ -384,13 +384,14 @@ fn paste_failed_messages(history_on: bool) -> (String, String) {
 }
 
 /// Pill text and History note for a voice action that stopped part-way
-/// ([`ActionOutcome::Failed`]). Nothing was copied to the clipboard.
+/// ([`ActionOutcome::Failed`]). Every note says earlier steps may have run, because any step
+/// can follow others (a custom pack may send keys or paste before it opens a page).
 #[cfg(any(windows, target_os = "linux"))]
 fn action_failed_messages(failure: sys::ActionFailure) -> (&'static str, &'static str) {
     match failure {
         sys::ActionFailure::Launch => (
             "Couldn't open the browser",
-            "Couldn't open the page in your browser, so this command did not run.",
+            "Couldn't open the page in your browser, so this command stopped there. Earlier steps of the command may have run.",
         ),
         sys::ActionFailure::Keys => (
             "Couldn't send the keys",

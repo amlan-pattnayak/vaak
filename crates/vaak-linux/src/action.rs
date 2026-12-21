@@ -107,9 +107,14 @@ impl LinuxActionExecutor {
                     }
                 }
                 ActionStep::PressEnter => {
-                    if plan.effective_auto_submit && foreground_unchanged(ctx.hwnd) {
+                    if plan.effective_auto_submit {
                         if !modifiers_released() {
                             return Ok(ActionOutcome::Failed(ActionFailure::ModifierHeld));
+                        }
+                        // Checked after the wait, not before: the window can change while
+                        // waiting, and Enter goes to whatever is in front.
+                        if !foreground_unchanged(ctx.hwnd) {
+                            continue;
                         }
                         let _ = send_enter_key();
                     }

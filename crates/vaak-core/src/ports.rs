@@ -160,7 +160,9 @@ pub enum ActionOutcome {
     ForegroundChangedFallbackClipboard,
     BlockedByUipiFallbackClipboard,
     /// A step could not be carried out, so the action stopped there. Earlier steps may have
-    /// run. Nothing is copied to the clipboard.
+    /// run, and what they did stays done: text already pasted stays pasted, and anything an
+    /// earlier paste step left on the clipboard stays there. Unlike the two fallbacks above,
+    /// no copy of the payload is made for the user to paste by hand.
     Failed(ActionFailure),
 }
 

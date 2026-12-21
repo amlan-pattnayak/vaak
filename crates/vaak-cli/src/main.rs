@@ -387,11 +387,31 @@ const COPIED_FOR_PASTE: &str = "Copied — press Ctrl+V where you want it";
 
 /// Hides the pill after `ms`, for messages that should only show briefly.
 #[cfg(any(windows, target_os = "linux"))]
+/// Counts recordings started. A delayed pill hide belongs to the recording that scheduled it:
+/// if another has started since, the pill is showing that one's progress and must stay.
+///
+/// A mutex, not an atomic: a delayed hide holds it across "is this still my recording?" and
+/// the hide itself, and a new recording takes it to count itself before it shows anything.
+/// So the hide either finishes before the new recording's first pill state, or sees the new
+/// count and does nothing. It can never land in between.
+static RECORDINGS_STARTED: std::sync::Mutex<u64> = std::sync::Mutex::new(0);
+
+/// Marks the start of a recording. Call before showing any pill state for it.
+fn note_recording_started() {
+    *RECORDINGS_STARTED.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+}
+
+/// Hides the pill after `ms`, unless a new recording has started in the meantime.
 fn hide_hud_after(hud: &std::sync::Arc<dyn vaak_core::ports::HudOverlay>, ms: u64) {
     let hud = std::sync::Arc::clone(hud);
+    let scheduled_in = *RECORDINGS_STARTED.lock().unwrap_or_else(|e| e.into_inner());
     tokio::spawn(async move {
         tokio::time::sleep(Duration::from_millis(ms)).await;
-        hud.set_state(vaak_core::ports::HudState::Hidden);
+        // Held across the check and the hide; no await in between.
+        let started = RECORDINGS_STARTED.lock().unwrap_or_else(|e| e.into_inner());
+        if *started == scheduled_in {
+            hud.set_state(vaak_core::ports::HudState::Hidden);
+        }
     });
 }
 
@@ -797,6 +817,7 @@ async fn run_daemon(
     println!("\nvaak is LIVE (IPC {} ready)!", ipc_endpoint_display());
     println!("  • Hold Right-Alt to dictate (double-tap for hands-free)");
     println!("  • Hold Right-Alt + Shift for structured Agent Prompt mode");
+    println!("  • Hold Ctrl, then Right-Alt, for a voice command");
     println!("  • Press Escape to cancel, or Ctrl+C here to quit.\n");
 
     loop {
@@ -1525,6 +1546,8 @@ async fn run_daemon(
                         if is_recording {
                             continue;
                         }
+                        // Pending pill hides from earlier recordings no longer apply.
+                        note_recording_started();
                         last_activity = Instant::now();
                         active_ctx = ctx_detector.detect().unwrap_or_default();
                         if active_ctx.kind == vaak_core::ports::TargetKind::TerminalWsl
@@ -1809,6 +1832,12 @@ async fn run_daemon(
                         } else {
                             plugins.match_intent(&tier0_text, &active_ctx)
                         };
+                        // A short one-word command spoken on the dictation key ("pause",
+                        // "google rust async") is typed like any dictation, with a hint that
+                        // the command key would have run it.
+                        let command_hint = active_intent == RecordIntent::Dictate
+                            && plugin_plan.is_none()
+                            && plugins.looks_like_command_key_command(&tier0_text, &active_ctx);
 
                         // Why a command-key utterance ran nothing; shown on the pill and in History.
                         let mut command_miss: &'static str = "No command matched";
@@ -2380,6 +2409,19 @@ async fn run_daemon(
                                             mode.label
                                         )),
                                     )
+                                } else if command_hint {
+                                    println!("[HINT] typed; the command key would have run this as a command.");
+                                    hud.set_state(HudState::Warning {
+                                        message: "Typed — hold Ctrl for a command".to_string(),
+                                    });
+                                    (
+                                        "pasted".to_string(),
+                                        method.clone(),
+                                        Some(
+                                            "Typed as dictation. To run it as a voice command, hold Ctrl, then Right Alt."
+                                                .to_string(),
+                                        ),
+                                    )
                                 } else {
                                     hud.set_state(HudState::Done {
                                         preview: final_text.clone(),
@@ -2449,11 +2491,8 @@ async fn run_daemon(
                             Some(&wav),
                         );
 
-                        let hud_done = Arc::clone(&hud);
-                        tokio::spawn(async move {
-                            tokio::time::sleep(Duration::from_millis(1500)).await;
-                            hud_done.set_state(HudState::Hidden);
-                        });
+                        // The hint is a sentence to read, so it stays a little longer.
+                        hide_hud_after(&hud, if command_hint { 2600 } else { 1500 });
                     }
                 }
             }

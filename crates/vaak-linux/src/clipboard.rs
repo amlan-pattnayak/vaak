@@ -586,6 +586,24 @@ fn send_x11_key_xtest(keycodes: &[u8]) -> bool {
     conn.flush().is_ok()
 }
 
+/// True if the app a command was aimed at (`ctx`) is still in front: the same window, or
+/// another window of the same process (see [`vaak_core::ports::same_target_app`]).
+///
+/// Passes when the start window was not known, and when the window in front cannot be
+/// read now (a compositor that does not report it): with nothing to compare, the command
+/// runs as it always has there.
+pub fn target_app_in_front(ctx: &TargetContext) -> bool {
+    if ctx.hwnd == 0 {
+        return true;
+    }
+    match crate::context::query_active_window() {
+        Some(front) if front.handle != 0 => {
+            vaak_core::ports::same_target_app(ctx.hwnd, ctx.pid, front.handle, front.pid)
+        }
+        _ => true,
+    }
+}
+
 /// Linux clipboard-backed text injector supporting X11 + Wayland.
 pub struct LinuxClipboardInjector;
 

@@ -10,7 +10,8 @@ use vaak_core::ports::{InjectOutcome, TargetContext, TextInjector};
 pub use vaak_core::ports::{parse_chord, ActionFailure, ActionOutcome, KeyChord, KeyToken};
 
 use crate::clipboard::{
-    foreground_unchanged, send_enter_key, write_clipboard_only, LinuxClipboardInjector,
+    foreground_unchanged, send_enter_key, target_app_in_front, write_clipboard_only,
+    LinuxClipboardInjector,
 };
 use crate::is_wayland_session;
 
@@ -18,14 +19,22 @@ pub struct LinuxActionExecutor;
 
 impl LinuxActionExecutor {
     pub fn execute(plan: &ExecutionPlan, ctx: &TargetContext) -> anyhow::Result<ActionOutcome> {
+        // The command stopped before step `index` because another app was in front. Hand over
+        // the text a later step would have pasted, if there is any; otherwise say it stopped.
+        // Never reports a copy that was not made.
+        let window_changed = |index: usize| match plan.text_to_recover(index) {
+            Some(text) if write_clipboard_only(text).is_ok() => {
+                ActionOutcome::ForegroundChangedFallbackClipboard
+            }
+            _ => ActionOutcome::Failed(ActionFailure::WindowChanged),
+        };
+
         // Stop if the user switched windows while the speech was being transcribed. A plan
         // that only opens a page (and waits) sends nothing to the window in front, so it
-        // runs wherever the user is now, as on Windows.
+        // runs wherever the user is now, as on Windows. This first check is against the
+        // exact window.
         if !plan.is_foreground_independent() && !foreground_unchanged(ctx.hwnd) {
-            if !plan.payload.is_empty() {
-                let _ = write_clipboard_only(&plan.payload);
-            }
-            return Ok(ActionOutcome::ForegroundChangedFallbackClipboard);
+            return Ok(window_changed(0));
         }
 
         let injector = LinuxClipboardInjector;
@@ -37,12 +46,22 @@ impl LinuxActionExecutor {
                 vaak_core::ports::STEP_MODIFIER_WAIT_MS,
             ))
         };
-        for step in &plan.steps {
+        // Asked just before each step that sends input, after any wait, since the window can
+        // change while waiting. Against the app, not the window: the command's own keys may
+        // have opened a dialog. A check, not a lock, and it cannot tell which control inside
+        // the window has focus.
+        let target_in_front =
+            |index: usize| !plan.step_needs_target_in_front(index) || target_app_in_front(ctx);
+
+        for (index, step) in plan.steps.iter().enumerate() {
             match step {
                 ActionStep::SendKeys { keys } => {
                     if let Some(chord) = parse_chord(keys) {
                         if !modifiers_released() {
                             return Ok(ActionOutcome::Failed(ActionFailure::ModifierHeld));
+                        }
+                        if !target_in_front(index) {
+                            return Ok(window_changed(index));
                         }
                         // No key tool worked (none installed, or none that can type in
                         // this session): say so, do not report the action as done.
@@ -54,38 +73,37 @@ impl LinuxActionExecutor {
                 ActionStep::WaitMs { ms } => {
                     thread::sleep(Duration::from_millis(*ms));
                 }
-                ActionStep::PastePayload => {
-                    if !plan.payload.is_empty() {
-                        if !modifiers_released() {
-                            return Ok(ActionOutcome::Failed(ActionFailure::ModifierHeld));
+                ActionStep::PastePayload | ActionStep::PasteTemplate { .. } => {
+                    let text = match step {
+                        ActionStep::PasteTemplate { template } => {
+                            let clip = if template.contains("{{clipboard}}") {
+                                crate::clipboard::read_clipboard_text().unwrap_or_default()
+                            } else {
+                                String::new()
+                            };
+                            vaak_core::plugins::expand_paste_template(
+                                template,
+                                &plan.payload,
+                                &clip,
+                            )
                         }
-                        match injector.inject_into_start_window(&plan.payload, ctx, false)? {
-                            InjectOutcome::ForegroundChangedFallbackClipboard => {
-                                return Ok(ActionOutcome::ForegroundChangedFallbackClipboard);
-                            }
-                            InjectOutcome::BlockedByUipiFallbackClipboard => {
-                                return Ok(ActionOutcome::BlockedByUipiFallbackClipboard);
-                            }
-                            InjectOutcome::Injected { .. } => {}
-                        }
-                    }
-                }
-                ActionStep::PasteTemplate { template } => {
-                    let clip = if template.contains("{{clipboard}}") {
-                        crate::clipboard::read_clipboard_text().unwrap_or_default()
-                    } else {
-                        String::new()
+                        _ => plan.payload.clone(),
                     };
-                    let rendered = vaak_core::plugins::expand_paste_template(
-                        template,
-                        &plan.payload,
-                        &clip,
-                    );
-                    if !rendered.is_empty() {
+                    if !text.is_empty() {
                         if !modifiers_released() {
                             return Ok(ActionOutcome::Failed(ActionFailure::ModifierHeld));
                         }
-                        match injector.inject_into_start_window(&rendered, ctx, false)? {
+                        // Another app in front: copy what this step was about to paste.
+                        if !target_in_front(index) {
+                            return Ok(if write_clipboard_only(&text).is_ok() {
+                                ActionOutcome::ForegroundChangedFallbackClipboard
+                            } else {
+                                ActionOutcome::Failed(ActionFailure::WindowChanged)
+                            });
+                        }
+                        // Both fallbacks are true as reported: `inject` puts the text on the
+                        // clipboard before it sends the paste keys.
+                        match injector.inject(&text, ctx, false)? {
                             InjectOutcome::ForegroundChangedFallbackClipboard => {
                                 return Ok(ActionOutcome::ForegroundChangedFallbackClipboard);
                             }
@@ -115,9 +133,10 @@ impl LinuxActionExecutor {
                             return Ok(ActionOutcome::Failed(ActionFailure::ModifierHeld));
                         }
                         // Checked after the wait, not before: the window can change while
-                        // waiting, and Enter goes to whatever is in front.
-                        if !foreground_unchanged(ctx.hwnd) {
-                            continue;
+                        // waiting, and Enter goes to whatever is in front. Not pressing it
+                        // is right; reporting the command as done would not be.
+                        if !target_in_front(index) {
+                            return Ok(window_changed(index));
                         }
                         let _ = send_enter_key();
                     }

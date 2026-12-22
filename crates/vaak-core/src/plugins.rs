@@ -123,6 +123,49 @@ impl ExecutionPlan {
         }
     }
 
+    /// True if step `index` sends input to whatever is in front, and so must find the app the
+    /// command was aimed at still there. Executors check this just before the step.
+    ///
+    /// Once the plan has opened a page the answer is false for the rest of it: the browser
+    /// coming to the front is the plan's own doing, and steps after it are meant for the
+    /// page.
+    pub fn step_needs_target_in_front(&self, index: usize) -> bool {
+        let Some(step) = self.steps.get(index) else {
+            return false;
+        };
+        let sends_input = match step {
+            ActionStep::SendKeys { .. }
+            | ActionStep::PastePayload
+            | ActionStep::PasteTemplate { .. } => true,
+            ActionStep::PressEnter => self.effective_auto_submit,
+            ActionStep::WaitMs { .. }
+            | ActionStep::OpenUrl { .. }
+            | ActionStep::ReadSelection
+            | ActionStep::LlmTransform { .. } => false,
+        };
+        sends_input
+            && !self.steps[..index]
+                .iter()
+                .any(|s| matches!(s, ActionStep::OpenUrl { .. }))
+    }
+
+    /// The text worth copying for the user when the plan stops before step `index`: the
+    /// spoken payload, if a step still to run would have pasted it. `None` when there is
+    /// nothing to hand over (a command with no payload, or one whose paste already ran), so
+    /// that an executor never empties the clipboard or claims a copy it did not make.
+    ///
+    /// A paste step that stops itself copies the text it had rendered instead, which may be
+    /// more than the payload (a slot value, a template around it).
+    pub fn text_to_recover(&self, index: usize) -> Option<&str> {
+        let paste_to_come = self.steps.iter().skip(index).any(|s| {
+            matches!(
+                s,
+                ActionStep::PastePayload | ActionStep::PasteTemplate { .. }
+            )
+        });
+        (paste_to_come && !self.payload.trim().is_empty()).then_some(self.payload.as_str())
+    }
+
     /// True if every step in this plan is foreground-independent (e.g. `open_url` or `wait_ms`).
     pub fn is_foreground_independent(&self) -> bool {
         !self.steps.is_empty()
@@ -1969,6 +2012,81 @@ steps = [{ kind = "paste_payload" }]
 
     fn word(w: &str) -> TriggerPart {
         TriggerPart::Word(w.to_string())
+    }
+
+    #[test]
+    fn a_plan_says_which_steps_need_the_app_in_front_and_what_text_can_be_recovered() {
+        let reg = PluginRegistry::from_specs(default_specs());
+        let needs = |p: &ExecutionPlan| -> Vec<bool> {
+            (0..p.steps.len())
+                .map(|i| p.step_needs_target_in_front(i))
+                .collect()
+        };
+
+        // Go to Line: keys, wait, paste, Enter. Every input step is guarded, the wait is not.
+        // It has no payload (the number is a slot), so there is nothing to copy at any point.
+        let goto = reg
+            .match_command("go to line 240", &vscode_ctx())
+            .expect("go to line");
+        assert_eq!(needs(&goto), [true, false, true, true]);
+        for i in 0..=goto.steps.len() {
+            assert_eq!(goto.text_to_recover(i), None, "step {i}");
+        }
+
+        // A search with a payload: the payload can be handed over until its paste has run.
+        let search = reg
+            .match_command("search workspace retry backoff", &vscode_ctx())
+            .expect("search workspace");
+        let paste_at = search
+            .steps
+            .iter()
+            .position(|s| {
+                matches!(
+                    s,
+                    ActionStep::PastePayload | ActionStep::PasteTemplate { .. }
+                )
+            })
+            .expect("a paste step");
+        assert_eq!(search.text_to_recover(0), Some("retry backoff"));
+        assert_eq!(search.text_to_recover(paste_at), Some("retry backoff"));
+        assert_eq!(search.text_to_recover(paste_at + 1), None);
+        assert!(search.step_needs_target_in_front(0));
+
+        // A one-key command has nothing to copy.
+        let pause = reg
+            .match_command("pause", &yt_ctx(false))
+            .expect("pause");
+        assert_eq!(needs(&pause), [true]);
+        assert_eq!(pause.text_to_recover(0), None);
+
+        // Enter that will not be pressed needs nothing; steps after a page is opened are
+        // meant for the page, so they are not held to the app the command started in.
+        let plan = |steps: Vec<ActionStep>, auto: bool| ExecutionPlan {
+            plugin_id: "p".into(),
+            plugin_label: "P".into(),
+            action_id: "a".into(),
+            action_label: "A".into(),
+            payload: "words".into(),
+            effective_auto_submit: auto,
+            steps,
+        };
+        let keys = || ActionStep::SendKeys { keys: "/".into() };
+        let open = || ActionStep::OpenUrl {
+            template: "https://example.com/?q={{query}}".into(),
+        };
+        assert_eq!(needs(&plan(vec![ActionStep::PressEnter], false)), [false]);
+        assert_eq!(needs(&plan(vec![ActionStep::PressEnter], true)), [true]);
+        assert_eq!(
+            needs(&plan(
+                vec![keys(), open(), keys(), ActionStep::PastePayload],
+                true
+            )),
+            [true, false, false, false]
+        );
+        // Out of range is simply "no".
+        assert!(!plan(vec![keys()], true).step_needs_target_in_front(5));
+        // No paste step at all: nothing would have used the payload.
+        assert_eq!(plan(vec![keys(), open()], true).text_to_recover(0), None);
     }
 
     #[test]

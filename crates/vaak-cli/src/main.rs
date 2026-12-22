@@ -395,7 +395,11 @@ fn action_failed_messages(failure: sys::ActionFailure) -> (&'static str, &'stati
         ),
         sys::ActionFailure::Keys => (
             "Couldn't send the keys",
-            "Couldn't send this command's keystrokes. Earlier steps of the command may have run.",
+            "Couldn't send this command's keystrokes (a window running as administrator refuses them). Earlier steps of the command may have run.",
+        ),
+        sys::ActionFailure::WindowChanged => (
+            "Window changed — command stopped",
+            "A different app came to the front, so this command stopped before its next step and nothing was copied. Earlier steps of the command may have run.",
         ),
         sys::ActionFailure::ModifierHeld => (
             "Ctrl or Shift held — command stopped",

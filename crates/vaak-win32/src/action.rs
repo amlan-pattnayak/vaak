@@ -16,15 +16,36 @@ impl Win32ActionExecutor {
         use vaak_core::ports::{InjectOutcome, TextInjector};
         use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
 
-        use crate::clipboard::{write_clipboard_only, Win32ClipboardInjector};
+        use crate::clipboard::{target_app_in_front, write_clipboard_only, Win32ClipboardInjector};
 
-        // Guard: abort if user switched windows while Whisper was transcribing
-        // (skipped for pure foreground-independent plans like global `open_url`).
+        // The command stopped before step `index`. Hand over the text a later step would have
+        // pasted, if there is any, and report `copied`; otherwise report `bare`. Never writes
+        // an empty clipboard, and never reports a copy that was not made.
+        let stopped = |index: usize, copied: ActionOutcome, bare: ActionFailure| {
+            match plan.text_to_recover(index) {
+                Some(text) if write_clipboard_only(text).is_ok() => copied,
+                _ => ActionOutcome::Failed(bare),
+            }
+        };
+        // A paste step found another app in front: copy what it was about to paste.
+        let paste_stopped = |text: &str| {
+            if write_clipboard_only(text).is_ok() {
+                ActionOutcome::ForegroundChangedFallbackClipboard
+            } else {
+                ActionOutcome::Failed(ActionFailure::WindowChanged)
+            }
+        };
+
+        // Stop if the user switched windows while the speech was being transcribed (skipped
+        // for a plan that only opens a page). This first check is against the exact window.
         if ctx.hwnd != 0 && !plan.is_foreground_independent() {
             let current = unsafe { GetForegroundWindow().0 as isize };
             if current != ctx.hwnd {
-                let _ = write_clipboard_only(&plan.payload);
-                return Ok(ActionOutcome::ForegroundChangedFallbackClipboard);
+                return Ok(stopped(
+                    0,
+                    ActionOutcome::ForegroundChangedFallbackClipboard,
+                    ActionFailure::WindowChanged,
+                ));
             }
         }
 
@@ -34,8 +55,14 @@ impl Win32ActionExecutor {
                 vaak_core::ports::STEP_MODIFIER_WAIT_MS,
             ))
         };
+        // Asked just before each step that sends input, after any wait, since the window can
+        // change while waiting. Against the app, not the window: the command's own keys may
+        // have opened a dialog. A check, not a lock: a switch in the instant after it still
+        // gets through, and it cannot tell which control inside the window has focus.
+        let target_in_front =
+            |index: usize| !plan.step_needs_target_in_front(index) || target_app_in_front(ctx);
 
-        for step in &plan.steps {
+        for (index, step) in plan.steps.iter().enumerate() {
             match step {
                 ActionStep::SendKeys { keys } => {
                     if let Some(chord) = parse_chord(keys) {
@@ -46,47 +73,50 @@ impl Win32ActionExecutor {
                         if !modifiers_released() {
                             return Ok(ActionOutcome::Failed(ActionFailure::ModifierHeld));
                         }
+                        if !target_in_front(index) {
+                            return Ok(stopped(
+                                index,
+                                ActionOutcome::ForegroundChangedFallbackClipboard,
+                                ActionFailure::WindowChanged,
+                            ));
+                        }
                         if !send_chord(&chord) {
-                            let _ = write_clipboard_only(&plan.payload);
-                            return Ok(ActionOutcome::BlockedByUipiFallbackClipboard);
+                            return Ok(stopped(
+                                index,
+                                ActionOutcome::BlockedByUipiFallbackClipboard,
+                                ActionFailure::Keys,
+                            ));
                         }
                     }
                 }
                 ActionStep::WaitMs { ms } => {
                     thread::sleep(Duration::from_millis((*ms).min(1000)));
                 }
-                ActionStep::PastePayload => {
-                    if !plan.payload.is_empty() {
-                        if !modifiers_released() {
-                            return Ok(ActionOutcome::Failed(ActionFailure::ModifierHeld));
+                ActionStep::PastePayload | ActionStep::PasteTemplate { .. } => {
+                    let text = match step {
+                        ActionStep::PasteTemplate { template } => {
+                            let clip = if template.contains("{{clipboard}}") {
+                                crate::clipboard::read_clipboard_text().unwrap_or_default()
+                            } else {
+                                String::new()
+                            };
+                            vaak_core::plugins::expand_paste_template(
+                                template,
+                                &plan.payload,
+                                &clip,
+                            )
                         }
-                        match injector.inject(&plan.payload, ctx, false)? {
-                            InjectOutcome::Injected { .. } => {}
-                            InjectOutcome::BlockedByUipiFallbackClipboard => {
-                                return Ok(ActionOutcome::BlockedByUipiFallbackClipboard);
-                            }
-                            InjectOutcome::ForegroundChangedFallbackClipboard => {
-                                return Ok(ActionOutcome::ForegroundChangedFallbackClipboard);
-                            }
-                        }
-                        thread::sleep(Duration::from_millis(35));
-                    }
-                }
-                ActionStep::PasteTemplate { template } => {
-                    let clip = if template.contains("{{clipboard}}") {
-                        crate::clipboard::read_clipboard_text().unwrap_or_default()
-                    } else {
-                        String::new()
+                        _ => plan.payload.clone(),
                     };
-                    let text = vaak_core::plugins::expand_paste_template(
-                        template,
-                        &plan.payload,
-                        &clip,
-                    );
                     if !text.is_empty() {
                         if !modifiers_released() {
                             return Ok(ActionOutcome::Failed(ActionFailure::ModifierHeld));
                         }
+                        if !target_in_front(index) {
+                            return Ok(paste_stopped(&text));
+                        }
+                        // Both fallbacks are true as reported: `inject` puts the text on the
+                        // clipboard before it sends the paste keys.
                         match injector.inject(&text, ctx, false)? {
                             InjectOutcome::Injected { .. } => {}
                             InjectOutcome::BlockedByUipiFallbackClipboard => {
@@ -127,6 +157,14 @@ impl Win32ActionExecutor {
                         if !modifiers_released() {
                             return Ok(ActionOutcome::Failed(ActionFailure::ModifierHeld));
                         }
+                        // Enter in another app can send a message or submit a form there.
+                        if !target_in_front(index) {
+                            return Ok(stopped(
+                                index,
+                                ActionOutcome::ForegroundChangedFallbackClipboard,
+                                ActionFailure::WindowChanged,
+                            ));
+                        }
                         let enter = KeyChord {
                             ctrl: false,
                             alt: false,
@@ -135,7 +173,11 @@ impl Win32ActionExecutor {
                             key: KeyToken::Enter,
                         };
                         if !send_chord(&enter) {
-                            return Ok(ActionOutcome::BlockedByUipiFallbackClipboard);
+                            return Ok(stopped(
+                                index,
+                                ActionOutcome::BlockedByUipiFallbackClipboard,
+                                ActionFailure::Keys,
+                            ));
                         }
                     }
                 }

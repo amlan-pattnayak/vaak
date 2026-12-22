@@ -82,6 +82,16 @@ fn read_primary_selection() -> Option<String> {
 /// for the user, another paste) must not be replaced, even when its text is the same.
 static CLIPBOARD_WRITES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+/// Held for each of vaak's clipboard writes, and by a paste's delayed restore across its
+/// check and its write. Without it a write could land between the two: the restore would
+/// see the old count, then replace what was just written.
+static CLIPBOARD_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn clipboard_lock() -> std::sync::MutexGuard<'static, ()> {
+    // The guard protects no data, so a panic in another holder leaves nothing to distrust.
+    CLIPBOARD_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 fn clipboard_writes() -> u64 {
     CLIPBOARD_WRITES.load(std::sync::atomic::Ordering::SeqCst)
 }
@@ -100,6 +110,18 @@ fn restore_still_wanted(
 
 /// Writes UTF-8 text to the Linux clipboard (`wl-copy` on Wayland, `xclip`/`xsel` on X11).
 pub fn write_clipboard_only(text: &str) -> Result<()> {
+    write_clipboard_counted(text).map(|_| ())
+}
+
+/// [`write_clipboard_only`], returning the write count this write produced, read while the
+/// lock is still held so that it names this write and no later one.
+fn write_clipboard_counted(text: &str) -> Result<u64> {
+    let _guard = clipboard_lock();
+    write_clipboard_unlocked(text)
+}
+
+/// The write itself. The caller holds [`clipboard_lock`].
+fn write_clipboard_unlocked(text: &str) -> Result<u64> {
     let candidates: &[(&str, &[&str])] = if is_wayland_session() {
         &[
             ("wl-copy", &["--type", "text/plain;charset=utf-8"]),
@@ -115,8 +137,7 @@ pub fn write_clipboard_only(text: &str) -> Result<()> {
     };
 
     write_clipboard_with_candidates(text, candidates)?;
-    CLIPBOARD_WRITES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-    Ok(())
+    Ok(CLIPBOARD_WRITES.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1)
 }
 
 fn write_clipboard_with_candidates(text: &str, candidates: &[(&str, &[&str])]) -> Result<()> {
@@ -648,8 +669,7 @@ impl LinuxClipboardInjector {
 impl TextInjector for LinuxClipboardInjector {
     fn inject(&self, text: &str, ctx: &TargetContext, auto_send: bool) -> Result<InjectOutcome> {
         let previous = read_clipboard_text();
-        write_clipboard_only(text)?;
-        let writes_then = clipboard_writes();
+        let writes_then = write_clipboard_counted(text)?;
         thread::sleep(Duration::from_millis(35));
 
         let is_terminal = ctx.kind == TargetKind::TerminalWsl;
@@ -672,13 +692,16 @@ impl TextInjector for LinuxClipboardInjector {
                 .name("vaak-clip-restore".into())
                 .spawn(move || {
                     thread::sleep(Duration::from_millis(450));
+                    // One lock across the check and the write: a recovery copy either
+                    // finishes first (and the count shows it) or waits until this is done.
+                    let _guard = clipboard_lock();
                     if restore_still_wanted(
                         writes_then,
                         clipboard_writes(),
                         read_clipboard_text().as_deref(),
                         &expected,
                     ) {
-                        let _ = write_clipboard_only(&prev);
+                        let _ = write_clipboard_unlocked(&prev);
                     }
                 });
         }

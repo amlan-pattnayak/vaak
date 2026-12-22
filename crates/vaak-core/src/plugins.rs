@@ -2276,6 +2276,7 @@ label = "T"
 id = "a"
 label = "A"
 triggers = ["do the thing"]
+allow_in_editable = true
 require_payload = false
 steps = [{steps}]
 "#
@@ -2288,6 +2289,10 @@ steps = [{steps}]
                 .match_command("do the thing", &vscode_ctx())
                 .is_some()
         };
+
+        // The pack itself is fine: with ordinary steps it runs. (So a "does not run"
+        // below is down to the steps.)
+        assert!(runs(r#"{ kind = "send_keys", keys = "/" }"#));
 
         // Input after a page is opened has no known recipient.
         let typed_after_open = r#"{ kind = "open_url", template = "https://example.com/" }, { kind = "wait_ms", ms = 500 }, { kind = "send_keys", keys = "/" }"#;

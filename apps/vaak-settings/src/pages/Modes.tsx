@@ -344,6 +344,18 @@ export function Modes({ sub: subRoute, go }: { sub?: string; go: (p: PageId, sub
   );
 }
 
+/**
+ * A trigger as the user says it. A pack writes a slot as `{name:type}`; here it reads like the
+ * `<text>` placeholder next to it: `go to line {n:number}` becomes `go to line <number>`, and
+ * `scroll {way:up|down}` becomes `scroll <up|down>`.
+ */
+function spokenForm(trigger: string): string {
+  return trigger.replace(/\{[A-Za-z0-9_]+:([^{}\s]+)\}/g, (_, type: string) =>
+    // `number` or `number:1-9`. A choice may start with the same letters (`numbered|bulleted`).
+    type === "number" || type.startsWith("number:") ? "<number>" : `<${type}>`,
+  );
+}
+
 function pluginIcon(p: PluginInfo): LucideIcon {
   const id = p.id.toLowerCase();
   if (id.includes("edit")) return Sparkles;
@@ -395,7 +407,7 @@ function PluginRow({
             {p.actions.map((a) => (
               <div key={a.id} className="flex flex-wrap items-center gap-2 text-[12.5px]">
                 <span className="font-mono text-[12px] text-foreground">
-                  “{a.triggers[0]}{a.requirePayload ? " <text>" : ""}”
+                  “{spokenForm(a.triggers[0] ?? "")}{a.requirePayload ? " <text>" : ""}”
                 </span>
                 <ArrowRight className="size-3 text-subtle-foreground" aria-hidden weight="bold" />
                 <span className="text-muted-foreground">{a.label}</span>

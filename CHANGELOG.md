@@ -5,6 +5,7 @@ All notable changes to **vaak** are documented here.
 ## [Unreleased]
 
 ### Added
+- **Commands that take a number or a choice.** A trigger in a pack can now have a slot, such as `"go to line {n:number}"` or `"scroll page {way:up|down}"`, and its steps use the value as `{{n}}`. Numbers can be said as digits or in words. The VS Code pack gains *"go to line <number>"* (new installs; packs you already have are not overwritten). See "Commands that take a number or a choice" in the Help.
 - **Voice command key (`Ctrl + Right Alt`):** Hold `Ctrl`, then `Right Alt`, to speak a voice action. Nothing is typed unless a command matches (a matched command may type its own text, such as a search query); with no match the pill says so and History (if on) keeps them. One-word global commands (`google …`, `youtube …`) also match in terminals on this key.
 
 ### Changed

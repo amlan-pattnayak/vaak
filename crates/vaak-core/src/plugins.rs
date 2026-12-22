@@ -699,7 +699,16 @@ impl PluginRegistry {
                 // A slotted trigger must account for the whole utterance: "go to line 240" is
                 // a command, "go to line 240 of the contract and check it" is a sentence.
                 // Only an action that asks for a payload may have words after its slots.
-                if has_slots
+                //
+                // The same holds for an action that switches to another app: it acts
+                // somewhere the user is not looking, so a sentence that merely starts with
+                // its trigger ("Teams video call moved to Friday") must stay a sentence.
+                let whole_utterance = has_slots
+                    || action
+                        .steps
+                        .iter()
+                        .any(|s| matches!(s, ActionStep::FocusApp { .. }));
+                if whole_utterance
                     && !action.require_payload
                     && !rest.trim_matches(is_word_separator).is_empty()
                 {
@@ -2347,6 +2356,33 @@ steps = [{steps}]
             assert_eq!(plan.step_target(2), StepTarget::Named(0));
             assert_eq!(plan.text_to_recover(0), None);
         }
+        // A sentence that only starts with a trigger is not the command, on either key:
+        // these act in an app the user is not looking at.
+        for said in [
+            "Teams video call moved to Friday",
+            "Mute Teams notifications for me",
+            "Teams camera is broken again",
+            "Zoom video quality was poor today",
+            "Mute zoom when the dog barks",
+        ] {
+            for ctx in [vscode_ctx(), yt_ctx(false)] {
+                assert!(reg.match_intent(said, &ctx).is_none(), "{said:?}");
+                assert!(
+                    reg.match_command(said, &ctx)
+                        .is_none_or(|p| p.plugin_id != "zz-meetings"),
+                    "{said:?}"
+                );
+            }
+        }
+        // Every action of the pack switches apps, so the rule covers all of them.
+        let pack = reg
+            .plugins()
+            .iter()
+            .find(|p| p.id == "zz-meetings")
+            .expect("the meetings pack");
+        assert!(pack.actions.iter().all(|a| !a.require_payload
+            && matches!(a.steps.first(), Some(ActionStep::FocusApp { .. }))));
+
         let zoom = reg
             .match_command("zoom mute", &vscode_ctx())
             .expect("zoom mute");

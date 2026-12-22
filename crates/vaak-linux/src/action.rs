@@ -28,14 +28,17 @@ impl LinuxActionExecutor {
         // Where the user is now: what `restore_focus` goes back to. Not `ctx.hwnd`, which is
         // where they were when they began to speak.
         let origin = front_window();
-        let mut moved = false;
+        let mut moved: Option<(isize, u32)> = None;
         let outcome = Self::run(plan, ctx, origin.as_ref(), &mut moved);
         // A command that says it brings the user back does so when it stops early too.
-        if moved
-            && plan.restores_focus()
-            && !matches!(outcome, Ok(ActionOutcome::Executed { .. }))
-        {
-            if let Some(origin) = &origin {
+        //
+        // Only while the window the command brought forward is still in front. If the user
+        // has gone somewhere else in the meantime, that is where they want to be.
+        if let (Some((h, pid)), Some(origin)) = (moved, &origin) {
+            if plan.restores_focus()
+                && !matches!(outcome, Ok(ActionOutcome::Executed { .. }))
+                && app_in_front(h, pid)
+            {
                 let back = focus_window(origin);
                 println!(
                     "[FOCUS] command stopped early; back to \"{}\" ({}): {}",
@@ -48,13 +51,13 @@ impl LinuxActionExecutor {
         outcome
     }
 
-    /// The steps. `moved` is set while the command has put another window in front and not
-    /// yet brought the user back.
+    /// The steps. `moved` holds the window the command has put in front, until it has
+    /// brought the user back.
     fn run(
         plan: &ExecutionPlan,
         ctx: &TargetContext,
         origin: Option<&WindowCandidate>,
-        moved: &mut bool,
+        moved: &mut Option<(isize, u32)>,
     ) -> anyhow::Result<ActionOutcome> {
         // The command stopped before step `index` because another app was in front. Hand over
         // the text a later step would have pasted, if there is any; otherwise say it stopped.
@@ -214,7 +217,22 @@ impl LinuxActionExecutor {
                         );
                         return Ok(ActionOutcome::Failed(ActionFailure::AppNotFound));
                     };
-                    *moved = true;
+                    // Teams and Zoom keep small always-on-top windows; the log shows what
+                    // there was to choose from.
+                    let matching: Vec<&str> = open
+                        .iter()
+                        .filter(|w| {
+                            window_matches(
+                                processes,
+                                window_title_contains,
+                                &w.process_name,
+                                &w.title,
+                            )
+                        })
+                        .map(|w| w.title.as_str())
+                        .collect();
+                    println!("[FOCUS] matching windows, front to back: {matching:?}");
+                    *moved = Some((found.handle, found.pid));
                     let ok = focus_window(found);
                     println!(
                         "[FOCUS] \"{}\" ({}): {}; in front now: {:?}",
@@ -261,7 +279,7 @@ impl LinuxActionExecutor {
                         );
                         return Ok(ActionOutcome::Failed(ActionFailure::AppNotFound));
                     };
-                    *moved = true;
+                    *moved = Some((w.handle, w.pid));
                     named = Some((w.handle, w.pid));
                 }
                 ActionStep::RestoreFocus => {
@@ -272,11 +290,11 @@ impl LinuxActionExecutor {
                                 origin.title, origin.process_name
                             );
                             // Tried; the wrapper must not try again.
-                            *moved = false;
+                            *moved = None;
                             return Ok(ActionOutcome::Failed(ActionFailure::FocusRefused));
                         }
                     }
-                    *moved = false;
+                    *moved = None;
                 }
             }
         }

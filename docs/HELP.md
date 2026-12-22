@@ -240,12 +240,13 @@ steps = [
 
 | Step | What it does |
 |---|---|
-| `focus_app` | Brings an open window of the named app to the front. Name the app with `processes`, `window_title_contains`, or both, as in a pack's `[match]`. Of several matching windows it takes the one you used most recently. It never starts an app. |
-| `wait_for_window` | Waits until a window of the named app is in front. `timeout_ms` defaults to 3000 and is capped at 5000. |
+| `focus_app` | Brings an open window of the named app to the front. Name the app with `processes`, `window_title_contains`, or both, as in a pack's `[match]`. Of several matching windows it takes the one nearest the front (the daemon log lists all that matched). A window on another virtual desktop does not count as open. It never starts an app. |
+| `wait_for_window` | Waits until a window of the named app is in front. `timeout_ms` defaults to 3000 and is capped at 5000. It passes at once if such a window is already in front, so it shows the app is in front, not that a new page has loaded: add `window_title_contains` for the page you expect. |
 | `restore_focus` | Brings back the window you were in when the command started. |
 
 - **Keys and pastes after `focus_app` go to that app only.** vaak checks before each one, and stops if a different app is in front.
-- **A command with `restore_focus` brings you back even when it stops early**, for example when Windows refuses the switch.
+- **A command with `restore_focus` brings you back even when it stops early**, unless you have moved to another app yourself in the meantime.
+- **The whole sentence must be the command.** *"Mute teams"* runs it; *"mute teams notifications for me"* is typed as dictation. A command that switches apps acts where you are not looking, so it never runs on a sentence that only starts with its trigger.
 - **After `open_url`, a command may send keys or paste only once a `wait_for_window` step has named the browser.** Opening a page does not prove the browser came forward. A pack that types straight after `open_url` is left out, and the daemon log says why.
 - If the app is not open, or the window does not arrive in time, the pill says *"App isn't open — command stopped"*. If the system will not switch windows, it says *"Couldn't switch windows — command stopped"*.
 - Put a command like this in a pack with an empty `[match]`, so it is available from every app.

@@ -77,8 +77,51 @@ fn read_primary_selection() -> Option<String> {
     None
 }
 
+/// Counts vaak's own successful clipboard writes. A paste's delayed restore captures the count
+/// after its write and gives up if it has moved: something vaak wrote later (a recovery copy
+/// for the user, another paste) must not be replaced, even when its text is the same.
+static CLIPBOARD_WRITES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Held for each of vaak's clipboard writes, and by a paste's delayed restore across its
+/// check and its write. Without it a write could land between the two: the restore would
+/// see the old count, then replace what was just written.
+static CLIPBOARD_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn clipboard_lock() -> std::sync::MutexGuard<'static, ()> {
+    // The guard protects no data, so a panic in another holder leaves nothing to distrust.
+    CLIPBOARD_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn clipboard_writes() -> u64 {
+    CLIPBOARD_WRITES.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// Whether a paste's delayed restore should still put the old clipboard back: only if vaak
+/// has written nothing since that paste (`writes_then == writes_now`) and the clipboard still
+/// holds the pasted text (so the user or an app has not copied something else).
+fn restore_still_wanted(
+    writes_then: u64,
+    writes_now: u64,
+    clipboard: Option<&str>,
+    pasted: &str,
+) -> bool {
+    writes_then == writes_now && clipboard == Some(pasted)
+}
+
 /// Writes UTF-8 text to the Linux clipboard (`wl-copy` on Wayland, `xclip`/`xsel` on X11).
 pub fn write_clipboard_only(text: &str) -> Result<()> {
+    write_clipboard_counted(text).map(|_| ())
+}
+
+/// [`write_clipboard_only`], returning the write count this write produced, read while the
+/// lock is still held so that it names this write and no later one.
+fn write_clipboard_counted(text: &str) -> Result<u64> {
+    let _guard = clipboard_lock();
+    write_clipboard_unlocked(text)
+}
+
+/// The write itself. The caller holds [`clipboard_lock`].
+fn write_clipboard_unlocked(text: &str) -> Result<u64> {
     let candidates: &[(&str, &[&str])] = if is_wayland_session() {
         &[
             ("wl-copy", &["--type", "text/plain;charset=utf-8"]),
@@ -93,7 +136,8 @@ pub fn write_clipboard_only(text: &str) -> Result<()> {
         ]
     };
 
-    write_clipboard_with_candidates(text, candidates)
+    write_clipboard_with_candidates(text, candidates)?;
+    Ok(CLIPBOARD_WRITES.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1)
 }
 
 fn write_clipboard_with_candidates(text: &str, candidates: &[(&str, &[&str])]) -> Result<()> {
@@ -586,6 +630,24 @@ fn send_x11_key_xtest(keycodes: &[u8]) -> bool {
     conn.flush().is_ok()
 }
 
+/// True if the app a command was aimed at (`ctx`) is still in front: the same window, or
+/// another window of the same process (see [`vaak_core::ports::same_target_app`]).
+///
+/// Passes when the start window was not known, and when the window in front cannot be
+/// read now (a compositor that does not report it): with nothing to compare, the command
+/// runs as it always has there.
+pub fn target_app_in_front(ctx: &TargetContext) -> bool {
+    if ctx.hwnd == 0 {
+        return true;
+    }
+    match crate::context::query_active_window() {
+        Some(front) if front.handle != 0 => {
+            vaak_core::ports::same_target_app(ctx.hwnd, ctx.pid, front.handle, front.pid)
+        }
+        _ => true,
+    }
+}
+
 /// Linux clipboard-backed text injector supporting X11 + Wayland.
 pub struct LinuxClipboardInjector;
 
@@ -607,7 +669,7 @@ impl LinuxClipboardInjector {
 impl TextInjector for LinuxClipboardInjector {
     fn inject(&self, text: &str, ctx: &TargetContext, auto_send: bool) -> Result<InjectOutcome> {
         let previous = read_clipboard_text();
-        write_clipboard_only(text)?;
+        let writes_then = write_clipboard_counted(text)?;
         thread::sleep(Duration::from_millis(35));
 
         let is_terminal = ctx.kind == TargetKind::TerminalWsl;
@@ -630,8 +692,16 @@ impl TextInjector for LinuxClipboardInjector {
                 .name("vaak-clip-restore".into())
                 .spawn(move || {
                     thread::sleep(Duration::from_millis(450));
-                    if read_clipboard_text().as_deref() == Some(expected.as_str()) {
-                        let _ = write_clipboard_only(&prev);
+                    // One lock across the check and the write: a recovery copy either
+                    // finishes first (and the count shows it) or waits until this is done.
+                    let _guard = clipboard_lock();
+                    if restore_still_wanted(
+                        writes_then,
+                        clipboard_writes(),
+                        read_clipboard_text().as_deref(),
+                        &expected,
+                    ) {
+                        let _ = write_clipboard_unlocked(&prev);
                     }
                 });
         }
@@ -645,6 +715,17 @@ impl TextInjector for LinuxClipboardInjector {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_paste_restore_gives_way_to_anything_vaak_wrote_after_it() {
+        // Nothing written since, clipboard still holds the pasted text: restore.
+        assert!(restore_still_wanted(4, 4, Some("P"), "P"));
+        // A recovery copy of the same text was made after the paste: leave it.
+        assert!(!restore_still_wanted(4, 5, Some("P"), "P"));
+        // The user copied something else, or the clipboard cannot be read: leave it.
+        assert!(!restore_still_wanted(4, 4, Some("other"), "P"));
+        assert!(!restore_still_wanted(4, 4, None, "P"));
+    }
 
     #[test]
     fn clipboard_writer_falls_back_on_helper_failure_and_errors_when_all_fail() {

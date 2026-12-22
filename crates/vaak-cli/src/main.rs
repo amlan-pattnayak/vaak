@@ -395,7 +395,11 @@ fn action_failed_messages(failure: sys::ActionFailure) -> (&'static str, &'stati
         ),
         sys::ActionFailure::Keys => (
             "Couldn't send the keys",
-            "Couldn't send this command's keystrokes. Earlier steps of the command may have run.",
+            "Couldn't send this command's keystrokes, and no recovery copy was made. Earlier steps of the command may have run.",
+        ),
+        sys::ActionFailure::WindowChanged => (
+            "Window changed — command stopped",
+            "A different app came to the front, so this command stopped before its next step, and no recovery copy was made. Earlier steps of the command may have run.",
         ),
         sys::ActionFailure::ModifierHeld => (
             "Ctrl or Shift held — command stopped",
@@ -2214,7 +2218,7 @@ async fn run_daemon(
                                 }
                                 Ok(ActionOutcome::ForegroundChangedFallbackClipboard) => {
                                     println!(
-                                        "[WARN] Window changed before plugin action; payload copied to clipboard."
+                                        "[WARN] Window changed before or during plugin action; text copied to clipboard."
                                     );
                                     hud.set_state(HudState::Warning {
                                         message: "Window changed — copied to clipboard".to_string(),

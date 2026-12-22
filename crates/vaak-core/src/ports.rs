@@ -161,7 +161,13 @@ pub enum SelectionCapture {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ActionOutcome {
     Executed { method: String },
+    /// A different app was in front, so the action stopped and its text was copied for the
+    /// user to paste by hand. Returned only when text really was copied; otherwise the
+    /// outcome is `Failed(ActionFailure::WindowChanged)`.
     ForegroundChangedFallbackClipboard,
+    /// The window refused the input (on Windows, one running as administrator) and the
+    /// action's text was copied instead. Returned only when text really was copied; otherwise
+    /// the outcome is `Failed(ActionFailure::Keys)`.
     BlockedByUipiFallbackClipboard,
     /// A step could not be carried out, so the action stopped there. Earlier steps may have
     /// run, and what they did stays done: text already pasted stays pasted, and anything an
@@ -177,11 +183,37 @@ pub enum ActionFailure {
     /// action's URL was not a usable web address. A launcher that starts is all that can be
     /// known; whether the browser then opened the page is not.
     Launch,
-    /// The keystrokes could not be sent (on Linux, no key tool that works in this session).
+    /// The keystrokes could not be sent, and no copy was made for the user. On Linux no key
+    /// tool works in this session, and no copy is attempted, whatever text the command had.
+    /// On Windows the window refused the keys, and the command had no text to copy or the
+    /// copy failed.
     Keys,
+    /// A different app came to the front before a step that sends input, and no copy was
+    /// made for the user: the command had no text to copy, or the copy failed. The step and
+    /// everything after it were not run.
+    WindowChanged,
     /// Ctrl or Shift was physically held when the next keystroke was due, and stayed held.
     /// Sending it would have produced a different shortcut (`k` as Ctrl+K).
     ModifierHeld,
+}
+
+/// True if the window now in front belongs to the app a command was aimed at: it is the
+/// window the command started in, or another window of the same process. Executors ask this
+/// before each step of a command that sends input.
+///
+/// The app, not the window, because a command's own keys often open a window: `Ctrl+G` in
+/// Word or Notepad opens a Go To dialog, `Ctrl+N` a new document. The cost is that a switch
+/// between two windows of one app is not noticed; nor is a change of tab, pane or focused
+/// control inside a window.
+///
+/// `target_pid` 0 means the app was not known, and then only the same window passes.
+pub fn same_target_app(
+    target_hwnd: isize,
+    target_pid: u32,
+    front_hwnd: isize,
+    front_pid: u32,
+) -> bool {
+    front_hwnd == target_hwnd || (target_pid != 0 && front_pid == target_pid)
 }
 
 /// How long an executor waits, before each keystroke step, for the user to let go of Ctrl and
@@ -277,4 +309,23 @@ pub fn parse_chord(spec: &str) -> Option<KeyChord> {
 pub fn normalize_process_name(name: &str) -> String {
     let lower = name.trim().to_ascii_lowercase();
     lower.strip_suffix(".exe").unwrap_or(&lower).to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_target_app_is_the_same_window_or_another_window_of_its_process() {
+        // The window the command started in.
+        assert!(same_target_app(10, 700, 10, 700));
+        // A dialog or second window of the same app.
+        assert!(same_target_app(10, 700, 11, 700));
+        // Another app.
+        assert!(!same_target_app(10, 700, 20, 900));
+        // The app was not known: only the same window passes, and two unknown
+        // processes are not "the same".
+        assert!(same_target_app(10, 0, 10, 0));
+        assert!(!same_target_app(10, 0, 11, 0));
+    }
 }

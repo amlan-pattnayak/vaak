@@ -138,7 +138,10 @@ impl LinuxActionExecutor {
                         if !target_in_front(index) {
                             return Ok(window_changed(index));
                         }
-                        let _ = send_enter_key();
+                        // An Enter that could not be sent leaves the command unfinished.
+                        if !send_enter_key() {
+                            return Ok(ActionOutcome::Failed(ActionFailure::Keys));
+                        }
                     }
                 }
                 ActionStep::ReadSelection | ActionStep::LlmTransform { .. } => {}

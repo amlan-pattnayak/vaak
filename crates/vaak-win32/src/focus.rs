@@ -126,15 +126,23 @@ pub fn list_windows() -> Vec<WindowCandidate> {
         .collect()
 }
 
-/// True once the window in front is `target` or another window of its process, within
-/// `within`. Another window of the process counts because restoring an app can bring its
-/// own dialog forward instead.
-fn comes_to_front(target: &WindowCandidate, within: Duration) -> bool {
+/// True once `target` is in front, within `within`. Unless `exact`, another window of its
+/// process counts too: bringing an app forward can raise its own dialog instead.
+fn comes_to_front(target: &WindowCandidate, within: Duration, exact: bool) -> bool {
     let deadline = Instant::now() + within;
     loop {
         if let Some(front) = front_window() {
-            if vaak_core::ports::same_target_app(target.handle, target.pid, front.handle, front.pid)
-            {
+            let arrived = if exact {
+                front.handle == target.handle
+            } else {
+                vaak_core::ports::same_target_app(
+                    target.handle,
+                    target.pid,
+                    front.handle,
+                    front.pid,
+                )
+            };
+            if arrived {
                 return true;
             }
         }
@@ -169,13 +177,18 @@ fn nudge_input() {
     }
 }
 
-/// Brings `target` to the front. True only if, afterwards, it (or another window of its
-/// process) really is in front: Windows may refuse a background program, and
+/// True if exactly this window is in front now. False while Windows reports none.
+pub fn window_in_front(handle: isize) -> bool {
+    front_window().is_some_and(|w| w.handle == handle)
+}
+
+/// Brings `target` to the front. True only if, afterwards, it really is in front (with
+/// `exact`, that very window; otherwise it or another window of its process): Windows may refuse a background program, and
 /// `SetForegroundWindow`'s own return value is not trusted.
 ///
 /// A minimised window is restored first. If the plain request is refused, it is made once
 /// more after [`nudge_input`].
-pub fn focus_window(target: &WindowCandidate) -> bool {
+pub fn focus_window(target: &WindowCandidate, exact: bool) -> bool {
     let window = hwnd(target.handle);
     unsafe {
         if IsIconic(window).as_bool() {
@@ -183,12 +196,12 @@ pub fn focus_window(target: &WindowCandidate) -> bool {
         }
         let _ = SetForegroundWindow(window);
     }
-    if comes_to_front(target, Duration::from_millis(150)) {
+    if comes_to_front(target, Duration::from_millis(150), exact) {
         return true;
     }
     nudge_input();
     unsafe {
         let _ = SetForegroundWindow(window);
     }
-    comes_to_front(target, Duration::from_millis(400))
+    comes_to_front(target, Duration::from_millis(400), exact)
 }

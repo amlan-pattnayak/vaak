@@ -700,14 +700,10 @@ impl PluginRegistry {
                 // a command, "go to line 240 of the contract and check it" is a sentence.
                 // Only an action that asks for a payload may have words after its slots.
                 //
-                // The same holds for an action that switches to another app: it acts
-                // somewhere the user is not looking, so a sentence that merely starts with
+                // The same holds for an action that acts on another app, whether it switches
+                // to it or waits for it: it acts somewhere the user is not looking, so a sentence that merely starts with
                 // its trigger ("Teams video call moved to Friday") must stay a sentence.
-                let whole_utterance = has_slots
-                    || action
-                        .steps
-                        .iter()
-                        .any(|s| matches!(s, ActionStep::FocusApp { .. }));
+                let whole_utterance = has_slots || action.steps.iter().any(changes_the_app);
                 if whole_utterance
                     && !action.require_payload
                     && !rest.trim_matches(is_word_separator).is_empty()
@@ -797,15 +793,39 @@ fn step_target(steps: &[ActionStep], index: usize) -> StepTarget {
     target
 }
 
+/// True for a step that puts, or expects, a different app in front.
+fn changes_the_app(step: &ActionStep) -> bool {
+    matches!(
+        step,
+        ActionStep::FocusApp { .. } | ActionStep::WaitForWindow { .. } | ActionStep::RestoreFocus
+    )
+}
+
 /// Why an action's steps cannot be run as written, if they cannot. Such an action never
 /// matches, and `load_dir` reports it; the rest of the pack works.
 ///
 /// - A `focus_app` or `wait_for_window` step must name an app, or it would mean "whatever
 ///   is on top".
+/// - Selection editing cannot be combined with the steps that change the app.
 /// - No step may send input while the recipient is unknown, which is the case after
 ///   `open_url` until a `wait_for_window` names it. (Enter counts even when the action
 ///   does not submit by default, since the user can turn that on.)
 fn step_problem(action: &PluginAction) -> Option<String> {
+    // Selection editing is run by the daemon, which reads and replaces the selection in the
+    // window the command was spoken in and never runs the other steps. Combined with a step
+    // that changes the app, it would edit the wrong window.
+    if action.steps.iter().any(changes_the_app)
+        && action.steps.iter().any(|s| {
+            matches!(
+                s,
+                ActionStep::ReadSelection | ActionStep::LlmTransform { .. }
+            )
+        })
+    {
+        return Some(
+            "`read_selection` and `llm_transform` work in the app you are in, and cannot be combined with `focus_app`, `wait_for_window` or `restore_focus`".to_string(),
+        );
+    }
     for (i, step) in action.steps.iter().enumerate() {
         let n = i + 1;
         match step {
@@ -817,9 +837,9 @@ fn step_problem(action: &PluginAction) -> Option<String> {
                 processes,
                 window_title_contains,
                 ..
-            } if processes.is_empty() && window_title_contains.is_empty() => {
+            } if !crate::ports::names_an_app(processes, window_title_contains) => {
                 return Some(format!(
-                    "step {n} names no app: give it `processes` or `window_title_contains`"
+                    "step {n} names no app: give it `processes` or `window_title_contains` (blank entries do not count)"
                 ));
             }
             _ => {}
@@ -2328,6 +2348,26 @@ steps = [{steps}]
         assert!(why.contains("step 1 names no app"), "{why}");
         assert!(!runs(nameless));
         assert!(problem(r#"{ kind = "wait_for_window", timeout_ms = 100 }"#).is_some());
+        // A blank entry names nothing: every title contains "".
+        assert!(problem(r#"{ kind = "focus_app", window_title_contains = [""] }"#).is_some());
+        let blank_wait = r#"{ kind = "open_url", template = "https://example.com/" }, { kind = "wait_for_window", processes = [" "], window_title_contains = [""] }, { kind = "send_keys", keys = "/" }"#;
+        assert!(problem(blank_wait).expect("a problem").contains("names no app"));
+        assert!(!runs(blank_wait));
+
+        // Selection editing happens in the app you are in; the daemon never runs the
+        // other steps of such an action, so it cannot be aimed at another app.
+        let cross_app_edit = r#"{ kind = "focus_app", processes = ["notepad.exe"] }, { kind = "read_selection" }, { kind = "llm_transform", system_prompt = "Shorten." }"#;
+        let why = problem(cross_app_edit).expect("a problem");
+        assert!(why.contains("cannot be combined"), "{why}");
+        assert!(!runs(cross_app_edit));
+
+        // A command that waits for another app is whole-utterance too, like one that
+        // switches to it.
+        let reg = PluginRegistry::from_specs(vec![pack(waited)]);
+        assert!(reg.match_command("do the thing", &vscode_ctx()).is_some());
+        assert!(reg.match_command("do the thing tomorrow", &vscode_ctx()).is_none());
+        assert!(reg.match_intent("do the thing tomorrow", &vscode_ctx()).is_none());
+
         // By title alone is a name.
         assert_eq!(
             problem(r#"{ kind = "focus_app", window_title_contains = ["Meeting"] }"#),

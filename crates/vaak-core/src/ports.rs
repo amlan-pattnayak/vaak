@@ -213,26 +213,38 @@ pub struct WindowCandidate {
     pub title: String,
 }
 
+/// The entries of a matcher list that say something. A blank entry asks nothing (every title
+/// contains `""`), so it is ignored everywhere a list is read.
+fn stated(entries: &[String]) -> impl Iterator<Item = &String> {
+    entries.iter().filter(|e| !e.trim().is_empty())
+}
+
+/// True if `processes` and `window_title_contains` together name an app: at least one entry
+/// that is not blank. A step that names nothing must never be taken to mean "whatever is on
+/// top".
+pub fn names_an_app(processes: &[String], window_title_contains: &[String]) -> bool {
+    stated(processes).next().is_some() || stated(window_title_contains).next().is_some()
+}
+
 /// True if a window of `process_name` titled `title` is one a pack means by `processes` and
-/// `window_title_contains`. A list that is empty asks nothing; process names ignore case and
-/// `.exe`; a title needs to contain any one of the given pieces, ignoring case.
+/// `window_title_contains`. A list with no stated entry asks nothing; process names ignore
+/// case and `.exe`; a title needs to contain any one of the given pieces, ignoring case.
 pub fn window_matches(
     processes: &[String],
     window_title_contains: &[String],
     process_name: &str,
     title: &str,
 ) -> bool {
-    if !processes.is_empty() {
+    if stated(processes).next().is_some() {
         let actual = normalize_process_name(process_name);
-        if !processes.iter().any(|p| normalize_process_name(p) == actual) {
+        if !stated(processes).any(|p| normalize_process_name(p) == actual) {
             return false;
         }
     }
-    if !window_title_contains.is_empty() {
+    if stated(window_title_contains).next().is_some() {
         let title = title.to_ascii_lowercase();
-        if !window_title_contains
-            .iter()
-            .any(|needle| title.contains(&needle.to_ascii_lowercase()))
+        if !stated(window_title_contains)
+            .any(|needle| title.contains(&needle.trim().to_ascii_lowercase()))
         {
             return false;
         }
@@ -249,7 +261,7 @@ pub fn pick_window<'a>(
     window_title_contains: &[String],
     candidates: &'a [WindowCandidate],
 ) -> Option<&'a WindowCandidate> {
-    if processes.is_empty() && window_title_contains.is_empty() {
+    if !names_an_app(processes, window_title_contains) {
         return None;
     }
     candidates.iter().find(|c| {
@@ -422,7 +434,15 @@ mod tests {
         // Not open.
         assert_eq!(pick(&["zoom.exe"], &[]), None);
         assert_eq!(pick(&["ms-teams.exe"], &["standup"]), None);
-        // A step that names nothing never means "whatever is on top".
+        // A step that names nothing never means "whatever is on top", and blank entries
+        // name nothing: every title contains "".
         assert_eq!(pick(&[], &[]), None);
+        assert_eq!(pick(&[], &[""]), None);
+        assert_eq!(pick(&[" "], &["  "]), None);
+        assert!(!names_an_app(&list(&[""]), &list(&[" "])));
+        assert!(names_an_app(&list(&[""]), &list(&["gmail"])));
+        // A blank entry beside a real one is ignored, not a wildcard.
+        assert_eq!(pick(&["ms-teams.exe"], &["", "weekly sync"]), Some(3));
+        assert_eq!(pick(&["", "chrome.exe"], &[""]), Some(4));
     }
 }

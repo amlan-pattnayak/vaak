@@ -245,8 +245,10 @@ steps = [
 | `restore_focus` | Brings back the window you were in when the command started. |
 
 - **Keys and pastes after `focus_app` go to that app only.** vaak checks before each one, and stops if a different app is in front.
-- **A command with `restore_focus` brings you back even when it stops early**, unless you have moved to another app yourself in the meantime.
-- **The whole sentence must be the command.** *"Mute teams"* runs it; *"mute teams notifications for me"* is typed as dictation. A command that switches apps acts where you are not looking, so it never runs on a sentence that only starts with its trigger.
+- **A command with `restore_focus` brings you back even when it stops early**, unless you have moved to another window yourself in the meantime; then it leaves you there.
+- **Pastes use the right shortcut for the app they go to** (`Ctrl+Shift+V` in a terminal), not the one for the app you spoke in.
+- **These steps cannot be combined with selection editing** (`read_selection`, `llm_transform`), which always works on the app you are in. Such an action is left out.
+- **The whole sentence must be the command.** *"Mute teams"* runs it; *"mute teams notifications for me"* is typed as dictation. A command that switches to another app, or waits for one, acts where you are not looking, so it never runs on a sentence that only starts with its trigger.
 - **After `open_url`, a command may send keys or paste only once a `wait_for_window` step has named the browser.** Opening a page does not prove the browser came forward. A pack that types straight after `open_url` is left out, and the daemon log says why.
 - If the app is not open, or the window does not arrive in time, the pill says *"App isn't open — command stopped"*. If the system will not switch windows, it says *"Couldn't switch windows — command stopped"*.
 - Put a command like this in a pack with an empty `[match]`, so it is available from every app.

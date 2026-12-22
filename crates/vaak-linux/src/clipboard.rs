@@ -640,9 +640,10 @@ pub fn target_app_in_front(ctx: &TargetContext) -> bool {
     app_in_front(ctx.hwnd, ctx.pid)
 }
 
-/// [`target_app_in_front`] for any window: true if `hwnd`, or another window of process
-/// `pid`, is in front, or if either side is not known.
-pub fn app_in_front(hwnd: isize, pid: u32) -> bool {
+/// The lenient check behind [`target_app_in_front`]: passes if either side is not known.
+/// Only for the app a command was spoken in; a window the command named itself is checked
+/// with `context::known_app_in_front`, where "cannot tell" is a no.
+fn app_in_front(hwnd: isize, pid: u32) -> bool {
     if hwnd == 0 {
         return true;
     }

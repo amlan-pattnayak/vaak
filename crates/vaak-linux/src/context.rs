@@ -333,11 +333,25 @@ pub fn list_windows() -> Vec<vaak_core::ports::WindowCandidate> {
     Vec::new()
 }
 
+/// True if exactly this window is in front now. False when the window in front cannot be
+/// read: for a window the command itself named, "cannot tell" is not a yes.
+pub fn window_in_front(handle: isize) -> bool {
+    front_window().is_some_and(|w| w.handle == handle)
+}
+
+/// True if `hwnd`, or another window of process `pid`, is in front now. Unlike the check
+/// for the app a command was spoken in, a window in front that cannot be read is a no.
+pub fn known_app_in_front(hwnd: isize, pid: u32) -> bool {
+    front_window()
+        .is_some_and(|w| vaak_core::ports::same_target_app(hwnd, pid, w.handle, w.pid))
+}
+
 /// Asks the window manager to bring `target` to the front (`_NET_ACTIVE_WINDOW`), then
-/// checks that it, or another window of its process, really is in front. The window manager
+/// checks that it really is in front (with `exact`, that very window; otherwise it or
+/// another window of its process). The window manager
 /// is free to refuse, so the request going out proves nothing.
 #[cfg(target_os = "linux")]
-pub fn focus_window(target: &vaak_core::ports::WindowCandidate) -> bool {
+pub fn focus_window(target: &vaak_core::ports::WindowCandidate, exact: bool) -> bool {
     use x11rb::connection::Connection;
     use x11rb::protocol::xproto::{ClientMessageEvent, ConnectionExt, EventMask};
 
@@ -376,8 +390,17 @@ pub fn focus_window(target: &vaak_core::ports::WindowCandidate) -> bool {
     let deadline = std::time::Instant::now() + std::time::Duration::from_millis(500);
     loop {
         if let Some(front) = query_active_window() {
-            if vaak_core::ports::same_target_app(target.handle, target.pid, front.handle, front.pid)
-            {
+            let arrived = if exact {
+                front.handle == target.handle
+            } else {
+                vaak_core::ports::same_target_app(
+                    target.handle,
+                    target.pid,
+                    front.handle,
+                    front.pid,
+                )
+            };
+            if arrived {
                 return true;
             }
         }
@@ -389,7 +412,7 @@ pub fn focus_window(target: &vaak_core::ports::WindowCandidate) -> bool {
 }
 
 #[cfg(not(target_os = "linux"))]
-pub fn focus_window(_target: &vaak_core::ports::WindowCandidate) -> bool {
+pub fn focus_window(_target: &vaak_core::ports::WindowCandidate, _exact: bool) -> bool {
     false
 }
 

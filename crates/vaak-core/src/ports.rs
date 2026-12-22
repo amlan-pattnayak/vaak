@@ -162,12 +162,12 @@ pub enum SelectionCapture {
 pub enum ActionOutcome {
     Executed { method: String },
     /// A different app was in front, so the action stopped and its text was copied for the
-    /// user to paste by hand. Returned only when text really was copied; with nothing to
-    /// copy the outcome is `Failed(ActionFailure::WindowChanged)`.
+    /// user to paste by hand. Returned only when text really was copied; otherwise the
+    /// outcome is `Failed(ActionFailure::WindowChanged)`.
     ForegroundChangedFallbackClipboard,
     /// The window refused the input (on Windows, one running as administrator) and the
-    /// action's text was copied instead. Returned only when text really was copied; with
-    /// nothing to copy the outcome is `Failed(ActionFailure::Keys)`.
+    /// action's text was copied instead. Returned only when text really was copied; otherwise
+    /// the outcome is `Failed(ActionFailure::Keys)`.
     BlockedByUipiFallbackClipboard,
     /// A step could not be carried out, so the action stopped there. Earlier steps may have
     /// run, and what they did stays done: text already pasted stays pasted, and anything an
@@ -183,11 +183,14 @@ pub enum ActionFailure {
     /// action's URL was not a usable web address. A launcher that starts is all that can be
     /// known; whether the browser then opened the page is not.
     Launch,
-    /// The keystrokes could not be sent (on Linux, no key tool that works in this session;
-    /// on Windows, the window refused them), and there was no text to copy instead.
+    /// The keystrokes could not be sent, and no copy was made for the user. On Linux no key
+    /// tool works in this session, and no copy is attempted, whatever text the command had.
+    /// On Windows the window refused the keys, and the command had no text to copy or the
+    /// copy failed.
     Keys,
-    /// A different app came to the front before a step that sends input, and there was no
-    /// text to copy instead. The step and everything after it were not run.
+    /// A different app came to the front before a step that sends input, and no copy was
+    /// made for the user: the command had no text to copy, or the copy failed. The step and
+    /// everything after it were not run.
     WindowChanged,
     /// Ctrl or Shift was physically held when the next keystroke was due, and stayed held.
     /// Sending it would have produced a different shortcut (`k` as Ctrl+K).

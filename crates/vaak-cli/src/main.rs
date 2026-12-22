@@ -395,7 +395,7 @@ fn action_failed_messages(failure: sys::ActionFailure) -> (&'static str, &'stati
         ),
         sys::ActionFailure::Keys => (
             "Couldn't send the keys",
-            "Couldn't send this command's keystrokes, and it had no text to copy instead. Earlier steps of the command may have run.",
+            "Couldn't send this command's keystrokes, and nothing was copied to the clipboard. Earlier steps of the command may have run.",
         ),
         sys::ActionFailure::WindowChanged => (
             "Window changed — command stopped",

@@ -1,0 +1,76 @@
+# Meeting controls that work from any app: say "mute teams" while you are in your editor,
+# and vaak switches to the meeting, presses the shortcut, and brings you back.
+#
+# `focus_app` brings an open window of the named app to the front (it never starts the app),
+# and the steps after it are sent to that app only. `restore_focus` returns to the window
+# you were in. If the app is not open, the command stops and says so.
+#
+# Shortcuts are the apps' own defaults, from Microsoft's and Zoom's documentation. If you
+# changed them in the app, change them here to match.
+id = "zz-meetings"
+label = "Meetings"
+enabled = true
+
+[match]
+processes = []
+window_title_contains = []
+
+[[actions]]
+id = "teams_mute"
+label = "Teams: Mute / Unmute"
+triggers = ["mute teams", "unmute teams", "teams mute", "teams unmute"]
+safety = "read_only"
+allow_in_editable = true
+require_payload = false
+steps = [
+  { kind = "focus_app", processes = ["ms-teams.exe", "Teams.exe"] },
+  { kind = "wait_ms", ms = 150 },
+  { kind = "send_keys", keys = "Ctrl+Shift+M" },
+  { kind = "wait_ms", ms = 150 },
+  { kind = "restore_focus" },
+]
+
+[[actions]]
+id = "teams_camera"
+label = "Teams: Camera On / Off"
+triggers = ["teams camera", "teams video", "camera teams"]
+safety = "read_only"
+allow_in_editable = true
+require_payload = false
+steps = [
+  { kind = "focus_app", processes = ["ms-teams.exe", "Teams.exe"] },
+  { kind = "wait_ms", ms = 150 },
+  { kind = "send_keys", keys = "Ctrl+Shift+O" },
+  { kind = "wait_ms", ms = 150 },
+  { kind = "restore_focus" },
+]
+
+[[actions]]
+id = "zoom_mute"
+label = "Zoom: Mute / Unmute"
+triggers = ["mute zoom", "unmute zoom", "zoom mute", "zoom unmute"]
+safety = "read_only"
+allow_in_editable = true
+require_payload = false
+steps = [
+  { kind = "focus_app", processes = ["Zoom.exe", "zoom"], window_title_contains = ["Meeting"] },
+  { kind = "wait_ms", ms = 150 },
+  { kind = "send_keys", keys = "Alt+A" },
+  { kind = "wait_ms", ms = 150 },
+  { kind = "restore_focus" },
+]
+
+[[actions]]
+id = "zoom_camera"
+label = "Zoom: Camera On / Off"
+triggers = ["zoom camera", "zoom video", "camera zoom"]
+safety = "read_only"
+allow_in_editable = true
+require_payload = false
+steps = [
+  { kind = "focus_app", processes = ["Zoom.exe", "zoom"], window_title_contains = ["Meeting"] },
+  { kind = "wait_ms", ms = 150 },
+  { kind = "send_keys", keys = "Alt+V" },
+  { kind = "wait_ms", ms = 150 },
+  { kind = "restore_focus" },
+]

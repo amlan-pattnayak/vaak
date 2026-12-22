@@ -9,10 +9,48 @@ pub struct Win32ActionExecutor;
 #[cfg(windows)]
 impl Win32ActionExecutor {
     pub fn execute(plan: &ExecutionPlan, ctx: &TargetContext) -> anyhow::Result<ActionOutcome> {
+        // Where the user is now: what `restore_focus` goes back to. Not `ctx.hwnd`, which is
+        // where they were when they began to speak.
+        let origin = crate::focus::front_window();
+        let mut moved = false;
+        let outcome = Self::run(plan, ctx, origin.as_ref(), &mut moved);
+        // A command that says it brings the user back does so when it stops early too:
+        // otherwise a failed "mute teams" leaves them in Teams.
+        if moved
+            && plan.restores_focus()
+            && !matches!(outcome, Ok(ActionOutcome::Executed { .. }))
+        {
+            if let Some(origin) = &origin {
+                let back = crate::focus::focus_window(origin);
+                println!(
+                    "[FOCUS] command stopped early; back to \"{}\" ({}): {}",
+                    origin.title,
+                    origin.process_name,
+                    if back { "ok" } else { "refused" }
+                );
+            }
+        }
+        outcome
+    }
+
+    /// The steps. `moved` is set while the command has put another window in front and not
+    /// yet brought the user back.
+    fn run(
+        plan: &ExecutionPlan,
+        ctx: &TargetContext,
+        origin: Option<&vaak_core::ports::WindowCandidate>,
+        moved: &mut bool,
+    ) -> anyhow::Result<ActionOutcome> {
         use std::thread;
         use std::time::Duration;
 
-        use vaak_core::plugins::ActionStep;
+        use std::time::Instant;
+
+        use vaak_core::plugins::{ActionStep, StepTarget};
+        use vaak_core::ports::{pick_window, window_matches, WAIT_FOR_WINDOW_MAX_MS};
+
+        use crate::clipboard::app_in_front;
+        use crate::focus::{focus_window, front_window, list_windows};
         use vaak_core::ports::{InjectOutcome, TextInjector};
         use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
 
@@ -36,9 +74,11 @@ impl Win32ActionExecutor {
             }
         };
 
-        // Stop if the user switched windows while the speech was being transcribed (skipped
-        // for a plan that only opens a page). This first check is against the exact window.
-        if ctx.hwnd != 0 && !plan.is_foreground_independent() {
+        // Stop if the user switched windows while the speech was being transcribed. Only for
+        // a plan that sends input to the app it was spoken in: one that only opens a page,
+        // or that first switches to an app it names, runs wherever the user is now. This
+        // first check is against the exact window.
+        if ctx.hwnd != 0 && plan.needs_start_app_at_entry() {
             let current = unsafe { GetForegroundWindow().0 as isize };
             if current != ctx.hwnd {
                 return Ok(stopped(
@@ -59,8 +99,22 @@ impl Win32ActionExecutor {
         // change while waiting. Against the app, not the window: the command's own keys may
         // have opened a dialog. A check, not a lock: a switch in the instant after it still
         // gets through, and it cannot tell which control inside the window has focus.
-        let target_in_front =
-            |index: usize| !plan.step_needs_target_in_front(index) || target_app_in_front(ctx);
+        //
+        // Which app a step is meant for comes from the plan (`step_target`); `named` holds the
+        // window a `focus_app` or `wait_for_window` step found. With no known recipient
+        // (after `open_url`) nothing is sent. Packs with such a step are refused at load.
+        let mut named: Option<(isize, u32)> = None;
+        let target_in_front = |index: usize, named: Option<(isize, u32)>| {
+            if !plan.step_sends_input(index) {
+                return true;
+            }
+            match plan.step_target(index) {
+                StepTarget::StartApp => target_app_in_front(ctx),
+                StepTarget::Named(_) => named.is_some_and(|(h, pid)| app_in_front(h, pid)),
+                StepTarget::Origin => origin.is_some_and(|o| app_in_front(o.handle, o.pid)),
+                StepTarget::Unknown => false,
+            }
+        };
 
         for (index, step) in plan.steps.iter().enumerate() {
             match step {
@@ -73,7 +127,7 @@ impl Win32ActionExecutor {
                         if !modifiers_released() {
                             return Ok(ActionOutcome::Failed(ActionFailure::ModifierHeld));
                         }
-                        if !target_in_front(index) {
+                        if !target_in_front(index, named) {
                             return Ok(stopped(
                                 index,
                                 ActionOutcome::ForegroundChangedFallbackClipboard,
@@ -112,7 +166,7 @@ impl Win32ActionExecutor {
                         if !modifiers_released() {
                             return Ok(ActionOutcome::Failed(ActionFailure::ModifierHeld));
                         }
-                        if !target_in_front(index) {
+                        if !target_in_front(index, named) {
                             return Ok(paste_stopped(&text));
                         }
                         // Both fallbacks are true as reported: `inject` puts the text on the
@@ -152,13 +206,83 @@ impl Win32ActionExecutor {
                 ActionStep::ReadSelection | ActionStep::LlmTransform { .. } => {
                     // Handled asynchronously by the daemon's LLM transform pipeline.
                 }
+                ActionStep::FocusApp {
+                    processes,
+                    window_title_contains,
+                } => {
+                    let open = list_windows();
+                    let Some(found) = pick_window(processes, window_title_contains, &open)
+                    else {
+                        println!(
+                            "[FOCUS] no open window for {processes:?} {window_title_contains:?} among {} windows",
+                            open.len()
+                        );
+                        return Ok(ActionOutcome::Failed(ActionFailure::AppNotFound));
+                    };
+                    *moved = true;
+                    let ok = focus_window(found);
+                    println!(
+                        "[FOCUS] \"{}\" ({}): {}; in front now: {:?}",
+                        found.title,
+                        found.process_name,
+                        if ok { "ok" } else { "refused" },
+                        front_window().map(|w| (w.process_name, w.title))
+                    );
+                    if !ok {
+                        return Ok(ActionOutcome::Failed(ActionFailure::FocusRefused));
+                    }
+                    named = Some((found.handle, found.pid));
+                }
+                ActionStep::WaitForWindow {
+                    processes,
+                    window_title_contains,
+                    timeout_ms,
+                } => {
+                    let deadline =
+                        Instant::now() + Duration::from_millis((*timeout_ms).min(WAIT_FOR_WINDOW_MAX_MS));
+                    let arrived = loop {
+                        let front = front_window();
+                        if let Some(w) = front.filter(|w| {
+                            window_matches(processes, window_title_contains, &w.process_name, &w.title)
+                        }) {
+                            break Some(w);
+                        }
+                        if Instant::now() >= deadline {
+                            break None;
+                        }
+                        thread::sleep(Duration::from_millis(50));
+                    };
+                    let Some(w) = arrived else {
+                        println!(
+                            "[FOCUS] waited for {processes:?} {window_title_contains:?}; in front: {:?}",
+                            front_window().map(|w| (w.process_name, w.title))
+                        );
+                        return Ok(ActionOutcome::Failed(ActionFailure::AppNotFound));
+                    };
+                    *moved = true;
+                    named = Some((w.handle, w.pid));
+                }
+                ActionStep::RestoreFocus => {
+                    if let Some(origin) = origin {
+                        if !app_in_front(origin.handle, origin.pid) && !focus_window(origin) {
+                            println!(
+                                "[FOCUS] could not return to \"{}\" ({})",
+                                origin.title, origin.process_name
+                            );
+                            // Tried; the wrapper must not try again.
+                            *moved = false;
+                            return Ok(ActionOutcome::Failed(ActionFailure::FocusRefused));
+                        }
+                    }
+                    *moved = false;
+                }
                 ActionStep::PressEnter => {
                     if plan.effective_auto_submit {
                         if !modifiers_released() {
                             return Ok(ActionOutcome::Failed(ActionFailure::ModifierHeld));
                         }
                         // Enter in another app can send a message or submit a form there.
-                        if !target_in_front(index) {
+                        if !target_in_front(index, named) {
                             return Ok(stopped(
                                 index,
                                 ActionOutcome::ForegroundChangedFallbackClipboard,

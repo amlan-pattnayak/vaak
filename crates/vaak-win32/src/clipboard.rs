@@ -329,7 +329,14 @@ pub fn foreground_unchanged(expected_hwnd: isize) -> bool {
 /// a short while before it counts as "not this app".
 #[cfg(windows)]
 pub fn target_app_in_front(ctx: &TargetContext) -> bool {
-    if ctx.hwnd == 0 {
+    app_in_front(ctx.hwnd, ctx.pid)
+}
+
+/// [`target_app_in_front`] for any window: true if `hwnd`, or another window of process
+/// `pid`, is in front. A `hwnd` of 0 (not known) always passes.
+#[cfg(windows)]
+pub fn app_in_front(hwnd: isize, target_pid: u32) -> bool {
+    if hwnd == 0 {
         return true;
     }
     for attempt in 0..8 {
@@ -337,7 +344,7 @@ pub fn target_app_in_front(ctx: &TargetContext) -> bool {
         if !front.0.is_null() {
             let mut pid: u32 = 0;
             unsafe { GetWindowThreadProcessId(front, Some(&mut pid)) };
-            return vaak_core::ports::same_target_app(ctx.hwnd, ctx.pid, front.0 as isize, pid);
+            return vaak_core::ports::same_target_app(hwnd, target_pid, front.0 as isize, pid);
         }
         if attempt < 7 {
             thread::sleep(Duration::from_millis(20));

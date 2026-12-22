@@ -637,12 +637,18 @@ fn send_x11_key_xtest(keycodes: &[u8]) -> bool {
 /// read now (a compositor that does not report it): with nothing to compare, the command
 /// runs as it always has there.
 pub fn target_app_in_front(ctx: &TargetContext) -> bool {
-    if ctx.hwnd == 0 {
+    app_in_front(ctx.hwnd, ctx.pid)
+}
+
+/// [`target_app_in_front`] for any window: true if `hwnd`, or another window of process
+/// `pid`, is in front, or if either side is not known.
+pub fn app_in_front(hwnd: isize, pid: u32) -> bool {
+    if hwnd == 0 {
         return true;
     }
     match crate::context::query_active_window() {
         Some(front) if front.handle != 0 => {
-            vaak_core::ports::same_target_app(ctx.hwnd, ctx.pid, front.handle, front.pid)
+            vaak_core::ports::same_target_app(hwnd, pid, front.handle, front.pid)
         }
         _ => true,
     }

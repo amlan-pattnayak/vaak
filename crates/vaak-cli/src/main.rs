@@ -401,6 +401,14 @@ fn action_failed_messages(failure: sys::ActionFailure) -> (&'static str, &'stati
             "Window changed — command stopped",
             "A different app came to the front, so this command stopped before its next step, and no recovery copy was made. Earlier steps of the command may have run.",
         ),
+        sys::ActionFailure::AppNotFound => (
+            "App isn't open — command stopped",
+            "This command works in another app, and no open window of that app was found (or it did not come to the front in time), so the command stopped there. Earlier steps of the command may have run.",
+        ),
+        sys::ActionFailure::FocusRefused => (
+            "Couldn't switch windows — command stopped",
+            "This command needed to bring another window to the front and could not, so it stopped there. Earlier steps of the command may have run.",
+        ),
         sys::ActionFailure::ModifierHeld => (
             "Ctrl or Shift held — command stopped",
             "Ctrl or Shift was held while this command was running, so it stopped before its next keystroke. Earlier steps of the command may have run.",

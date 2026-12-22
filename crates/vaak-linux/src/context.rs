@@ -219,6 +219,17 @@ fn query_x11() -> Option<ActiveWindowInfo> {
         return None;
     }
 
+    x11_window_info(&conn, win)
+}
+
+/// Title, process and pid of one X11 window.
+#[cfg(target_os = "linux")]
+fn x11_window_info(
+    conn: &impl x11rb::connection::Connection,
+    win: u32,
+) -> Option<ActiveWindowInfo> {
+    use x11rb::protocol::xproto::{AtomEnum, ConnectionExt};
+
     let utf8_string = conn.intern_atom(false, b"UTF8_STRING").ok()?.reply().ok()?.atom;
     let net_wm_name = conn.intern_atom(false, b"_NET_WM_NAME").ok()?.reply().ok()?.atom;
     let net_wm_pid = conn.intern_atom(false, b"_NET_WM_PID").ok()?.reply().ok()?.atom;
@@ -262,6 +273,136 @@ fn query_x11() -> Option<ActiveWindowInfo> {
         pid,
         handle: win as isize,
     })
+}
+
+/// True where vaak can list other apps' windows and ask for one to be brought forward: a
+/// plain X11 session. Wayland gives a program no general way to do either.
+pub fn can_switch_windows() -> bool {
+    !crate::is_wayland_session()
+        && std::env::var_os("DISPLAY").map(|v| !v.is_empty()).unwrap_or(false)
+}
+
+/// Open windows front to back, for `vaak_core::ports::pick_window` to choose from. Empty
+/// where [`can_switch_windows`] is false, or the window manager keeps no stacking list.
+/// vaak's own windows are left out.
+#[cfg(target_os = "linux")]
+pub fn list_windows() -> Vec<vaak_core::ports::WindowCandidate> {
+    use x11rb::connection::Connection;
+    use x11rb::protocol::xproto::{AtomEnum, ConnectionExt};
+
+    if !can_switch_windows() {
+        return Vec::new();
+    }
+    let list = || -> Option<Vec<vaak_core::ports::WindowCandidate>> {
+        let (conn, screen_num) = x11rb::connect(None).ok()?;
+        let root = conn.setup().roots[screen_num].root;
+        let stacking = conn
+            .intern_atom(false, b"_NET_CLIENT_LIST_STACKING")
+            .ok()?
+            .reply()
+            .ok()?
+            .atom;
+        let reply = conn
+            .get_property(false, root, stacking, AtomEnum::WINDOW, 0, 4096)
+            .ok()?
+            .reply()
+            .ok()?;
+        // The list is bottom to top.
+        let mut windows: Vec<u32> = reply.value32()?.collect();
+        windows.reverse();
+        let own_pid = std::process::id();
+        Some(
+            windows
+                .into_iter()
+                .filter_map(|w| x11_window_info(&conn, w))
+                .filter(|i| i.pid != own_pid)
+                .map(|i| vaak_core::ports::WindowCandidate {
+                    handle: i.handle,
+                    pid: i.pid,
+                    process_name: i.process_name,
+                    title: i.window_title,
+                })
+                .collect(),
+        )
+    };
+    list().unwrap_or_default()
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn list_windows() -> Vec<vaak_core::ports::WindowCandidate> {
+    Vec::new()
+}
+
+/// Asks the window manager to bring `target` to the front (`_NET_ACTIVE_WINDOW`), then
+/// checks that it, or another window of its process, really is in front. The window manager
+/// is free to refuse, so the request going out proves nothing.
+#[cfg(target_os = "linux")]
+pub fn focus_window(target: &vaak_core::ports::WindowCandidate) -> bool {
+    use x11rb::connection::Connection;
+    use x11rb::protocol::xproto::{ClientMessageEvent, ConnectionExt, EventMask};
+
+    if !can_switch_windows() {
+        return false;
+    }
+    let ask = || -> Option<()> {
+        let (conn, screen_num) = x11rb::connect(None).ok()?;
+        let root = conn.setup().roots[screen_num].root;
+        let net_active = conn
+            .intern_atom(false, b"_NET_ACTIVE_WINDOW")
+            .ok()?
+            .reply()
+            .ok()?
+            .atom;
+        // Source indication 2: the request comes from a tool acting for the user, which
+        // window managers honour where they would refuse an ordinary application.
+        let event = ClientMessageEvent::new(
+            32,
+            target.handle as u32,
+            net_active,
+            [2u32, 0, 0, 0, 0],
+        );
+        conn.send_event(
+            false,
+            root,
+            EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY,
+            event,
+        )
+        .ok()?;
+        conn.flush().ok()
+    };
+    if ask().is_none() {
+        return false;
+    }
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(500);
+    loop {
+        if let Some(front) = query_active_window() {
+            if vaak_core::ports::same_target_app(target.handle, target.pid, front.handle, front.pid)
+            {
+                return true;
+            }
+        }
+        if std::time::Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn focus_window(_target: &vaak_core::ports::WindowCandidate) -> bool {
+    false
+}
+
+/// The window in front now, in the shape [`list_windows`] uses.
+pub fn front_window() -> Option<vaak_core::ports::WindowCandidate> {
+    query_active_window()
+        .filter(|i| i.handle != 0)
+        .map(|i| vaak_core::ports::WindowCandidate {
+            handle: i.handle,
+            pid: i.pid,
+            process_name: i.process_name,
+            title: i.window_title,
+        })
 }
 
 #[cfg(test)]

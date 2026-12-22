@@ -192,10 +192,73 @@ pub enum ActionFailure {
     /// made for the user: the command had no text to copy, or the copy failed. The step and
     /// everything after it were not run.
     WindowChanged,
+    /// A `focus_app` step found no open window of the app it names, or a `wait_for_window`
+    /// step did not see its window come to the front in time. Nothing after it was run.
+    AppNotFound,
+    /// A `focus_app` or `restore_focus` step asked the system to bring a window to the
+    /// front, and afterwards a different window was in front (Windows may refuse a
+    /// background program; Wayland offers no way to ask). Nothing after it was run.
+    FocusRefused,
     /// Ctrl or Shift was physically held when the next keystroke was due, and stayed held.
     /// Sending it would have produced a different shortcut (`k` as Ctrl+K).
     ModifierHeld,
 }
+
+/// One open top-level window, as an executor lists them for [`pick_window`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WindowCandidate {
+    pub handle: isize,
+    pub pid: u32,
+    pub process_name: String,
+    pub title: String,
+}
+
+/// True if a window of `process_name` titled `title` is one a pack means by `processes` and
+/// `window_title_contains`. A list that is empty asks nothing; process names ignore case and
+/// `.exe`; a title needs to contain any one of the given pieces, ignoring case.
+pub fn window_matches(
+    processes: &[String],
+    window_title_contains: &[String],
+    process_name: &str,
+    title: &str,
+) -> bool {
+    if !processes.is_empty() {
+        let actual = normalize_process_name(process_name);
+        if !processes.iter().any(|p| normalize_process_name(p) == actual) {
+            return false;
+        }
+    }
+    if !window_title_contains.is_empty() {
+        let title = title.to_ascii_lowercase();
+        if !window_title_contains
+            .iter()
+            .any(|needle| title.contains(&needle.to_ascii_lowercase()))
+        {
+            return false;
+        }
+    }
+    true
+}
+
+/// The window a `focus_app` step means: the first of `candidates` that matches. Executors
+/// list windows front to back, so of several windows of one app (a chat window and a
+/// meeting window) this is the one used most recently. A step that names nothing matches
+/// nothing, so that it can never mean "whatever is on top".
+pub fn pick_window<'a>(
+    processes: &[String],
+    window_title_contains: &[String],
+    candidates: &'a [WindowCandidate],
+) -> Option<&'a WindowCandidate> {
+    if processes.is_empty() && window_title_contains.is_empty() {
+        return None;
+    }
+    candidates.iter().find(|c| {
+        window_matches(processes, window_title_contains, &c.process_name, &c.title)
+    })
+}
+
+/// The longest a `wait_for_window` step waits, whatever the pack asks for.
+pub const WAIT_FOR_WINDOW_MAX_MS: u64 = 5000;
 
 /// True if the window now in front belongs to the app a command was aimed at: it is the
 /// window the command started in, or another window of the same process. Executors ask this
@@ -327,5 +390,39 @@ mod tests {
         // processes are not "the same".
         assert!(same_target_app(10, 0, 10, 0));
         assert!(!same_target_app(10, 0, 11, 0));
+    }
+
+    #[test]
+    fn a_focus_step_picks_the_frontmost_window_that_matches() {
+        let win = |handle: isize, process: &str, title: &str| WindowCandidate {
+            handle,
+            pid: handle as u32 * 10,
+            process_name: process.into(),
+            title: title.into(),
+        };
+        // Front to back.
+        let open = [
+            win(1, "Code.exe", "main.rs - vaak"),
+            win(2, "ms-teams.exe", "Chat | Microsoft Teams"),
+            win(3, "ms-teams.exe", "Weekly sync | Microsoft Teams"),
+            win(4, "chrome.exe", "Inbox - Gmail"),
+        ];
+        let list = |items: &[&str]| items.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let pick = |p: &[&str], t: &[&str]| pick_window(&list(p), &list(t), &open).map(|w| w.handle);
+
+        // By process: the frontmost of the app's windows. `.exe` and case do not matter.
+        assert_eq!(pick(&["ms-teams.exe"], &[]), Some(2));
+        assert_eq!(pick(&["MS-Teams"], &[]), Some(2));
+        // Process and title together narrow it to one window.
+        assert_eq!(pick(&["ms-teams.exe"], &["weekly sync"]), Some(3));
+        // By title alone; any one of several pieces is enough.
+        assert_eq!(pick(&[], &["nope", "gmail"]), Some(4));
+        // Any one of several processes; the frontmost wins.
+        assert_eq!(pick(&["chrome.exe", "Code.exe"], &[]), Some(1));
+        // Not open.
+        assert_eq!(pick(&["zoom.exe"], &[]), None);
+        assert_eq!(pick(&["ms-teams.exe"], &["standup"]), None);
+        // A step that names nothing never means "whatever is on top".
+        assert_eq!(pick(&[], &[]), None);
     }
 }

@@ -351,7 +351,8 @@ export function Modes({ sub: subRoute, go }: { sub?: string; go: (p: PageId, sub
  */
 function spokenForm(trigger: string): string {
   return trigger.replace(/\{[A-Za-z0-9_]+:([^{}\s]+)\}/g, (_, type: string) =>
-    type.startsWith("number") ? "<number>" : `<${type}>`,
+    // `number` or `number:1-9`. A choice may start with the same letters (`numbered|bulleted`).
+    type === "number" || type.startsWith("number:") ? "<number>" : `<${type}>`,
   );
 }
 

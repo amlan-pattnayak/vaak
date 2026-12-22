@@ -816,6 +816,13 @@ fn parse_slot_kind(spec: &str) -> std::result::Result<SlotKind, String> {
     Ok(SlotKind::Choice(options))
 }
 
+/// True if any trigger of `action` is written with a slot, well-formed or not. Brace text is
+/// what [`parse_trigger`] takes for a slot attempt, so an action whose slotted triggers are
+/// all malformed still counts: its other triggers must not run with `{{n}}` unfilled.
+fn action_uses_slots(action: &PluginAction) -> bool {
+    action.triggers.iter().any(|t| t.contains(['{', '}']))
+}
+
 /// How many of a trigger's parts are words to be said.
 fn literal_words(parts: &[TriggerPart]) -> usize {
     parts
@@ -864,10 +871,7 @@ fn trigger_problems(spec: &PluginSpec) -> Vec<String> {
             .iter()
             .map(|t| (t.as_str(), parse_trigger(t)))
             .collect();
-        let uses_slots = parsed.iter().any(|(_, p)| {
-            p.as_ref()
-                .is_ok_and(|parts| literal_words(parts) < parts.len())
-        });
+        let uses_slots = action_uses_slots(action);
         let wanted: Vec<&str> = action
             .steps
             .iter()
@@ -908,11 +912,7 @@ fn leaves_a_slot_unfilled(action: &PluginAction, steps: &[ActionStep]) -> bool {
         .filter_map(step_template)
         .flat_map(placeholder_names)
         .any(|n| !RESERVED_SLOT_NAMES.contains(&n));
-    // Parsing the triggers is only needed in the rare case that something is left over.
-    unfilled
-        && action.triggers.iter().any(|t| {
-            parse_trigger(t).is_ok_and(|parts| literal_words(&parts) < parts.len())
-        })
+    unfilled && action_uses_slots(action)
 }
 
 fn slot_names(parts: &[TriggerPart]) -> Vec<&str> {
@@ -1005,11 +1005,18 @@ fn match_trigger<'a>(
 ///   "1,240" arrives as "1" and "240"; a three-digit word straight after a comma is joined on.
 /// - English words: "seven", "twenty three", "two hundred and forty", "three thousand".
 ///
-/// Decimals are not numbers here ("1.5" is the words "1" and "5", and reads as 1). Nor are
-/// digit-by-digit readings ("two four zero") or ordinals ("third").
+/// Decimals are not numbers here: "1.5" is the words "1" and "5" and reads as 1, leaving "5"
+/// for the caller to reject, and ".5" reads as nothing. Nor are digit-by-digit readings
+/// ("two four zero") or ordinals ("third").
 fn spoken_number(input: &str, words: &[(&str, usize)]) -> Option<(u64, usize)> {
     let (first, first_end) = *words.first()?;
     if first.bytes().all(|b| b.is_ascii_digit()) {
+        // ".5" is a decimal, not the number 5: the point is a word separator, so only the
+        // original text shows it. ("240." and "1,240" are unaffected: the point there
+        // follows the digits.)
+        if input[..first_end - first.len()].ends_with('.') {
+            return None;
+        }
         let mut digits = first.to_string();
         let mut used = 1;
         let mut prev_end = first_end;
@@ -2035,6 +2042,13 @@ steps = [{ kind = "paste_payload" }]
         assert_eq!(read("1240,500"), Some((1240, 1)));
         // A decimal is not a number here: only its whole part is read, and the rest is left.
         assert_eq!(read("1.5"), Some((1, 1)));
+        // A leading point is a decimal too, however much space surrounds it.
+        assert_eq!(read(".5"), None);
+        let after_line = |text: &str| spoken_number(text, &words_with_ends(text)[1..]);
+        assert_eq!(after_line("line .5"), None);
+        assert_eq!(after_line("line 0.5"), Some((0, 1)));
+        assert_eq!(after_line("line. 5"), Some((5, 1)));
+        assert_eq!(after_line("line 240."), Some((240, 1)));
 
         // Words.
         assert_eq!(read("zero"), Some((0, 1)));
@@ -2116,6 +2130,8 @@ steps = [{ kind = "paste_payload" }]
             "Go to line 240 of the contract and check it.",
             "Go to line 240 please",
             "Go to line 1.5", // a decimal leaves "5" over
+            "Go to line .5",  // a decimal with no whole part
+            "Go to line 0.5",
             "Go to line",
             "Go to line forty-ish",
             "Go to line number 240",
@@ -2313,6 +2329,30 @@ steps = [{ kind = "paste_template", template = "{{line}}" }]
                 template: "Hello {{name}}, today is {{date}}".into()
             }]
         );
+        // When every slotted trigger of an action is malformed, the action still uses slots:
+        // its plain trigger is reported and does not run with `{{n}}` unfilled.
+        let all_bad: PluginSpec = toml::from_str(
+            r#"
+id = "b"
+label = "B"
+
+[[actions]]
+id = "goto"
+label = "Go to"
+triggers = ["go to line {n:numbr}", "jump to line n}", "go to line"]
+require_payload = false
+steps = [{ kind = "paste_template", template = "{{n}}" }]
+"#,
+        )
+        .expect("valid pack");
+        let problems = trigger_problems(&all_bad);
+        assert_eq!(problems.len(), 3, "{problems:?}");
+        assert!(problems[2].contains("\"go to line\" of b.goto"), "{problems:?}");
+        let reg = PluginRegistry::from_specs(vec![all_bad]);
+        for said in ["go to line", "go to line 5", "jump to line 5"] {
+            assert!(reg.match_command(said, &ctx).is_none(), "{said:?}");
+        }
+
         // The built-in packs have no such mistakes.
         for plugin in default_registry().plugins() {
             assert_eq!(trigger_problems(plugin), Vec::<String>::new());

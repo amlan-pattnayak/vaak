@@ -199,7 +199,7 @@ steps = [
 |---|---|---|
 | `{n:number}` | A whole number, said as digits or in words, up to 999,999 in words | *"go to line 240"*, *"go to line two hundred and forty"* |
 | `{n:number:1-8}` | A whole number within the range | `tab {n:number:1-8}` with `keys = "Ctrl+{{n}}"` |
-| `{way:up|down}` | One word from the list; the value is the word as you wrote it | `scroll page {way:up|down}` |
+| `{way:up\|down}` | One word from the list; the value is the word as you wrote it | `scroll page {way:up\|down}` |
 
 - `{{name}}` works in `send_keys`, `paste_template` and `open_url`.
 - **The command must be the whole sentence.** *"Go to line 240 of the contract and check it"* is typed as dictation. Words after the slots are allowed only if the action has `require_payload = true`, and they become `{{payload}}`.

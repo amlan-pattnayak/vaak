@@ -180,7 +180,9 @@ pub fn is_newer_version(candidate: &str, current: &str) -> bool {
 }
 
 /// The release to offer as an update: the highest version among the installable releases
-/// (those with an archive for this platform) that are newer than `current`.
+/// that are newer than `current`. Installable means it has both an archive for this platform
+/// and `SHA256SUMS.txt`: `download_update` refuses to install without the checksums, so
+/// offering a release that lacks them would offer a download that can only fail.
 ///
 /// Every release is considered, not only the first. GitHub lists releases by publish date, so
 /// the first may be one this build should not move to (a beta, for a CI build of the same
@@ -188,7 +190,11 @@ pub fn is_newer_version(candidate: &str, current: &str) -> bool {
 fn pick_update<'a>(releases: &'a [ReleaseInfo], current: &str) -> Option<&'a ReleaseInfo> {
     releases
         .iter()
-        .filter(|r| r.zip_url.is_some() && is_newer_version(&r.version, current))
+        .filter(|r| {
+            r.zip_url.is_some()
+                && r.checksums_url.is_some()
+                && is_newer_version(&r.version, current)
+        })
         .max_by(|a, b| parse_version(&a.version).cmp(&parse_version(&b.version)))
 }
 
@@ -915,7 +921,7 @@ mod tests {
             zip_url: installable.then(|| "https://example.invalid/vaak.zip".to_string()),
             zip_size_mb: 0,
             bridge_url: None,
-            checksums_url: None,
+            checksums_url: installable.then(|| "https://example.invalid/SHA256SUMS.txt".to_string()),
         }
     }
 
@@ -944,6 +950,13 @@ mod tests {
         let list = [release("0.3.0", false), release("0.2.1", true)];
         assert_eq!(offered(&list, "0.2.0").as_deref(), Some("0.2.1"));
         assert_eq!(offered(&[release("0.3.0", false)], "0.2.0"), None);
+
+        // An archive without `SHA256SUMS.txt` cannot be installed either: the download
+        // step refuses it. A complete lower release is offered instead.
+        let mut no_sums = release("0.3.0", true);
+        no_sums.checksums_url = None;
+        assert_eq!(offered(&[no_sums.clone(), release("0.2.1", true)], "0.2.0").as_deref(), Some("0.2.1"));
+        assert_eq!(offered(&[no_sums], "0.2.0"), None);
         assert_eq!(offered(&[], "0.2.0"), None);
     }
 

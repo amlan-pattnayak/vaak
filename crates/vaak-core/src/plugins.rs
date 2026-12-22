@@ -2016,7 +2016,7 @@ steps = [{ kind = "paste_payload" }]
 
     #[test]
     fn a_plan_says_which_steps_need_the_app_in_front_and_what_text_can_be_recovered() {
-        let reg = PluginRegistry::from_specs(default_specs());
+        let reg = default_registry();
         let needs = |p: &ExecutionPlan| -> Vec<bool> {
             (0..p.steps.len())
                 .map(|i| p.step_needs_target_in_front(i))

@@ -130,6 +130,15 @@ vaak ships with **9 declarative TOML plugin packs** in `%APPDATA%\vaak\plugins\`
 >
 > On Linux this relies on the desktop's accessibility service (AT-SPI), and only works when vaak can identify the active window and the app publishes accessibility information. Many apps publish it only when accessibility is switched on for the desktop or for that app (Chrome, other Chromium browsers and Electron apps such as VS Code, Slack and Discord usually need this). Where it is missing, vaak cannot tell that you are in a text box and single-key shortcuts still fire.
 
+### Writing and checking your own commands
+
+**Settings → Modes → Voice actions** is where you check a pack you have written or changed.
+
+- **Try a command.** Type what you would say, choose the app that would be in front, and say whether the cursor would be in a text field. vaak shows what the command key and the dictation key would each do: the command and its steps in order, with your words and numbers filled in. If nothing would run, it says why: the pack is switched off, a different app needs to be in front, the command stands down in a text field, it is a terminal, or the command needs words after it. Nothing is sent to any app.
+- **Mistakes show on the pack.** A pack with a mistake has a count on its row. Open it and the reason is under the command it belongs to. A command that cannot run at all is marked "Does not run"; the others keep working. A file that vaak cannot read as a pack is listed at the end with the reason, such as the line of a missing quote.
+- **Each command shows how to say it**, and the other ways after "also:". Only ways that work are shown.
+- **Save and try again.** vaak reads the packs from disk each time, so there is nothing to restart: save the file, and both the list and the try box follow.
+
 ### Seeing what you can say
 
 Hold the command key (`Ctrl`, then `Right Alt`) and say nothing. After about half a second a short list appears beside the pill, with up to six commands for the app in front and what each one does.

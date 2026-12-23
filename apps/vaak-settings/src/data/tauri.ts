@@ -17,7 +17,10 @@ import type {
   ModelSettings,
   ModesSettings,
   PillSettings,
-  PluginInfo,
+  PackReport,
+  TryKey,
+  TryOutcome,
+  TryWindow,
   PrivacySettings,
   ProviderCheckResult,
   ProviderDraft,
@@ -442,38 +445,62 @@ export function createTauriBridge(): Bridge {
       notify();
     },
 
-    async plugins(): Promise<PluginInfo[]> {
-      const raw = await invoke<
-        {
+    async packs(): Promise<PackReport> {
+      const raw = await invoke<{
+        packs: {
           id: string;
           label: string;
           enabled: boolean;
-          match: { processes: string[]; window_title_contains: string[] };
+          file: string;
+          processes: string[];
+          window_titles: string[];
           actions: {
             id: string;
             label: string;
-            triggers: string[];
-            safety: "read_only" | "mutating";
-            require_payload: boolean;
-            auto_submit: boolean;
+            say: string | null;
+            also: string[];
+            on_dictation_key: boolean;
+            review_first: boolean;
+            problems: string[];
           }[];
-        }[]
-      >("get_plugins");
-      return raw.map((p) => ({
-        id: p.id,
-        label: p.label,
-        enabled: p.enabled,
-        processes: p.match.processes,
-        windowTitles: p.match.window_title_contains,
-        actions: p.actions.map((a) => ({
-          id: a.id,
-          label: a.label,
-          triggers: a.triggers,
-          safety: a.safety,
-          requirePayload: a.require_payload,
-          autoSubmit: a.auto_submit,
+        }[];
+        unread_files: { file: string; why: string }[];
+      }>("get_pack_report");
+      return {
+        packs: raw.packs.map((p) => ({
+          id: p.id,
+          label: p.label,
+          enabled: p.enabled,
+          file: p.file,
+          processes: p.processes,
+          windowTitles: p.window_titles,
+          actions: p.actions.map((a) => ({
+            id: a.id,
+            label: a.label,
+            say: a.say,
+            also: a.also,
+            onDictationKey: a.on_dictation_key,
+            reviewFirst: a.review_first,
+            problems: a.problems,
+          })),
         })),
-      }));
+        unread: raw.unread_files.map((f) => ({ file: f.file, why: f.why })),
+      };
+    },
+
+    async tryCommand(words: string, window: TryWindow): Promise<TryOutcome> {
+      type RawPlan = { pack_label: string; action_label: string; payload: string; steps: string[]; review_first: boolean };
+      type RawKey = { plan: RawPlan | null; why_not: string[] };
+      const raw = await invoke<{ command_key: RawKey; dictation_key: RawKey }>("try_voice_command", {
+        words,
+        // The fields of a struct keep the names Rust gives them.
+        window: { process: window.process, title: window.title, text_field: window.textField, terminal: window.terminal },
+      });
+      const key = (k: RawKey): TryKey => ({
+        plan: k.plan && { pack: k.plan.pack_label, action: k.plan.action_label, payload: k.plan.payload, steps: k.plan.steps, reviewFirst: k.plan.review_first },
+        whyNot: k.why_not,
+      });
+      return { commandKey: key(raw.command_key), dictationKey: key(raw.dictation_key) };
     },
 
     async setPluginEnabled(id: string, enabled: boolean) {

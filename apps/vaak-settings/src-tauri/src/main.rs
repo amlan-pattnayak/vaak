@@ -2466,6 +2466,30 @@ fn get_plugins() -> Result<Vec<PluginSpec>, String> {
     Ok(reg.plugins().to_vec())
 }
 
+/// The packs with, for each action, the way to say it that runs and what is left out; and
+/// the files in the packs folder that could not be read as packs.
+#[tauri::command]
+fn get_pack_report() -> Result<vaak_core::plugins::PacksReport, String> {
+    let root = config_root();
+    ensure_default_plugins(&root);
+    let reg = PluginRegistry::load_dir(&root.join("plugins")).map_err(|e| e.to_string())?;
+    Ok(reg.report())
+}
+
+/// What `words` would do in the described window on each key. A dry run: the packs are read
+/// from disk as they are now (so a pack just saved by hand is tried as saved), matched the
+/// way the daemon matches, and nothing is sent to any window.
+#[tauri::command]
+fn try_voice_command(
+    words: String,
+    window: vaak_core::plugins::TryWindow,
+) -> Result<vaak_core::plugins::TryOutcome, String> {
+    let root = config_root();
+    ensure_default_plugins(&root);
+    let reg = PluginRegistry::load_dir(&root.join("plugins")).map_err(|e| e.to_string())?;
+    Ok(reg.try_words(&words, &window))
+}
+
 #[tauri::command]
 async fn set_plugin_enabled(id: String, enabled: bool) -> Result<(), String> {
     let root = config_root();
@@ -2545,6 +2569,8 @@ fn main() {
             reset_settings,
             get_log_tail,
             get_plugins,
+            get_pack_report,
+            try_voice_command,
             set_plugin_enabled,
             get_groq_key_info,
             save_groq_key,

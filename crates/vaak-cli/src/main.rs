@@ -817,6 +817,8 @@ async fn run_daemon(
     for e in plugins.load_errors() {
         println!("[Plugin] skipped: {e}");
     }
+    // What the packs folder looked like when it was last read, to notice a pack saved by hand.
+    let mut packs_seen = vaak_core::plugins::packs_fingerprint(&root.join("plugins"));
 
     hud.set_state(HudState::WarmingGpu);
 
@@ -1119,6 +1121,7 @@ async fn run_daemon(
                                         println!("[Plugin] skipped: {e}");
                                     }
                                     plugins = new_plugins;
+                                    packs_seen = vaak_core::plugins::packs_fingerprint(&root.join("plugins"));
                                 }
                                 // Keep local STT sidecar lifecycle aligned with live Settings changes.
                                 if matches!(cfg.resolve_stt(), ResolvedStt::External { .. }) {
@@ -1709,6 +1712,23 @@ async fn run_daemon(
                             }
                         }
                         last_activity = Instant::now();
+                        // A pack edited by hand takes effect on the next key press: no
+                        // restart, and no need to open Settings. Looking costs a directory
+                        // listing; the packs are read again only when a file has changed.
+                        let packs_now = vaak_core::plugins::packs_fingerprint(&root.join("plugins"));
+                        if packs_now != packs_seen {
+                            packs_seen = packs_now;
+                            match PluginRegistry::load_dir(&root.join("plugins")) {
+                                Ok(new_plugins) => {
+                                    println!("[Plugin] packs changed on disk; read again.");
+                                    for e in new_plugins.load_errors() {
+                                        println!("[Plugin] skipped: {e}");
+                                    }
+                                    plugins = new_plugins;
+                                }
+                                Err(e) => println!("[Plugin] WARN  could not read the packs again: {e}"),
+                            }
+                        }
                         active_ctx = ctx_detector.detect().unwrap_or_default();
                         if active_ctx.kind == vaak_core::ports::TargetKind::TerminalWsl
                             && !is_windows_shell_title(&active_ctx.window_title)

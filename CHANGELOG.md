@@ -11,6 +11,7 @@ All notable changes to **vaak** are documented here.
 - **Voice command key (`Ctrl + Right Alt`):** Hold `Ctrl`, then `Right Alt`, to speak a voice action. Nothing is typed unless a command matches (a matched command may type its own text, such as a search query); with no match the pill says so and History (if on) keeps them. One-word global commands (`google …`, `youtube …`) also match in terminals on this key.
 
 ### Changed
+- **A pack file saved by hand takes effect on the next key press.** Before, vaak read the packs again only when Settings changed something, so an edit made in a text editor needed a restart.
 - **A pack may no longer send keys or paste straight after `open_url`.** Opening a page does not prove the browser came forward, so the input could land in another app. Add a `wait_for_window` step naming the browser before it. A pack that does not is left out, and the daemon log says why. No built-in pack is affected.
 - **Plain `Right Alt` now runs only voice commands of two or more words** (*"search google …"*, *"pause video"*, *"make this formal"*). One-word commands (*"google …"*, *"pause"*, *"search …"*, *"reply"*) are typed as ordinary dictation there and need the command key (`Ctrl + Right Alt`). This stops sentences that begin with a trigger word from being taken as commands. Before, one-word commands ran on plain `Right Alt` everywhere except global ones in terminals.
 

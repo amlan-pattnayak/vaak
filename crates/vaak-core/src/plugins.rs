@@ -499,6 +499,7 @@ fn write_file_atomic(path: &Path, content: &str) -> Result<()> {
 pub struct PluginRegistry {
     plugins: Vec<PluginSpec>,
     load_errors: Vec<String>,
+    problems: Vec<PackProblem>,
 }
 
 /// Reads and parses one pack file, remembering where it came from.
@@ -514,9 +515,11 @@ fn load_plugin_file(path: &Path) -> Result<PluginSpec> {
 impl PluginRegistry {
     pub fn from_specs(mut plugins: Vec<PluginSpec>) -> Self {
         plugins.sort_by(|a, b| a.id.cmp(&b.id));
+        let problems = plugins.iter().flat_map(spec_problems).collect();
         Self {
             plugins,
             load_errors: Vec::new(),
+            problems,
         }
     }
 
@@ -531,6 +534,7 @@ impl PluginRegistry {
         }
         let mut plugins = Vec::new();
         let mut load_errors = Vec::new();
+        let mut unread: Vec<PackProblem> = Vec::new();
         for entry in fs::read_dir(dir)
             .with_context(|| format!("failed to read plugins dir {}", dir.display()))?
         {
@@ -555,12 +559,24 @@ impl PluginRegistry {
                     }
                     plugins.push(spec)
                 }
-                Err(e) => load_errors.push(format!("{e:#}")),
+                Err(e) => {
+                    unread.push(PackProblem {
+                        file: file_name_of(&path),
+                        pack_id: None,
+                        action_id: None,
+                        trigger: None,
+                        // The innermost cause: the parser's own words, with the line.
+                        why: e.root_cause().to_string().trim().to_string(),
+                    });
+                    load_errors.push(format!("{e:#}"))
+                }
             }
         }
         load_errors.sort();
         let mut reg = Self::from_specs(plugins);
         reg.load_errors = load_errors;
+        reg.problems.extend(unread);
+        reg.problems.sort_by(|a, b| a.file.cmp(&b.file));
         Ok(reg)
     }
 
@@ -571,8 +587,243 @@ impl PluginRegistry {
         &self.load_errors
     }
 
+    /// Everything [`load_errors`](Self::load_errors) says, in parts, so Settings can put each
+    /// problem beside the pack, action or trigger it is about. A file that could not be read
+    /// has no pack id.
+    pub fn problems(&self) -> &[PackProblem] {
+        &self.problems
+    }
+
     pub fn plugins(&self) -> &[PluginSpec] {
         &self.plugins
+    }
+
+    /// The packs as Settings lists them: each action with the way to say it that runs, the
+    /// other ways, and what is wrong with it if anything. Files that could not be read are
+    /// listed apart, since they have no pack to show.
+    ///
+    /// "The way to say it" is chosen as the "what can I say" list chooses it
+    /// ([`commands_for`](Self::commands_for)), so Settings never offers a trigger that is
+    /// left out of matching.
+    pub fn report(&self) -> PacksReport {
+        let packs = self
+            .plugins
+            .iter()
+            .map(|spec| {
+                let file = spec_file(spec);
+                let actions = spec
+                    .actions
+                    .iter()
+                    .map(|action| {
+                        let mut problems: Vec<String> = self
+                            .problems
+                            .iter()
+                            .filter(|p| {
+                                p.file == file
+                                    && p.pack_id.as_deref() == Some(spec.id.as_str())
+                                    && p.action_id.as_deref() == Some(action.id.as_str())
+                            })
+                            .map(|p| match &p.trigger {
+                                Some(trigger) => format!("\"{trigger}\" is left out: {}", p.why),
+                                None => p.why.clone(),
+                            })
+                            .collect();
+                        problems.dedup();
+                        let ways: Vec<Vec<TriggerPart>> = if step_problem(action).is_some() {
+                            Vec::new()
+                        } else {
+                            runnable_triggers(action)
+                        };
+                        let mut said: Vec<String> = Vec::new();
+                        for parts in &ways {
+                            let form = spoken_command(action, parts).spoken();
+                            if !said.contains(&form) {
+                                said.push(form);
+                            }
+                        }
+                        let mut said = said.into_iter();
+                        ActionView {
+                            id: action.id.clone(),
+                            label: action.label.clone(),
+                            say: said.next(),
+                            also: said.collect(),
+                            on_dictation_key: ways.iter().any(|parts| literal_words(parts) >= 2),
+                            review_first: action.safety == ActionSafety::Mutating,
+                            problems,
+                        }
+                    })
+                    .collect();
+                PackView {
+                    id: spec.id.clone(),
+                    label: spec.label.clone(),
+                    enabled: spec.enabled,
+                    file,
+                    processes: spec.matcher.processes.clone(),
+                    window_titles: spec.matcher.window_title_contains.clone(),
+                    actions,
+                }
+            })
+            .collect();
+        PacksReport {
+            packs,
+            unread_files: self
+                .problems
+                .iter()
+                .filter(|p| p.pack_id.is_none())
+                .cloned()
+                .collect(),
+        }
+    }
+
+    /// What `words` would do in `window` on each key, without doing it: the command, what it
+    /// takes from the words, and its steps in plain language. Nothing is sent anywhere.
+    ///
+    /// The answer comes from [`match_command`](Self::match_command) and
+    /// [`match_intent`](Self::match_intent) themselves, so it is what the daemon would do with
+    /// the same words in the same window. The window is described by the caller, never
+    /// detected: while someone tries a command in Settings, Settings is the window in front.
+    pub fn try_words(&self, words: &str, window: &TryWindow) -> TryOutcome {
+        let ctx = TargetContext {
+            kind: if window.terminal {
+                TargetKind::TerminalWsl
+            } else {
+                // Not the default, `Unknown`: that is treated as a possible terminal, which
+                // would rule out every selection command.
+                TargetKind::WindowsNative
+            },
+            process_name: window.process.clone(),
+            window_title: window.title.clone(),
+            focus_editable: window.text_field,
+            ..TargetContext::default()
+        };
+        let on_command_key = self.match_command(words, &ctx);
+        let on_dictation_key = self.match_intent(words, &ctx);
+        let why_not = if on_command_key.is_none() {
+            self.why_nothing_runs(words, &ctx)
+        } else {
+            Vec::new()
+        };
+        let dictation_why = if on_dictation_key.is_some() {
+            Vec::new()
+        } else if on_command_key.is_some() {
+            vec!["On the dictation key alone, only commands of two or more words run. This one needs the command key.".to_string()]
+        } else {
+            why_not.clone()
+        };
+        TryOutcome {
+            command_key: TryKey {
+                plan: on_command_key.map(|plan| self.plan_in_words(plan)),
+                why_not,
+            },
+            dictation_key: TryKey {
+                plan: on_dictation_key.map(|plan| self.plan_in_words(plan)),
+                why_not: dictation_why,
+            },
+        }
+    }
+
+    /// Why the command key runs nothing for `words` in this window.
+    ///
+    /// The words are matched again with every condition about the surroundings lifted: every
+    /// pack on, every pack for every app, no text field, no terminal. If a command matches
+    /// then, the conditions it fails here are the reasons. This asks the matcher itself, so
+    /// it cannot disagree with it about what the words mean.
+    fn why_nothing_runs(&self, words: &str, ctx: &TargetContext) -> Vec<String> {
+        let lifted = PluginRegistry::from_specs(
+            self.plugins
+                .iter()
+                .cloned()
+                .map(|mut spec| {
+                    spec.enabled = true;
+                    spec.matcher = PluginMatch::default();
+                    spec
+                })
+                .collect(),
+        );
+        let anywhere = TargetContext {
+            kind: TargetKind::WindowsNative,
+            focus_editable: false,
+            ..ctx.clone()
+        };
+        let Some(plan) = lifted.match_command(words, &anywhere) else {
+            // Perhaps the words are a command with nothing after it.
+            let with_more = format!("{} something", words.trim());
+            return match lifted.match_command(&with_more, &anywhere) {
+                Some(plan) if !words.trim().is_empty() => vec![format!(
+                    "\"{}\" needs words after it.",
+                    plan.action_label
+                )],
+                _ => vec!["No command matches these words.".to_string()],
+            };
+        };
+        let found = self.plugins.iter().find_map(|spec| {
+            (spec.id == plan.plugin_id)
+                .then(|| spec.actions.iter().find(|a| a.id == plan.action_id))
+                .flatten()
+                .map(|action| (spec, action))
+        });
+        let Some((spec, action)) = found else {
+            return vec!["No command matches these words.".to_string()];
+        };
+        let mut why = Vec::new();
+        if !spec.enabled {
+            why.push(format!("The pack \"{}\" is switched off.", spec.label));
+        }
+        if !context_matches(&spec.matcher, ctx) {
+            why.push(format!(
+                "\"{}\" belongs to {}, which needs {} in front.",
+                action.label,
+                spec.label,
+                app_in_words(&spec.matcher.processes, &spec.matcher.window_title_contains)
+            ));
+        }
+        if ctx.focus_editable && !action.allow_in_editable {
+            why.push(format!(
+                "\"{}\" stands down while the cursor is in a text field.",
+                action.label
+            ));
+        }
+        if may_be_terminal(ctx)
+            && action
+                .steps
+                .iter()
+                .any(|s| matches!(s, ActionStep::ReadSelection))
+        {
+            why.push("Commands that read the selection do not run in a terminal.".to_string());
+        }
+        if why.is_empty() {
+            // It matches with the conditions lifted, and none of them fails here: a longer
+            // command of another pack took the words there. Nothing more exact can be said.
+            why.push("No command matches these words in this window.".to_string());
+        }
+        why
+    }
+
+    fn plan_in_words(&self, plan: ExecutionPlan) -> TryPlan {
+        let review_first = self
+            .plugins
+            .iter()
+            .filter(|spec| spec.id == plan.plugin_id)
+            .flat_map(|spec| &spec.actions)
+            .find(|a| a.id == plan.action_id)
+            .is_some_and(|a| a.safety == ActionSafety::Mutating);
+        let mut steps: Vec<String> = plan
+            .steps
+            .iter()
+            .map(|step| step_in_words(step, &plan.payload))
+            .collect();
+        if plan.effective_auto_submit {
+            steps.push("Press Enter to send it".to_string());
+        }
+        TryPlan {
+            pack_id: plan.plugin_id,
+            pack_label: plan.plugin_label,
+            action_id: plan.action_id,
+            action_label: plan.action_label,
+            payload: plan.payload,
+            steps,
+            review_first,
+        }
     }
 
     /// Returns the first enabled app-specific plugin whose process/title matcher fits `ctx` (for HUD badge display).
@@ -697,32 +948,10 @@ impl PluginRegistry {
         let mut anywhere: Vec<(i32, SpokenCommand)> = Vec::new();
         let mut seen: Vec<String> = Vec::new();
         for (plugin, action) in self.eligible_actions(ctx) {
-            let Some(parts) = action
-                .triggers
-                .iter()
-                .filter(|t| !t.trim().is_empty())
-                .filter_map(|t| parse_trigger(t).ok())
-                .find(|parts| !parts.is_empty() && supplies_every_slot(action, parts))
-            else {
+            let Some(parts) = runnable_triggers(action).into_iter().next() else {
                 continue;
             };
-            let mut spoken: Vec<SpokenPart> = parts
-                .iter()
-                .map(|p| match p {
-                    TriggerPart::Word(w) => SpokenPart::Word(w.clone()),
-                    TriggerPart::Slot(slot) => SpokenPart::Value(match &slot.kind {
-                        SlotKind::Number { .. } => "number".to_string(),
-                        SlotKind::Choice(options) => options.join("|"),
-                    }),
-                })
-                .collect();
-            if action.require_payload {
-                spoken.push(SpokenPart::Value("text".to_string()));
-            }
-            let command = SpokenCommand {
-                parts: spoken,
-                does: action.label.clone(),
-            };
+            let command = spoken_command(action, &parts);
             let key = command.spoken();
             if seen.contains(&key) {
                 continue;
@@ -1173,6 +1402,16 @@ fn step_template(step: &ActionStep) -> Option<&str> {
 /// it. (Actions with no slots are not checked, so a template may still contain a literal
 /// `{{something}}` as before.)
 fn trigger_problems(spec: &PluginSpec) -> Vec<String> {
+    trigger_issues(spec)
+        .into_iter()
+        .map(|(action_id, trigger, why)| {
+            format!("trigger \"{trigger}\" of {}.{action_id} left out: {why}", spec.id)
+        })
+        .collect()
+}
+
+/// [`trigger_problems`] in parts: the action's id, the trigger as written, and why.
+fn trigger_issues(spec: &PluginSpec) -> Vec<(String, String, String)> {
     let mut problems = Vec::new();
     for action in &spec.actions {
         let parsed: Vec<(&str, std::result::Result<Vec<TriggerPart>, String>)> = action
@@ -1200,13 +1439,266 @@ fn trigger_problems(spec: &PluginSpec) -> Vec<String> {
                 }
                 Ok(_) => continue,
             };
-            problems.push(format!(
-                "trigger \"{trigger}\" of {}.{} left out: {why}",
-                spec.id, action.id
-            ));
+            problems.push((action.id.clone(), trigger.to_string(), why));
         }
     }
     problems
+}
+
+/// The triggers of an action that can match, parsed, in the pack's order: not blank, no slot
+/// mistake, and a slot for every value the steps use. (Whether the action's steps can run at
+/// all is [`step_problem`]'s question.)
+fn runnable_triggers(action: &PluginAction) -> Vec<Vec<TriggerPart>> {
+    action
+        .triggers
+        .iter()
+        .filter(|t| !t.trim().is_empty())
+        .filter_map(|t| parse_trigger(t).ok())
+        .filter(|parts| !parts.is_empty() && supplies_every_slot(action, parts))
+        .collect()
+}
+
+/// How one trigger of an action is said: its words, its slots as the values they take, and
+/// `text` at the end when the action wants words after the trigger.
+fn spoken_command(action: &PluginAction, parts: &[TriggerPart]) -> SpokenCommand {
+    let mut spoken: Vec<SpokenPart> = parts
+        .iter()
+        .map(|p| match p {
+            TriggerPart::Word(w) => SpokenPart::Word(w.clone()),
+            TriggerPart::Slot(slot) => SpokenPart::Value(match &slot.kind {
+                SlotKind::Number { .. } => "number".to_string(),
+                SlotKind::Choice(options) => options.join("|"),
+            }),
+        })
+        .collect();
+    if action.require_payload {
+        spoken.push(SpokenPart::Value("text".to_string()));
+    }
+    SpokenCommand {
+        parts: spoken,
+        does: action.label.clone(),
+    }
+}
+
+/// Something wrong in a pack file: a trigger left out, an action left out, or (with no pack
+/// id) a file that could not be read at all.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PackProblem {
+    /// The file's name, such as `vscode.toml`.
+    pub file: String,
+    pub pack_id: Option<String>,
+    pub action_id: Option<String>,
+    /// The trigger as the pack writes it, when the problem is one trigger's.
+    pub trigger: Option<String>,
+    /// The reason, without the names above.
+    pub why: String,
+}
+
+/// One action as Settings lists it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ActionView {
+    pub id: String,
+    pub label: String,
+    /// How to say it: the first trigger that runs, as `go to line <number>`. `None` when no
+    /// trigger of the action runs.
+    pub say: Option<String>,
+    /// The other ways to say it that run.
+    pub also: Vec<String>,
+    /// Some way of saying it has two words or more, so the dictation key runs it too.
+    pub on_dictation_key: bool,
+    pub review_first: bool,
+    /// What is left out of this action and why. Empty when nothing is.
+    pub problems: Vec<String>,
+}
+
+/// One pack as Settings lists it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PackView {
+    pub id: String,
+    pub label: String,
+    pub enabled: bool,
+    pub file: String,
+    pub processes: Vec<String>,
+    pub window_titles: Vec<String>,
+    pub actions: Vec<ActionView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PacksReport {
+    pub packs: Vec<PackView>,
+    /// Files in the packs folder that are not packs yet: not TOML, or missing a required
+    /// line. Each `why` is the parser's message.
+    pub unread_files: Vec<PackProblem>,
+}
+
+/// The window a command is tried in, as the person trying it describes it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct TryWindow {
+    /// The program, such as `Code.exe` or `chrome`.
+    #[serde(default)]
+    pub process: String,
+    #[serde(default)]
+    pub title: String,
+    /// The cursor is in a text field.
+    #[serde(default)]
+    pub text_field: bool,
+    #[serde(default)]
+    pub terminal: bool,
+}
+
+/// A command that would run, in words.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct TryPlan {
+    pub pack_id: String,
+    pub pack_label: String,
+    pub action_id: String,
+    pub action_label: String,
+    /// The words after the trigger, which the steps use.
+    pub payload: String,
+    pub steps: Vec<String>,
+    pub review_first: bool,
+}
+
+/// What one key would do with the words.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct TryKey {
+    pub plan: Option<TryPlan>,
+    /// When nothing runs: why, as far as it can be told. Empty when a command runs.
+    pub why_not: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct TryOutcome {
+    pub command_key: TryKey,
+    pub dictation_key: TryKey,
+}
+
+fn file_name_of(path: &Path) -> String {
+    path.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.display().to_string())
+}
+
+/// The file a pack came from, or the name it would be saved under.
+fn spec_file(spec: &PluginSpec) -> String {
+    match &spec.source_path {
+        Some(path) => file_name_of(path),
+        None => format!("{}.toml", spec.id),
+    }
+}
+
+/// The triggers and actions of one pack that are left out of matching, and why.
+fn spec_problems(spec: &PluginSpec) -> Vec<PackProblem> {
+    let file = spec_file(spec);
+    let mut problems: Vec<PackProblem> = trigger_issues(spec)
+        .into_iter()
+        .map(|(action_id, trigger, why)| PackProblem {
+            file: file.clone(),
+            pack_id: Some(spec.id.clone()),
+            action_id: Some(action_id),
+            trigger: Some(trigger),
+            why,
+        })
+        .collect();
+    for action in &spec.actions {
+        if let Some(why) = step_problem(action) {
+            problems.push(PackProblem {
+                file: file.clone(),
+                pack_id: Some(spec.id.clone()),
+                action_id: Some(action.id.clone()),
+                trigger: None,
+                why,
+            });
+        }
+    }
+    problems
+}
+
+/// An app as a pack names it, for a sentence: "Code or Cursor", "a window titled Gmail".
+fn app_in_words(processes: &[String], window_title_contains: &[String]) -> String {
+    let named = |entries: &[String]| -> Vec<String> {
+        entries
+            .iter()
+            .map(|e| e.trim())
+            .filter(|e| !e.is_empty())
+            .map(|e| e.trim_end_matches(".exe").trim_end_matches(".EXE").to_string())
+            .collect()
+    };
+    let titles = named(window_title_contains);
+    let programs = named(processes);
+    match (titles.is_empty(), programs.is_empty()) {
+        (false, _) => format!("a window titled {}", titles.join(" or ")),
+        (true, false) => programs.join(" or "),
+        (true, true) => "any app".to_string(),
+    }
+}
+
+/// One step of a resolved plan, as a person would say it.
+fn step_in_words(step: &ActionStep, payload: &str) -> String {
+    match step {
+        ActionStep::SendKeys { keys } => format!("Press {keys}"),
+        ActionStep::WaitMs { ms } => format!("Wait {ms} ms"),
+        ActionStep::PastePayload => format!("Paste \"{payload}\""),
+        ActionStep::PasteTemplate { template } => format!(
+            "Paste \"{}\"",
+            expand_paste_template(template, payload, "(what is on the clipboard)")
+        ),
+        ActionStep::OpenUrl { template } => match expand_url_template(template, payload) {
+            Some(url) => format!("Open {url}"),
+            None => "Open a page: its address is not a web address, so nothing would open".to_string(),
+        },
+        ActionStep::ReadSelection => "Copy the selected text".to_string(),
+        ActionStep::LlmTransform { output, .. } => match output {
+            TransformOutput::Replace => {
+                "Rewrite it with the Clean-up model and put the result in its place".to_string()
+            }
+            TransformOutput::Clipboard => {
+                "Send it to the Clean-up model and show the answer".to_string()
+            }
+        },
+        ActionStep::PressEnter => "Press Enter".to_string(),
+        ActionStep::FocusApp {
+            processes,
+            window_title_contains,
+        } => format!(
+            "Bring {} to the front",
+            app_in_words(processes, window_title_contains)
+        ),
+        ActionStep::WaitForWindow {
+            processes,
+            window_title_contains,
+            timeout_ms,
+        } => format!(
+            "Wait for {} to be in front (up to {} ms)",
+            app_in_words(processes, window_title_contains),
+            (*timeout_ms).min(crate::ports::WAIT_FOR_WINDOW_MAX_MS)
+        ),
+        ActionStep::RestoreFocus => "Return to the window you were in".to_string(),
+    }
+}
+
+/// A value that changes whenever a pack file in `dir` is added, removed or saved: each
+/// `.toml` file's name, size and time of last change. The daemon compares it at the start of
+/// a recording, so a pack edited by hand takes effect on the next key press.
+pub fn packs_fingerprint(dir: &Path) -> Vec<(String, u64, Option<std::time::SystemTime>)> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut seen: Vec<_> = entries
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("toml"))
+        .map(|p| {
+            let meta = fs::metadata(&p).ok();
+            (
+                file_name_of(&p),
+                meta.as_ref().map_or(0, |m| m.len()),
+                meta.and_then(|m| m.modified().ok()),
+            )
+        })
+        .collect();
+    seen.sort();
+    seen
 }
 
 /// True if a trigger (already parsed) gives the action's steps every slot they use: the
@@ -3499,5 +3991,218 @@ steps = [{{ kind = "send_keys", keys = "F5" }}]
         // Saving a pack that states no order does not write one.
         let saved = toml::to_string(&distinct("a", "")).expect("serialises");
         assert!(!saved.contains("order"), "{saved}");
+    }
+
+    const FAULTY_TOML: &str = r#"
+id = "faulty"
+label = "Faulty"
+
+[match]
+processes = ["Code.exe"]
+
+[[actions]]
+id = "jump"
+label = "Jump"
+triggers = ["jump {n:number", "hop", "line {n:number}", "to line {n:number}"]
+allow_in_editable = true
+require_payload = false
+steps = [{ kind = "send_keys", keys = "Ctrl+{{n}}" }]
+
+[[actions]]
+id = "typed"
+label = "Typed after open"
+triggers = ["typed"]
+allow_in_editable = true
+require_payload = false
+steps = [{ kind = "open_url", template = "https://example.com/" }, { kind = "send_keys", keys = "/" }]
+"#;
+
+    #[test]
+    fn problems_say_which_file_action_and_trigger() {
+        let dir = TestDir::new("pack_problems");
+        fs::write(dir.path().join("my-pack.toml"), FAULTY_TOML).expect("write pack");
+        fs::write(dir.path().join("broken.toml"), "id = \"broken\"\nlabel = [unclosed\n")
+            .expect("write broken");
+        let reg = PluginRegistry::load_dir(dir.path()).expect("loads");
+
+        let about = |action: &str, trigger: Option<&str>| {
+            reg.problems()
+                .iter()
+                .find(|p| p.action_id.as_deref() == Some(action) && p.trigger.as_deref() == trigger)
+                .unwrap_or_else(|| panic!("no problem for {action} {trigger:?}: {:?}", reg.problems()))
+        };
+        // The file is named as it is on disk, not after the pack's id.
+        let malformed = about("jump", Some("jump {n:number"));
+        assert_eq!(malformed.file, "my-pack.toml");
+        assert_eq!(malformed.pack_id.as_deref(), Some("faulty"));
+        assert!(about("jump", Some("hop")).why.contains("no slot for"));
+        assert!(about("typed", None).why.contains("wait_for_window"));
+        // A file that is not a pack has a problem of its own, with no pack to name.
+        let unread: Vec<_> = reg.problems().iter().filter(|p| p.pack_id.is_none()).collect();
+        assert_eq!(unread.len(), 1, "{unread:?}");
+        assert_eq!(unread[0].file, "broken.toml");
+        assert!(!unread[0].why.is_empty());
+        // One problem for each line the log prints.
+        assert_eq!(reg.problems().len(), reg.load_errors().len());
+    }
+
+    #[test]
+    fn settings_is_told_how_each_action_is_said_and_what_is_left_out() {
+        let dir = TestDir::new("pack_report");
+        fs::write(dir.path().join("my-pack.toml"), FAULTY_TOML).expect("write pack");
+        fs::write(dir.path().join("broken.toml"), "not a pack").expect("write broken");
+        let report = PluginRegistry::load_dir(dir.path()).expect("loads").report();
+
+        assert_eq!(report.unread_files.len(), 1);
+        assert_eq!(report.unread_files[0].file, "broken.toml");
+        assert_eq!(report.packs.len(), 1);
+        let pack = &report.packs[0];
+        assert_eq!((pack.id.as_str(), pack.file.as_str()), ("faulty", "my-pack.toml"));
+
+        // "jump" is shown by the first trigger that runs, with the other that runs beside
+        // it; the two that do not run are explained, not offered.
+        let jump = &pack.actions[0];
+        assert_eq!(jump.say.as_deref(), Some("line <number>"));
+        assert_eq!(jump.also, ["to line <number>"]);
+        assert!(jump.on_dictation_key, "\"to line\" is two words");
+        assert_eq!(jump.problems.len(), 2, "{:?}", jump.problems);
+        assert!(jump.problems[0].starts_with("\"jump {n:number\" is left out: "));
+        assert!(jump.problems[1].starts_with("\"hop\" is left out: "));
+
+        // "typed" cannot run at all: nothing to say, and the reason.
+        let typed = &pack.actions[1];
+        assert_eq!(typed.say, None);
+        assert!(typed.also.is_empty() && !typed.on_dictation_key);
+        assert_eq!(typed.problems.len(), 1);
+    }
+
+    #[test]
+    fn the_built_in_packs_have_nothing_left_out() {
+        let reg = default_registry();
+        assert!(reg.problems().is_empty(), "{:?}", reg.problems());
+        let report = reg.report();
+        assert_eq!(report.packs.len(), DEFAULT_PLUGINS.len());
+        for pack in &report.packs {
+            for action in &pack.actions {
+                assert!(action.say.is_some(), "{}.{} has no way to say it", pack.id, action.id);
+                assert!(action.problems.is_empty(), "{}.{}", pack.id, action.id);
+                assert!(action.on_dictation_key, "{}.{}", pack.id, action.id);
+            }
+        }
+        let vscode = report.packs.iter().find(|p| p.id == "vscode").expect("vscode");
+        let goto = vscode.actions.iter().find(|a| a.id == "goto_line").expect("goto_line");
+        assert_eq!(goto.say.as_deref(), Some("go to line <number>"));
+        assert_eq!(vscode.file, "vscode.toml");
+    }
+
+    fn window(process: &str, title: &str, text_field: bool) -> TryWindow {
+        TryWindow {
+            process: process.to_string(),
+            title: title.to_string(),
+            text_field,
+            terminal: false,
+        }
+    }
+
+    #[test]
+    fn trying_words_says_what_each_key_would_do() {
+        let reg = default_registry();
+        let editor = window("Code.exe", "main.rs - vaak - Visual Studio Code", true);
+        let notepad = window("notepad.exe", "Notes - Notepad", false);
+        let youtube = window("chrome.exe", "Rust Async - YouTube - Google Chrome", false);
+
+        // Both keys run a command of several words, and the number reaches a step.
+        let goto = reg.try_words("go to line 240", &editor);
+        let plan = goto.command_key.plan.as_ref().expect("runs on the command key");
+        assert_eq!((plan.pack_id.as_str(), plan.action_label.as_str()), ("vscode", "Go to Line"));
+        assert!(plan.steps.iter().any(|s| s.contains("240")), "{:?}", plan.steps);
+        assert!(goto.command_key.why_not.is_empty());
+        assert_eq!(goto.dictation_key.plan, goto.command_key.plan);
+
+        // A one-word command runs on the command key only, and the other key says why.
+        let pause = reg.try_words("pause", &youtube);
+        assert!(pause.command_key.plan.is_some());
+        assert_eq!(pause.dictation_key.plan, None);
+        assert!(pause.dictation_key.why_not[0].contains("needs the command key"));
+
+        // The words after the trigger are shown as what the steps use.
+        let search = reg.try_words("search google rust async", &notepad);
+        let plan = search.command_key.plan.expect("runs");
+        assert_eq!(plan.payload, "rust async");
+        assert!(plan.steps.iter().any(|s| s.starts_with("Open https://")), "{:?}", plan.steps);
+
+        // An ordinary window is not taken for a terminal: selection commands run in it.
+        let formal = reg.try_words("make this formal", &notepad);
+        let plan = formal.command_key.plan.expect("runs in an ordinary window");
+        assert_eq!(plan.steps[0], "Copy the selected text");
+    }
+
+    #[test]
+    fn trying_words_that_run_nothing_says_why() {
+        let reg = default_registry();
+        let editor = window("Code.exe", "main.rs - vaak - Visual Studio Code", true);
+        let notepad = window("notepad.exe", "Notes - Notepad", false);
+        let youtube = window("chrome.exe", "Rust Async - YouTube - Google Chrome", false);
+        let why = |words: &str, window: &TryWindow, reg: &PluginRegistry| -> Vec<String> {
+            let tried = reg.try_words(words, window);
+            assert_eq!(tried.command_key.plan, None, "{words:?} runs");
+            // With nothing on the command key, the dictation key gives the same reasons.
+            assert_eq!(tried.dictation_key.why_not, tried.command_key.why_not);
+            tried.command_key.why_not
+        };
+
+        // The cursor is in the editor, where the web searches stand down.
+        let in_field = why("google rust lifetimes", &editor, &reg);
+        assert_eq!(in_field.len(), 1, "{in_field:?}");
+        assert!(in_field[0].contains("text field"), "{in_field:?}");
+
+        // A YouTube command said in Notepad.
+        let wrong_app = why("captions", &notepad, &reg);
+        assert!(wrong_app[0].contains("YouTube") && wrong_app[0].contains("in front"), "{wrong_app:?}");
+
+        // The same command in YouTube, with its pack switched off.
+        let mut specs = reg.plugins().to_vec();
+        specs.iter_mut().filter(|s| s.id == "youtube").for_each(|s| s.enabled = false);
+        let off = PluginRegistry::from_specs(specs);
+        let switched_off = why("captions", &youtube, &off);
+        assert_eq!(switched_off.len(), 1, "{switched_off:?}");
+        assert!(switched_off[0].contains("switched off"), "{switched_off:?}");
+
+        // A selection command in a terminal.
+        let terminal = TryWindow { terminal: true, ..window("rex.exe", "wsl - Rex", false) };
+        let in_terminal = why("make this formal", &terminal, &reg);
+        assert!(in_terminal.iter().any(|w| w.contains("terminal")), "{in_terminal:?}");
+
+        // A command that takes words, said with none.
+        let bare = why("open file", &editor, &reg);
+        assert!(bare[0].contains("needs words after it"), "{bare:?}");
+
+        // Words that are no command anywhere.
+        assert_eq!(why("xyzzy plugh", &notepad, &reg), ["No command matches these words."]);
+        assert_eq!(why("   ", &notepad, &reg), ["No command matches these words."]);
+    }
+
+    #[test]
+    fn the_packs_folder_is_seen_to_change_when_a_pack_is_saved() {
+        let dir = TestDir::new("packs_fingerprint");
+        assert!(packs_fingerprint(&dir.path().join("missing")).is_empty());
+        fs::write(dir.path().join("a.toml"), "id = \"a\"\nlabel = \"A\"\n").expect("write");
+        let first = packs_fingerprint(dir.path());
+        assert_eq!(first.len(), 1);
+        assert_eq!(packs_fingerprint(dir.path()), first, "nothing changed");
+
+        // Files that are not packs (an editor's backup) do not count.
+        fs::write(dir.path().join("a.toml.bak"), "x").expect("write");
+        assert_eq!(packs_fingerprint(dir.path()), first);
+
+        // A save that changes the size shows whatever the clock's resolution.
+        fs::write(dir.path().join("a.toml"), "id = \"a\"\nlabel = \"A longer label\"\n").expect("write");
+        let saved = packs_fingerprint(dir.path());
+        assert_ne!(saved, first);
+
+        fs::write(dir.path().join("b.toml"), "id = \"b\"\nlabel = \"B\"\n").expect("write");
+        assert_eq!(packs_fingerprint(dir.path()).len(), 2);
+        fs::remove_file(dir.path().join("b.toml")).expect("remove");
+        assert_eq!(packs_fingerprint(dir.path()), saved);
     }
 }

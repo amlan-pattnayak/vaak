@@ -43,6 +43,48 @@ pub enum ActionStep {
         output: TransformOutput,
     },
     PressEnter,
+    /// Bring an open window of another app to the front. The steps after it are meant for
+    /// that app. Names the app the way a pack's `[match]` does; at least one of the two lists
+    /// must be non-empty. Never starts an app that is not running.
+    FocusApp {
+        #[serde(default)]
+        processes: Vec<String>,
+        #[serde(default)]
+        window_title_contains: Vec<String>,
+    },
+    /// Wait until a window of the named app is in front (at most `timeout_ms`, itself capped
+    /// at [`crate::ports::WAIT_FOR_WINDOW_MAX_MS`]). The steps after it are meant for that
+    /// app. The only way to send input after `open_url`.
+    WaitForWindow {
+        #[serde(default)]
+        processes: Vec<String>,
+        #[serde(default)]
+        window_title_contains: Vec<String>,
+        #[serde(default = "default_wait_for_window_ms")]
+        timeout_ms: u64,
+    },
+    /// Bring back the window that was in front when the command started. Also attempted
+    /// when a command that contains this step stops early after changing the window.
+    RestoreFocus,
+}
+
+fn default_wait_for_window_ms() -> u64 {
+    3000
+}
+
+/// The app a step of a plan is meant for, as far as the plan itself can say.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StepTarget {
+    /// The app that was in front when the command was spoken.
+    StartApp,
+    /// The app named by the `focus_app` or `wait_for_window` step at this index.
+    Named(usize),
+    /// The window that was in front when the command started running, brought back by a
+    /// `restore_focus` step.
+    Origin,
+    /// Nobody can say: a page was opened, which may or may not have brought a browser
+    /// forward, and no `wait_for_window` has named the recipient since.
+    Unknown,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -123,30 +165,37 @@ impl ExecutionPlan {
         }
     }
 
-    /// True if step `index` sends input to whatever is in front, and so must find the app the
-    /// command was aimed at still there. Executors check this just before the step.
+    /// True if step `index` sends input (keys, a paste, an Enter that will be pressed) to
+    /// whatever is in front.
+    pub fn step_sends_input(&self, index: usize) -> bool {
+        step_sends_input(self.steps.get(index), self.effective_auto_submit)
+    }
+
+    /// The app step `index` is meant for: what the steps before it have established.
+    /// Executors hold every step that sends input to this, checking just before the step.
     ///
-    /// Once the plan has opened a page the answer is false for the rest of it: the browser
-    /// coming to the front is the plan's own doing, and steps after it are meant for the
-    /// page.
-    pub fn step_needs_target_in_front(&self, index: usize) -> bool {
-        let Some(step) = self.steps.get(index) else {
-            return false;
-        };
-        let sends_input = match step {
-            ActionStep::SendKeys { .. }
-            | ActionStep::PastePayload
-            | ActionStep::PasteTemplate { .. } => true,
-            ActionStep::PressEnter => self.effective_auto_submit,
-            ActionStep::WaitMs { .. }
-            | ActionStep::OpenUrl { .. }
-            | ActionStep::ReadSelection
-            | ActionStep::LlmTransform { .. } => false,
-        };
-        sends_input
-            && !self.steps[..index]
-                .iter()
-                .any(|s| matches!(s, ActionStep::OpenUrl { .. }))
+    /// It starts as the app the command was spoken in. `focus_app` and `wait_for_window`
+    /// name another; `restore_focus` goes back to where the command started; `open_url`
+    /// makes it unknown, because starting a browser is not proof that it came forward.
+    pub fn step_target(&self, index: usize) -> StepTarget {
+        step_target(&self.steps, index)
+    }
+
+    /// True if the command needs the window it was spoken in to still be in front when it
+    /// starts: some step sends input to the start app. A plan that only opens a page, or
+    /// that first switches to an app it names ("mute Teams" said from anywhere), does not,
+    /// and runs wherever the user is now.
+    pub fn needs_start_app_at_entry(&self) -> bool {
+        (0..self.steps.len())
+            .any(|i| self.step_sends_input(i) && self.step_target(i) == StepTarget::StartApp)
+    }
+
+    /// True if the plan has a `restore_focus` step, which executors also honour when the
+    /// plan stops early.
+    pub fn restores_focus(&self) -> bool {
+        self.steps
+            .iter()
+            .any(|s| matches!(s, ActionStep::RestoreFocus))
     }
 
     /// The text worth copying for the user when the plan stops before step `index`: the
@@ -256,6 +305,7 @@ pub const DEFAULT_PLUGINS: &[(&str, &str)] = &[
     ("spotify.toml", include_str!("../../../defaults/plugins/spotify.toml")),
     ("zz-edit.toml", include_str!("../../../defaults/plugins/zz-edit.toml")),
     ("zz-global.toml", include_str!("../../../defaults/plugins/zz-global.toml")),
+    ("zz-meetings.toml", include_str!("../../../defaults/plugins/zz-meetings.toml")),
 ];
 
 /// Seeds any missing built-in plugin packs into `<root>/plugins/` without overwriting user edits.
@@ -474,7 +524,7 @@ impl PluginRegistry {
             match load_plugin_file(&path) {
                 Ok(spec) => {
                     // The pack loads; a trigger with a slot mistake is left out of matching.
-                    for problem in trigger_problems(&spec) {
+                    for problem in trigger_problems(&spec).into_iter().chain(step_problems(&spec)) {
                         load_errors.push(format!("{problem} (in {})", path.display()));
                     }
                     plugins.push(spec)
@@ -587,6 +637,10 @@ impl PluginRegistry {
                 if ctx.focus_editable && !action.allow_in_editable {
                     continue;
                 }
+                // Steps that cannot be run as written; `load_dir` reports the action.
+                if step_problem(action).is_some() {
+                    continue;
+                }
                 if terminal
                     && action
                         .steps
@@ -645,7 +699,12 @@ impl PluginRegistry {
                 // A slotted trigger must account for the whole utterance: "go to line 240" is
                 // a command, "go to line 240 of the contract and check it" is a sentence.
                 // Only an action that asks for a payload may have words after its slots.
-                if has_slots
+                //
+                // The same holds for an action that acts on another app, whether it switches
+                // to it or waits for it: it acts somewhere the user is not looking, so a sentence that merely starts with
+                // its trigger ("Teams video call moved to Friday") must stay a sentence.
+                let whole_utterance = has_slots || action.steps.iter().any(changes_the_app);
+                if whole_utterance
                     && !action.require_payload
                     && !rest.trim_matches(is_word_separator).is_empty()
                 {
@@ -694,30 +753,125 @@ impl PluginRegistry {
     }
 }
 
+fn step_sends_input(step: Option<&ActionStep>, auto_submit: bool) -> bool {
+    match step {
+        Some(
+            ActionStep::SendKeys { .. } | ActionStep::PastePayload | ActionStep::PasteTemplate { .. },
+        ) => true,
+        Some(ActionStep::PressEnter) => auto_submit,
+        Some(
+            ActionStep::WaitMs { .. }
+            | ActionStep::OpenUrl { .. }
+            | ActionStep::ReadSelection
+            | ActionStep::LlmTransform { .. }
+            | ActionStep::FocusApp { .. }
+            | ActionStep::WaitForWindow { .. }
+            | ActionStep::RestoreFocus,
+        )
+        | None => false,
+    }
+}
+
+fn step_target(steps: &[ActionStep], index: usize) -> StepTarget {
+    let mut target = StepTarget::StartApp;
+    for (i, step) in steps.iter().enumerate().take(index) {
+        match step {
+            ActionStep::FocusApp { .. } | ActionStep::WaitForWindow { .. } => {
+                target = StepTarget::Named(i)
+            }
+            ActionStep::RestoreFocus => target = StepTarget::Origin,
+            ActionStep::OpenUrl { .. } => target = StepTarget::Unknown,
+            ActionStep::SendKeys { .. }
+            | ActionStep::WaitMs { .. }
+            | ActionStep::PastePayload
+            | ActionStep::PasteTemplate { .. }
+            | ActionStep::ReadSelection
+            | ActionStep::LlmTransform { .. }
+            | ActionStep::PressEnter => {}
+        }
+    }
+    target
+}
+
+/// True for a step that puts, or expects, a different app in front.
+fn changes_the_app(step: &ActionStep) -> bool {
+    matches!(
+        step,
+        ActionStep::FocusApp { .. } | ActionStep::WaitForWindow { .. } | ActionStep::RestoreFocus
+    )
+}
+
+/// Why an action's steps cannot be run as written, if they cannot. Such an action never
+/// matches, and `load_dir` reports it; the rest of the pack works.
+///
+/// - A `focus_app` or `wait_for_window` step must name an app, or it would mean "whatever
+///   is on top".
+/// - Selection editing cannot be combined with the steps that change the app.
+/// - No step may send input while the recipient is unknown, which is the case after
+///   `open_url` until a `wait_for_window` names it. (Enter counts even when the action
+///   does not submit by default, since the user can turn that on.)
+fn step_problem(action: &PluginAction) -> Option<String> {
+    // Selection editing is run by the daemon, which reads and replaces the selection in the
+    // window the command was spoken in and never runs the other steps. Combined with a step
+    // that changes the app, it would edit the wrong window.
+    if action.steps.iter().any(changes_the_app)
+        && action.steps.iter().any(|s| {
+            matches!(
+                s,
+                ActionStep::ReadSelection | ActionStep::LlmTransform { .. }
+            )
+        })
+    {
+        return Some(
+            "`read_selection` and `llm_transform` work in the app you are in, and cannot be combined with `focus_app`, `wait_for_window` or `restore_focus`".to_string(),
+        );
+    }
+    for (i, step) in action.steps.iter().enumerate() {
+        let n = i + 1;
+        match step {
+            ActionStep::FocusApp {
+                processes,
+                window_title_contains,
+            }
+            | ActionStep::WaitForWindow {
+                processes,
+                window_title_contains,
+                ..
+            } if !crate::ports::names_an_app(processes, window_title_contains) => {
+                return Some(format!(
+                    "step {n} names no app: give it `processes` or `window_title_contains` (blank entries do not count)"
+                ));
+            }
+            _ => {}
+        }
+        if step_sends_input(Some(step), true) && step_target(&action.steps, i) == StepTarget::Unknown
+        {
+            return Some(format!(
+                "step {n} sends input after `open_url` without saying where: put a `wait_for_window` step before it"
+            ));
+        }
+    }
+    None
+}
+
+/// [`step_problem`] for every action of a pack, as messages naming the pack and action.
+fn step_problems(spec: &PluginSpec) -> Vec<String> {
+    spec.actions
+        .iter()
+        .filter_map(|action| {
+            step_problem(action)
+                .map(|why| format!("action {}.{} left out: {why}", spec.id, action.id))
+        })
+        .collect()
+}
+
 fn context_matches(matcher: &PluginMatch, ctx: &TargetContext) -> bool {
-    if !matcher.processes.is_empty() {
-        let actual = crate::ports::normalize_process_name(&ctx.process_name);
-        let proc_ok = matcher
-            .processes
-            .iter()
-            .any(|p| crate::ports::normalize_process_name(p) == actual);
-        if !proc_ok {
-            return false;
-        }
-    }
-
-    if !matcher.window_title_contains.is_empty() {
-        let title_lower = ctx.window_title.to_ascii_lowercase();
-        let title_ok = matcher
-            .window_title_contains
-            .iter()
-            .any(|needle| title_lower.contains(&needle.to_ascii_lowercase()));
-        if !title_ok {
-            return false;
-        }
-    }
-
-    true
+    crate::ports::window_matches(
+        &matcher.processes,
+        &matcher.window_title_contains,
+        &ctx.process_name,
+        &ctx.window_title,
+    )
 }
 
 /// The longest utterance, in words, that [`PluginRegistry::looks_like_command_key_command`]
@@ -2019,7 +2173,7 @@ steps = [{ kind = "paste_payload" }]
         let reg = default_registry();
         let needs = |p: &ExecutionPlan| -> Vec<bool> {
             (0..p.steps.len())
-                .map(|i| p.step_needs_target_in_front(i))
+                .map(|i| p.step_sends_input(i))
                 .collect()
         };
 
@@ -2050,7 +2204,9 @@ steps = [{ kind = "paste_payload" }]
         assert_eq!(search.text_to_recover(0), Some("retry backoff"));
         assert_eq!(search.text_to_recover(paste_at), Some("retry backoff"));
         assert_eq!(search.text_to_recover(paste_at + 1), None);
-        assert!(search.step_needs_target_in_front(0));
+        assert!(search.step_sends_input(0));
+        assert_eq!(search.step_target(0), StepTarget::StartApp);
+        assert!(search.needs_start_app_at_entry());
 
         // A one-key command has nothing to copy.
         let pause = reg
@@ -2081,12 +2237,199 @@ steps = [{ kind = "paste_payload" }]
                 vec![keys(), open(), keys(), ActionStep::PastePayload],
                 true
             )),
-            [true, false, false, false]
+            [true, false, true, true]
         );
         // Out of range is simply "no".
-        assert!(!plan(vec![keys()], true).step_needs_target_in_front(5));
+        assert!(!plan(vec![keys()], true).step_sends_input(5));
         // No paste step at all: nothing would have used the payload.
         assert_eq!(plan(vec![keys(), open()], true).text_to_recover(0), None);
+    }
+
+    #[test]
+    fn each_step_knows_which_app_it_is_meant_for() {
+        let keys = || ActionStep::SendKeys { keys: "k".into() };
+        let open = || ActionStep::OpenUrl {
+            template: "https://example.com/".into(),
+        };
+        let focus = || ActionStep::FocusApp {
+            processes: vec!["ms-teams.exe".into()],
+            window_title_contains: vec![],
+        };
+        let wait_for = || ActionStep::WaitForWindow {
+            processes: vec!["chrome.exe".into()],
+            window_title_contains: vec![],
+            timeout_ms: 3000,
+        };
+        let plan = |steps: Vec<ActionStep>| ExecutionPlan {
+            plugin_id: "p".into(),
+            plugin_label: "P".into(),
+            action_id: "a".into(),
+            action_label: "A".into(),
+            payload: String::new(),
+            effective_auto_submit: true,
+            steps,
+        };
+        let targets = |p: &ExecutionPlan| -> Vec<StepTarget> {
+            (0..p.steps.len()).map(|i| p.step_target(i)).collect()
+        };
+        use StepTarget::*;
+
+        // Switch to the app, press its key, come back, then a key for where we started.
+        let p = plan(vec![focus(), keys(), ActionStep::RestoreFocus, keys()]);
+        assert_eq!(targets(&p), [StartApp, Named(0), Named(0), Origin]);
+        // Nothing is sent to the app the command was spoken in, so the command does not
+        // need that app still in front when it starts...
+        let mute = plan(vec![focus(), keys(), ActionStep::RestoreFocus]);
+        assert!(!mute.needs_start_app_at_entry());
+        assert!(mute.restores_focus());
+        // ...unlike one that types there first.
+        assert!(plan(vec![keys(), focus(), keys()]).needs_start_app_at_entry());
+        // A page opener sends no input at all.
+        assert!(!plan(vec![open()]).needs_start_app_at_entry());
+        assert!(!plan(vec![open()]).restores_focus());
+
+        // After a page is opened nobody knows who is in front, until a step says.
+        let p = plan(vec![keys(), open(), keys(), wait_for(), keys()]);
+        assert_eq!(targets(&p), [StartApp, StartApp, Unknown, Unknown, Named(3)]);
+    }
+
+    #[test]
+    fn steps_that_cannot_run_as_written_leave_the_action_out() {
+        let pack = |steps: &str| -> PluginSpec {
+            toml::from_str(&format!(
+                r#"
+id = "t"
+label = "T"
+
+[[actions]]
+id = "a"
+label = "A"
+triggers = ["do the thing"]
+allow_in_editable = true
+require_payload = false
+steps = [{steps}]
+"#
+            ))
+            .expect("valid pack")
+        };
+        let problem = |steps: &str| step_problems(&pack(steps)).pop();
+        let runs = |steps: &str| {
+            PluginRegistry::from_specs(vec![pack(steps)])
+                .match_command("do the thing", &vscode_ctx())
+                .is_some()
+        };
+
+        // The pack itself is fine: with ordinary steps it runs. (So a "does not run"
+        // below is down to the steps.)
+        assert!(runs(r#"{ kind = "send_keys", keys = "/" }"#));
+
+        // Input after a page is opened has no known recipient.
+        let typed_after_open = r#"{ kind = "open_url", template = "https://example.com/" }, { kind = "wait_ms", ms = 500 }, { kind = "send_keys", keys = "/" }"#;
+        let why = problem(typed_after_open).expect("a problem");
+        assert!(why.contains("action t.a left out"), "{why}");
+        assert!(why.contains("step 3") && why.contains("wait_for_window"), "{why}");
+        assert!(!runs(typed_after_open));
+        // Enter counts even though this action does not submit by default.
+        let enter_after_open = r#"{ kind = "open_url", template = "https://example.com/" }, { kind = "press_enter" }"#;
+        assert!(problem(enter_after_open).is_some());
+        // Naming the recipient makes it runnable.
+        let waited = r#"{ kind = "open_url", template = "https://example.com/" }, { kind = "wait_for_window", processes = ["chrome.exe"] }, { kind = "send_keys", keys = "/" }"#;
+        assert_eq!(problem(waited), None);
+        assert!(runs(waited));
+        // The default timeout applies when none is given.
+        assert!(matches!(
+            pack(waited).actions[0].steps[1],
+            ActionStep::WaitForWindow { timeout_ms: 3000, .. }
+        ));
+
+        // A focus step that names nothing would mean "whatever is on top".
+        let nameless = r#"{ kind = "focus_app" }, { kind = "send_keys", keys = "k" }"#;
+        let why = problem(nameless).expect("a problem");
+        assert!(why.contains("step 1 names no app"), "{why}");
+        assert!(!runs(nameless));
+        assert!(problem(r#"{ kind = "wait_for_window", timeout_ms = 100 }"#).is_some());
+        // A blank entry names nothing: every title contains "".
+        assert!(problem(r#"{ kind = "focus_app", window_title_contains = [""] }"#).is_some());
+        let blank_wait = r#"{ kind = "open_url", template = "https://example.com/" }, { kind = "wait_for_window", processes = [" "], window_title_contains = [""] }, { kind = "send_keys", keys = "/" }"#;
+        assert!(problem(blank_wait).expect("a problem").contains("names no app"));
+        assert!(!runs(blank_wait));
+
+        // Selection editing happens in the app you are in; the daemon never runs the
+        // other steps of such an action, so it cannot be aimed at another app.
+        let cross_app_edit = r#"{ kind = "focus_app", processes = ["notepad.exe"] }, { kind = "read_selection" }, { kind = "llm_transform", system_prompt = "Shorten." }"#;
+        let why = problem(cross_app_edit).expect("a problem");
+        assert!(why.contains("cannot be combined"), "{why}");
+        assert!(!runs(cross_app_edit));
+
+        // A command that waits for another app is whole-utterance too, like one that
+        // switches to it.
+        let reg = PluginRegistry::from_specs(vec![pack(waited)]);
+        assert!(reg.match_command("do the thing", &vscode_ctx()).is_some());
+        assert!(reg.match_command("do the thing tomorrow", &vscode_ctx()).is_none());
+        assert!(reg.match_intent("do the thing tomorrow", &vscode_ctx()).is_none());
+
+        // By title alone is a name.
+        assert_eq!(
+            problem(r#"{ kind = "focus_app", window_title_contains = ["Meeting"] }"#),
+            None
+        );
+    }
+
+    #[test]
+    fn the_built_in_meeting_commands_run_from_any_app() {
+        let reg = default_registry();
+        for ctx in [vscode_ctx(), yt_ctx(false), yt_ctx(true)] {
+            let plan = reg
+                .match_intent("Mute Teams.", &ctx)
+                .expect("mute teams on the dictation key");
+            assert_eq!(plan.method_name(), "plugin:zz-meetings:teams_mute");
+            assert_eq!(
+                plan.steps.first(),
+                Some(&ActionStep::FocusApp {
+                    processes: vec!["ms-teams.exe".into(), "Teams.exe".into()],
+                    window_title_contains: vec![],
+                })
+            );
+            // It sends nothing to the app it was spoken in, and comes back afterwards.
+            assert!(!plan.needs_start_app_at_entry());
+            assert!(plan.restores_focus());
+            assert_eq!(plan.step_target(2), StepTarget::Named(0));
+            assert_eq!(plan.text_to_recover(0), None);
+        }
+        // A sentence that only starts with a trigger is not the command, on either key:
+        // these act in an app the user is not looking at.
+        for said in [
+            "Teams video call moved to Friday",
+            "Mute Teams notifications for me",
+            "Teams camera is broken again",
+            "Zoom video quality was poor today",
+            "Mute zoom when the dog barks",
+        ] {
+            for ctx in [vscode_ctx(), yt_ctx(false)] {
+                assert!(reg.match_intent(said, &ctx).is_none(), "{said:?}");
+                assert!(
+                    reg.match_command(said, &ctx)
+                        .is_none_or(|p| p.plugin_id != "zz-meetings"),
+                    "{said:?}"
+                );
+            }
+        }
+        // Every action of the pack switches apps, so the rule covers all of them.
+        let pack = reg
+            .plugins()
+            .iter()
+            .find(|p| p.id == "zz-meetings")
+            .expect("the meetings pack");
+        assert!(pack.actions.iter().all(|a| !a.require_payload
+            && matches!(a.steps.first(), Some(ActionStep::FocusApp { .. }))));
+
+        let zoom = reg
+            .match_command("zoom mute", &vscode_ctx())
+            .expect("zoom mute");
+        assert_eq!(zoom.method_name(), "plugin:zz-meetings:zoom_mute");
+        // YouTube's own one-word "mute" is untouched.
+        let yt = reg.match_command("mute", &yt_ctx(false)).expect("mute");
+        assert_eq!(yt.plugin_id, "youtube");
     }
 
     #[test]
@@ -2474,6 +2817,7 @@ steps = [{ kind = "paste_template", template = "{{n}}" }]
         // The built-in packs have no such mistakes.
         for plugin in default_registry().plugins() {
             assert_eq!(trigger_problems(plugin), Vec::<String>::new());
+            assert_eq!(step_problems(plugin), Vec::<String>::new());
         }
     }
 

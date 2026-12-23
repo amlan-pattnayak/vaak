@@ -637,12 +637,19 @@ fn send_x11_key_xtest(keycodes: &[u8]) -> bool {
 /// read now (a compositor that does not report it): with nothing to compare, the command
 /// runs as it always has there.
 pub fn target_app_in_front(ctx: &TargetContext) -> bool {
-    if ctx.hwnd == 0 {
+    app_in_front(ctx.hwnd, ctx.pid)
+}
+
+/// The lenient check behind [`target_app_in_front`]: passes if either side is not known.
+/// Only for the app a command was spoken in; a window the command named itself is checked
+/// with `context::known_app_in_front`, where "cannot tell" is a no.
+fn app_in_front(hwnd: isize, pid: u32) -> bool {
+    if hwnd == 0 {
         return true;
     }
     match crate::context::query_active_window() {
         Some(front) if front.handle != 0 => {
-            vaak_core::ports::same_target_app(ctx.hwnd, ctx.pid, front.handle, front.pid)
+            vaak_core::ports::same_target_app(hwnd, pid, front.handle, front.pid)
         }
         _ => true,
     }

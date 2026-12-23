@@ -141,6 +141,15 @@ vaak ships with **8 declarative TOML plugin packs** in `%APPDATA%\vaak\plugins\`
 - `"mute audio"` / `"unmute audio"`: Toggles system audio mute.
 - `"insert todo <text>"` / `"add todo <text>"`: Pastes `TODO(YYYY-MM-DD): <text>` right inside your editor.
 
+### Meetings, from any app (`zz-meetings.toml`)
+Say these while you are in any app. vaak switches to the meeting window, presses the app's own shortcut, and brings you back to where you were.
+- `"mute teams"` / `"unmute teams"`: Microsoft Teams mute (`Ctrl+Shift+M`).
+- `"teams camera"`: Microsoft Teams camera on or off (`Ctrl+Shift+O`).
+- `"mute zoom"` / `"unmute zoom"`: Zoom mute (`Alt+A`).
+- `"zoom camera"`: Zoom camera on or off (`Alt+V`).
+
+The app must already be open; vaak never starts it. If it is not open the pill says *"App isn't open — command stopped"*. The shortcuts are the apps' defaults: if you changed them in Teams or Zoom, change them in the pack file to match. Not available on Linux under Wayland, which does not let one program bring another's window forward.
+
 ### YouTube (`youtube.toml`)
 - `"search <query>"` / `"search for <query>"` / `"find <query>"`: Focuses YouTube search and searches.
 - `"pause"` / `"play"` / `"resume"` / `"pause video"` / `"play video"`: Toggles playback (`k`).
@@ -207,6 +216,42 @@ steps = [
 - Not understood as numbers: decimals (*"1.5"*), digit-by-digit readings (*"two four zero"*) and ordinals (*"third"*).
 - A mistake in a slot (an unknown type, a name used twice, a step that uses `{{n}}` when the trigger has no `n`) leaves out that one trigger; the rest of the pack still works. The daemon log names the trigger and the reason.
 - **Packs you already have are never overwritten**, so the new *"go to line"* command is not added to an existing `vscode.toml`. Copy the block above into it, or delete the file and restart vaak to get the current one.
+
+### Commands for another app (`focus_app`, `wait_for_window`, `restore_focus`)
+
+A command normally acts on the app you are in. Three steps let it act on a different one:
+
+```toml
+[[actions]]
+id = "teams_mute"
+label = "Teams: Mute / Unmute"
+triggers = ["mute teams"]
+safety = "read_only"
+allow_in_editable = true
+require_payload = false
+steps = [
+  { kind = "focus_app", processes = ["ms-teams.exe"] },
+  { kind = "wait_ms", ms = 150 },
+  { kind = "send_keys", keys = "Ctrl+Shift+M" },
+  { kind = "wait_ms", ms = 150 },
+  { kind = "restore_focus" },
+]
+```
+
+| Step | What it does |
+|---|---|
+| `focus_app` | Brings an open window of the named app to the front. Name the app with `processes`, `window_title_contains`, or both, as in a pack's `[match]`. Of several matching windows it takes the one nearest the front (the daemon log lists all that matched). A window on another virtual desktop does not count as open. It never starts an app. |
+| `wait_for_window` | Waits until a window of the named app is in front. `timeout_ms` defaults to 3000 and is capped at 5000. It passes at once if such a window is already in front, so it shows the app is in front, not that a new page has loaded: add `window_title_contains` for the page you expect. |
+| `restore_focus` | Brings back the window you were in when the command started. |
+
+- **Keys and pastes after `focus_app` go to that app only.** vaak checks before each one, and stops if a different app is in front.
+- **A command with `restore_focus` brings you back even when it stops early**, unless you have moved to another window yourself in the meantime; then it leaves you there.
+- **Pastes use the right shortcut for the app they go to** (`Ctrl+Shift+V` in a terminal), not the one for the app you spoke in.
+- **These steps cannot be combined with selection editing** (`read_selection`, `llm_transform`), which always works on the app you are in. Such an action is left out.
+- **The whole sentence must be the command.** *"Mute teams"* runs it; *"mute teams notifications for me"* is typed as dictation. A command that switches to another app, or waits for one, acts where you are not looking, so it never runs on a sentence that only starts with its trigger.
+- **After `open_url`, a command may send keys or paste only once a `wait_for_window` step has named the browser.** Opening a page does not prove the browser came forward. A pack that types straight after `open_url` is left out, and the daemon log says why.
+- If the app is not open, or the window does not arrive in time, the pill says *"App isn't open — command stopped"*. If the system will not switch windows, it says *"Couldn't switch windows — command stopped"*.
+- Put a command like this in a pack with an empty `[match]`, so it is available from every app.
 
 ---
 

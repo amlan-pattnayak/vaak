@@ -127,6 +127,12 @@ pub struct PluginSpec {
     pub label: String,
     #[serde(default = "default_true")]
     pub enabled: bool,
+    /// Where this pack's commands come in the "what can I say" list: lower numbers first.
+    /// Unset means [`list_order`]'s default. It never affects which command an utterance
+    /// runs; that is decided by trigger length and then pack order (see `match_pass`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    // Before `matcher`: TOML wants plain values ahead of tables when a pack is saved.
+    pub order: Option<i32>,
     #[serde(default, rename = "match")]
     pub matcher: PluginMatch,
     #[serde(default)]
@@ -135,6 +141,25 @@ pub struct PluginSpec {
     /// not `<id>.toml`. Never read from or written to TOML; `None` for a brand-new pack.
     #[serde(skip)]
     pub source_path: Option<PathBuf>,
+}
+
+/// Where a pack with no `order` of its own comes in the list.
+pub const DEFAULT_LIST_ORDER: i32 = 50;
+
+/// A pack's place in the "what can I say" list: its `order`, or a default.
+///
+/// The built-in packs for every app have their defaults here and not in their files, because
+/// a pack file already on disk is never rewritten: an `order` added to the shipped files
+/// would reach new installs only. The launcher (web searches, media, snippets) leads, since
+/// it works in the most places; meetings follow; selection editing comes last, since it
+/// only does something with text selected. Everything else sits between, in pack order.
+fn list_order(spec: &PluginSpec) -> i32 {
+    spec.order.unwrap_or(match spec.id.as_str() {
+        "zz-global" => 10,
+        "zz-meetings" => 20,
+        "zz-edit" => 90,
+        _ => DEFAULT_LIST_ORDER,
+    })
 }
 
 /// Concrete, OS-agnostic execution plan emitted by `PluginRegistry::match_intent`.
@@ -664,11 +689,12 @@ impl PluginRegistry {
     ///
     /// Two actions with the same spoken form show once, as the first in pack order, which is
     /// the one the matcher runs (equal triggers keep pack order).
+    ///
+    /// Each group is in the packs' list order ([`list_order`]), which changes what is shown
+    /// first and nothing about what runs.
     pub fn commands_for(&self, ctx: &TargetContext, app: &str) -> CommandList {
-        let mut list = CommandList {
-            app: app.to_string(),
-            ..CommandList::default()
-        };
+        let mut here: Vec<(i32, SpokenCommand)> = Vec::new();
+        let mut anywhere: Vec<(i32, SpokenCommand)> = Vec::new();
         let mut seen: Vec<String> = Vec::new();
         for (plugin, action) in self.eligible_actions(ctx) {
             let Some(parts) = action
@@ -708,12 +734,21 @@ impl PluginRegistry {
                 &plugin.matcher.window_title_contains,
             );
             if for_every_app {
-                list.anywhere.push(command);
+                anywhere.push((list_order(plugin), command));
             } else {
-                list.here.push(command);
+                here.push((list_order(plugin), command));
             }
         }
-        list
+        // Duplicates were dropped above in the matcher's order, so the row kept is the
+        // command that runs. Only then is the list put in display order; the sort is
+        // stable, so packs of equal order stay in pack order, and actions in theirs.
+        here.sort_by_key(|(order, _)| *order);
+        anywhere.sort_by_key(|(order, _)| *order);
+        CommandList {
+            app: app.to_string(),
+            here: here.into_iter().map(|(_, c)| c).collect(),
+            anywhere: anywhere.into_iter().map(|(_, c)| c).collect(),
+        }
     }
 
     fn match_pass(
@@ -3381,5 +3416,88 @@ steps = [{ kind = "send_keys", keys = "F5" }]
             reg.match_command("note buy milk", &vscode_ctx()).map(|p| p.action_label),
             Some("Note".to_string())
         );
+    }
+
+    #[test]
+    fn the_anywhere_group_leads_with_what_works_in_most_places() {
+        let reg = default_registry();
+        let anywhere = said(&reg.commands_for(&notepad_ctx(false), "Notepad").anywhere);
+        let at = |c: &str| {
+            anywhere
+                .iter()
+                .position(|a| a == c)
+                .unwrap_or_else(|| panic!("{c:?} not in {anywhere:?}"))
+        };
+        // The launcher first, in its own order; then meetings; selection editing last.
+        assert_eq!(anywhere[0], "youtube <text>");
+        assert_eq!(anywhere[1], "google <text>");
+        assert!(at("insert todo <text>") < at("mute teams"));
+        assert!(at("zoom camera") < at("rewrite this"));
+        assert_eq!(anywhere.last().map(String::as_str), Some("explain this"));
+        // So the short list's example is not a command that needs a selection. (With the
+        // editor focused the searches do not run, so the launcher's first is the snippet.)
+        let vscode = reg.commands_for(&vscode_ctx(), "VS Code").short();
+        assert_eq!(
+            vscode.example.as_ref().map(SpokenCommand::spoken).as_deref(),
+            Some("insert todo <text>")
+        );
+    }
+
+    #[test]
+    fn a_pack_can_choose_its_place_in_the_list_without_changing_what_runs() {
+        let pack = |id: &str, order: &str, label: &str| -> PluginSpec {
+            toml::from_str(&format!(
+                r#"
+id = "{id}"
+label = "{label}"
+{order}
+
+[[actions]]
+id = "a"
+label = "{label}"
+triggers = ["shared", "{id} only"]
+allow_in_editable = true
+require_payload = false
+steps = [{{ kind = "send_keys", keys = "F5" }}]
+"#
+            ))
+            .expect("valid pack")
+        };
+        // "b" asks to be listed first; "a" and "c" say nothing.
+        let reg = PluginRegistry::from_specs(vec![
+            pack("a", "", "A"),
+            pack("b", "order = 1", "B"),
+            pack("c", "", "C"),
+        ]);
+        let ctx = notepad_ctx(false);
+        let list = reg.commands_for(&ctx, "Notepad");
+        // All three say "shared"; "a" is first in pack order, so it is the one that runs
+        // and the one row shown. An action is listed once, by its first trigger, so "b" and
+        // "c" do not appear under their second.
+        assert_eq!(said(&list.anywhere), ["shared"]);
+        assert_eq!(list.anywhere[0].does, "A");
+        assert_eq!(
+            reg.match_command("shared", &ctx).map(|p| p.plugin_id),
+            Some("a".to_string())
+        );
+
+        // With distinct commands, the order shows: "b" leads, then pack order.
+        let distinct = |id: &str, order: &str| -> PluginSpec {
+            let mut spec = pack(id, order, id);
+            spec.actions[0].triggers.remove(0);
+            spec
+        };
+        let reg = PluginRegistry::from_specs(vec![
+            distinct("a", ""),
+            distinct("b", "order = 1"),
+            distinct("c", "order = 50"),
+        ]);
+        assert_eq!(
+            said(&reg.commands_for(&ctx, "Notepad").anywhere),
+            ["b only", "a only", "c only"]
+        );
+        // Saving a pack that states no order does not write one.
+        let saved = toml::to_string(&distinct("a", "")).expect("serialises");
+        assert!(!saved.contains("order"), "{saved}");
     }
 }

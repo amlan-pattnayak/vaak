@@ -318,6 +318,9 @@ something Rune can draw.
   - **The full list**, after "more", is two columns of 13 lines, 560 px wide: the app's commands, then
     "Anywhere". It does not scroll, because the pill's window takes no input; a list too long for it ends in
     "and N more, listed in Settings".
+  - **Order:** in "Anywhere", the launcher (web searches, media, snippets) leads, then meetings, and selection
+    editing comes last, because it only does something with text selected (owner's decision, 2026-12-24). So the
+    example on the short list's last line is never a command that needs a selection. A pack may set `order`.
   - **Every row is a command that runs.** The list comes from the matcher's own pass, so a command that is
     switched off, broken, or blocked while a text field is focused is not shown.
   - **Type:** what to say is key text, so IBM Plex Mono; descriptions and the last line are Inter. Colours are

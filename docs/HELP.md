@@ -142,6 +142,8 @@ How to read a row: plain words are said as written; a grey word in angle bracket
 
 The list only shows commands that would run right now. A pack you have switched off is not listed, and neither is a command that stands down while your cursor is in a text box (see **Focus safety** above). With the cursor in VS Code's editor, for example, the web searches are not listed, because they do not run there.
 
+**The order of the list.** The commands that work in every app are listed with the launcher first (web searches, media keys, snippets), then meetings, then the selection-editing commands, which only do something with text selected. To move a pack of your own, add `order = <number>` near the top of its file, above `[match]`: lower numbers come first, and a pack with no `order` counts as 50 (the launcher is 10, meetings 20, selection editing 90). The order changes only what the list shows first. It never changes which command your words run.
+
 *"more"* is a command only while the list is showing. At any other time it is an ordinary word.
 
 If the list does not appear, vaak heard something in that first half second (a noisy room is enough). The daemon log has a line starting `[LIST]` for every hold of the command key, with the level it heard.

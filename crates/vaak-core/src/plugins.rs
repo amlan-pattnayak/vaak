@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
+use crate::command_list::{CommandList, SpokenCommand, SpokenPart};
 use crate::ports::{TargetContext, TargetKind};
 
 /// True unless the focused window is known to be an ordinary (non-terminal) app.
@@ -617,18 +618,17 @@ impl PluginRegistry {
             && self.match_command(trimmed, ctx).is_some()
     }
 
-    fn match_pass(
-        &self,
-        trimmed: &str,
+    /// Every action that may run in this window, with its pack, in pack order: from enabled
+    /// packs that match the window, less the actions the guards rule out.
+    ///
+    /// Matching and the "what can I say" list both start here, so the list cannot offer a
+    /// command the matcher would refuse for the window.
+    fn eligible_actions<'a>(
+        &'a self,
         ctx: &TargetContext,
-        allow_alias: bool,
-        explicit_command: bool,
-    ) -> Option<ExecutionPlan> {
+    ) -> Vec<(&'a PluginSpec, &'a PluginAction)> {
         let terminal = may_be_terminal(ctx);
-
-        // Every eligible (pack, action, trigger) for this window, from every pack that
-        // matches it.
-        let mut candidates: Vec<(&PluginSpec, &PluginAction, Vec<TriggerPart>)> = Vec::new();
+        let mut eligible = Vec::new();
         for plugin in &self.plugins {
             if !plugin.enabled || !context_matches(&plugin.matcher, ctx) {
                 continue;
@@ -649,25 +649,102 @@ impl PluginRegistry {
                 {
                     continue;
                 }
-                for trigger in action
-                    .triggers
-                    .iter()
-                    .map(String::as_str)
-                    .filter(|t| !t.trim().is_empty())
-                {
-                    // A trigger whose slots are malformed never matches; `load_dir` reports it.
-                    let Ok(parts) = parse_trigger(trigger) else {
-                        continue;
-                    };
-                    // One-word triggers are for the command key only (see `match_intent`).
-                    // Words are counted the way triggers are matched, so "pause-video" is
-                    // two words and "pause !" is one. Slots are not words: "tab {n:number}"
-                    // is a one-word trigger.
-                    if !explicit_command && literal_words(&parts) < 2 {
-                        continue;
-                    }
-                    candidates.push((plugin, action, parts));
+                eligible.push((plugin, action));
+            }
+        }
+        eligible
+    }
+
+    /// The commands the command key would run in this window, for the "what can I say" list:
+    /// one line per action, split into the app's own and those that work anywhere.
+    ///
+    /// Each action is shown by its first trigger that can run: a trigger with a slot mistake,
+    /// or one that lacks a slot the steps use, never matches and so is passed over. An action
+    /// with no such trigger is left out. `app` is the name to head the app's group with.
+    ///
+    /// Two actions with the same spoken form show once, as the first in pack order, which is
+    /// the one the matcher runs (equal triggers keep pack order).
+    pub fn commands_for(&self, ctx: &TargetContext, app: &str) -> CommandList {
+        let mut list = CommandList {
+            app: app.to_string(),
+            ..CommandList::default()
+        };
+        let mut seen: Vec<String> = Vec::new();
+        for (plugin, action) in self.eligible_actions(ctx) {
+            let Some(parts) = action
+                .triggers
+                .iter()
+                .filter(|t| !t.trim().is_empty())
+                .filter_map(|t| parse_trigger(t).ok())
+                .find(|parts| !parts.is_empty() && supplies_every_slot(action, parts))
+            else {
+                continue;
+            };
+            let mut spoken: Vec<SpokenPart> = parts
+                .iter()
+                .map(|p| match p {
+                    TriggerPart::Word(w) => SpokenPart::Word(w.clone()),
+                    TriggerPart::Slot(slot) => SpokenPart::Value(match &slot.kind {
+                        SlotKind::Number { .. } => "number".to_string(),
+                        SlotKind::Choice(options) => options.join("|"),
+                    }),
+                })
+                .collect();
+            if action.require_payload {
+                spoken.push(SpokenPart::Value("text".to_string()));
+            }
+            let command = SpokenCommand {
+                parts: spoken,
+                does: action.label.clone(),
+            };
+            let key = command.spoken();
+            if seen.contains(&key) {
+                continue;
+            }
+            seen.push(key);
+            // Blank entries ask nothing (see `ports::window_matches`), so they name no app.
+            let for_every_app = !crate::ports::names_an_app(
+                &plugin.matcher.processes,
+                &plugin.matcher.window_title_contains,
+            );
+            if for_every_app {
+                list.anywhere.push(command);
+            } else {
+                list.here.push(command);
+            }
+        }
+        list
+    }
+
+    fn match_pass(
+        &self,
+        trimmed: &str,
+        ctx: &TargetContext,
+        allow_alias: bool,
+        explicit_command: bool,
+    ) -> Option<ExecutionPlan> {
+        // Every eligible (pack, action, trigger) for this window, from every pack that
+        // matches it.
+        let mut candidates: Vec<(&PluginSpec, &PluginAction, Vec<TriggerPart>)> = Vec::new();
+        for (plugin, action) in self.eligible_actions(ctx) {
+            for trigger in action
+                .triggers
+                .iter()
+                .map(String::as_str)
+                .filter(|t| !t.trim().is_empty())
+            {
+                // A trigger whose slots are malformed never matches; `load_dir` reports it.
+                let Ok(parts) = parse_trigger(trigger) else {
+                    continue;
+                };
+                // One-word triggers are for the command key only (see `match_intent`).
+                // Words are counted the way triggers are matched, so "pause-video" is
+                // two words and "pause !" is one. Slots are not words: "tab {n:number}"
+                // is a one-word trigger.
+                if !explicit_command && literal_words(&parts) < 2 {
+                    continue;
                 }
+                candidates.push((plugin, action, parts));
             }
         }
 
@@ -1095,6 +1172,22 @@ fn trigger_problems(spec: &PluginSpec) -> Vec<String> {
         }
     }
     problems
+}
+
+/// True if a trigger (already parsed) gives the action's steps every slot they use: the
+/// condition [`trigger_problems`] reports the lack of, asked before anything is said.
+fn supplies_every_slot(action: &PluginAction, parts: &[TriggerPart]) -> bool {
+    if !action_uses_slots(action) {
+        return true;
+    }
+    let supplied = slot_names(parts);
+    action
+        .steps
+        .iter()
+        .filter_map(step_template)
+        .flat_map(placeholder_names)
+        .filter(|n| !RESERVED_SLOT_NAMES.contains(n))
+        .all(|n| supplied.contains(&n))
 }
 
 /// True if the action uses slots and `steps` (already resolved for one trigger) still hold a
@@ -3091,5 +3184,202 @@ steps = [{ kind = "paste_payload" }]
             .expect("should match search");
         assert_eq!(search.action_id, "search");
         assert_eq!(search.payload, "retry logic");
+    }
+
+    fn said(commands: &[SpokenCommand]) -> Vec<String> {
+        commands.iter().map(SpokenCommand::spoken).collect()
+    }
+
+    /// A listed command, said with a value in each place that takes one.
+    fn sample_utterance(command: &SpokenCommand) -> String {
+        command
+            .parts
+            .iter()
+            .map(|p| match p {
+                SpokenPart::Word(w) => w.clone(),
+                SpokenPart::Value(v) if v == "number" => "12".to_string(),
+                SpokenPart::Value(v) if v == "text" => "notes".to_string(),
+                SpokenPart::Value(v) => v.split('|').next().unwrap_or_default().to_string(),
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    #[test]
+    fn the_list_names_the_apps_commands_and_the_ones_for_every_app() {
+        let reg = default_registry();
+        let list = reg.commands_for(&vscode_ctx(), "VS Code");
+        assert_eq!(list.app, "VS Code");
+        assert_eq!(
+            said(&list.here),
+            [
+                "open file <text>",
+                "run command <text>",
+                "search workspace <text>",
+                "go to line <number>",
+            ]
+        );
+        assert_eq!(list.here[3].does, "Go to Line");
+        let anywhere = said(&list.anywhere);
+        assert!(anywhere.contains(&"rewrite this".to_string()), "{anywhere:?}");
+        assert!(anywhere.contains(&"mute teams".to_string()), "{anywhere:?}");
+        // The editor has focus, and the web searches do not run in a text field. A list
+        // that offered them would be offering commands that do nothing.
+        assert!(!anywhere.iter().any(|c| c.starts_with("google")), "{anywhere:?}");
+        assert!(reg.match_command("google rust lifetimes", &vscode_ctx()).is_none());
+    }
+
+    #[test]
+    fn every_listed_command_runs_when_said() {
+        let reg = default_registry();
+        let windows = [
+            vscode_ctx(),
+            yt_ctx(false),
+            yt_ctx(true),
+            terminal_ctx(),
+            notepad_ctx(false),
+            notepad_ctx(true),
+            app_ctx("chrome.exe", "Inbox - Gmail - Google Chrome"),
+            app_ctx("chrome.exe", "vaak - GitHub - Google Chrome"),
+            app_ctx("Spotify.exe", "Spotify"),
+        ];
+        for ctx in &windows {
+            let list = reg.commands_for(ctx, "App");
+            assert!(!list.is_empty(), "nothing listed for {:?}", ctx.window_title);
+            for command in list.here.iter().chain(&list.anywhere) {
+                let utterance = sample_utterance(command);
+                let plan = reg.match_command(&utterance, ctx).unwrap_or_else(|| {
+                    panic!("{utterance:?} is listed for {:?} but runs nothing", ctx.window_title)
+                });
+                assert_eq!(
+                    plan.action_label, command.does,
+                    "{utterance:?} in {:?}",
+                    ctx.window_title
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_list_follows_the_window_like_the_matcher_does() {
+        let reg = default_registry();
+
+        // YouTube with the page focused: its six commands, and everything global.
+        let youtube = reg.commands_for(&yt_ctx(false), "YouTube");
+        assert_eq!(
+            said(&youtube.here),
+            ["search <text>", "pause", "mute", "fullscreen", "captions", "theater"]
+        );
+        assert!(said(&youtube.anywhere).contains(&"google <text>".to_string()));
+
+        // With its search box focused, the page shortcuts would type letters: none listed.
+        assert!(reg.commands_for(&yt_ctx(true), "YouTube").here.is_empty());
+
+        // A terminal: no app pack, and no selection commands (the copy there is Ctrl+C).
+        let terminal = reg.commands_for(&terminal_ctx(), "Terminal");
+        assert!(terminal.here.is_empty());
+        let anywhere = said(&terminal.anywhere);
+        assert!(anywhere.contains(&"google <text>".to_string()), "{anywhere:?}");
+        assert!(!anywhere.contains(&"rewrite this".to_string()), "{anywhere:?}");
+
+        // A switched-off pack is not listed.
+        let mut specs = reg.plugins().to_vec();
+        for spec in &mut specs {
+            if spec.id == "vscode" {
+                spec.enabled = false;
+            }
+        }
+        let off = PluginRegistry::from_specs(specs);
+        assert!(off.commands_for(&vscode_ctx(), "VS Code").here.is_empty());
+    }
+
+    #[test]
+    fn the_list_shows_a_trigger_that_runs_and_each_spoken_form_once() {
+        let app: PluginSpec = toml::from_str(
+            r#"
+id = "a-app"
+label = "App"
+
+[match]
+processes = ["Code.exe"]
+
+[[actions]]
+id = "jump"
+label = "Jump"
+triggers = ["jump {n:number", "hop", "line {n:number}"]
+allow_in_editable = true
+require_payload = false
+steps = [{ kind = "send_keys", keys = "Ctrl+{{n}}" }]
+
+[[actions]]
+id = "broken"
+label = "Broken"
+triggers = ["broken"]
+allow_in_editable = true
+require_payload = false
+steps = [{ kind = "open_url", template = "https://example.com/" }, { kind = "send_keys", keys = "/" }]
+
+[[actions]]
+id = "scroll"
+label = "Scroll"
+triggers = ["scroll {way:up|down}"]
+allow_in_editable = true
+require_payload = false
+steps = [{ kind = "send_keys", keys = "{{way}}" }]
+
+[[actions]]
+id = "note"
+label = "Note"
+triggers = ["note"]
+allow_in_editable = true
+steps = [{ kind = "paste_payload" }]
+"#,
+        )
+        .expect("valid pack");
+        let global: PluginSpec = toml::from_str(
+            r#"
+id = "zz-all"
+label = "All"
+
+[match]
+processes = [""]
+
+[[actions]]
+id = "note"
+label = "Global note"
+triggers = ["note"]
+allow_in_editable = true
+steps = [{ kind = "paste_payload" }]
+
+[[actions]]
+id = "stamp"
+label = "Stamp"
+triggers = ["  ", "stamp"]
+allow_in_editable = true
+require_payload = false
+steps = [{ kind = "send_keys", keys = "F5" }]
+"#,
+        )
+        .expect("valid pack");
+        let reg = PluginRegistry::from_specs(vec![app, global]);
+        let list = reg.commands_for(&vscode_ctx(), "App");
+
+        // "jump {n:number" is malformed and "hop" has no slot for `{{n}}`: neither runs, so
+        // the action is shown by "line". "broken" types after opening a page, which has no
+        // known recipient, so it is not shown at all.
+        assert_eq!(
+            said(&list.here),
+            ["line <number>", "scroll <up|down>", "note <text>"]
+        );
+        assert!(reg.match_command("hop", &vscode_ctx()).is_none());
+        assert!(reg.match_command("broken", &vscode_ctx()).is_none());
+
+        // The global "note" is said the same way; the app's runs, so only that one shows.
+        // A pack whose matcher is only blank entries is for every app.
+        assert_eq!(said(&list.anywhere), ["stamp"]);
+        assert_eq!(
+            reg.match_command("note buy milk", &vscode_ctx()).map(|p| p.action_label),
+            Some("Note".to_string())
+        );
     }
 }

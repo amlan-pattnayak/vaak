@@ -452,6 +452,114 @@ fn hide_hud_after(hud: &std::sync::Arc<dyn vaak_core::ports::HudOverlay>, ms: u6
     });
 }
 
+/// The "what can I say" list for the current hold of the command key. The daemon loop, the
+/// microphone callback and the timers that open and close the list all read and change it, so
+/// it sits behind a mutex. The lock is never held across an await.
+#[cfg(any(windows, target_os = "linux"))]
+#[derive(Default)]
+struct ListHold {
+    /// The hold the list may open for. `None` when the command key is not held.
+    hold_id: Option<u64>,
+    silence: vaak_core::command_list::SilentHold,
+    /// What this window can be told, worked out when the hold began.
+    list: Option<vaak_core::command_list::CommandList>,
+    /// The short list is on screen for this hold.
+    shown: bool,
+    /// The full list is on screen after "more". It stays through the next hold.
+    pinned: bool,
+    /// Counts pins, so a close timer closes only the pin that set it.
+    pin_id: u64,
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+type SharedListHold = std::sync::Arc<std::sync::Mutex<ListHold>>;
+
+/// How long the full list stays up waiting for a command before it closes by itself.
+#[cfg(any(windows, target_os = "linux"))]
+const PINNED_LIST_MS: u64 = 20_000;
+
+#[cfg(any(windows, target_os = "linux"))]
+fn lock_list(state: &SharedListHold) -> std::sync::MutexGuard<'_, ListHold> {
+    state.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Shows the short list once the command key has been held in silence for
+/// `SilentHold::OPEN_AFTER_MS`. It does nothing if the key was let go, if another hold has
+/// begun, if anything was said, or if the full list is already up.
+#[cfg(any(windows, target_os = "linux"))]
+fn open_list_after_silence(
+    hud: &std::sync::Arc<dyn vaak_core::ports::HudOverlay>,
+    state: &SharedListHold,
+    hold_id: u64,
+) {
+    use vaak_core::command_list::{CommandPanel, SilentHold};
+    let hud = std::sync::Arc::clone(hud);
+    let state = std::sync::Arc::clone(state);
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(SilentHold::OPEN_AFTER_MS)).await;
+        let mut st = lock_list(&state);
+        if st.hold_id != Some(hold_id) || st.pinned || st.silence.heard_speech() {
+            return;
+        }
+        let Some(list) = st.list.clone().filter(|l| !l.is_empty()) else {
+            return;
+        };
+        // `false` from a pill that cannot draw the list: then nothing is "shown", and "more"
+        // stays an ordinary word.
+        st.shown = hud.set_command_panel(Some(CommandPanel { list, full: false }));
+    });
+}
+
+/// Closes the full list after `PINNED_LIST_MS` if no command came. A hold in progress is left
+/// alone: its release closes the list.
+#[cfg(any(windows, target_os = "linux"))]
+fn close_pinned_list_later(
+    hud: &std::sync::Arc<dyn vaak_core::ports::HudOverlay>,
+    state: &SharedListHold,
+    pin_id: u64,
+) {
+    let hud = std::sync::Arc::clone(hud);
+    let state = std::sync::Arc::clone(state);
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(PINNED_LIST_MS)).await;
+        let mut st = lock_list(&state);
+        if st.pinned && st.pin_id == pin_id && st.hold_id.is_none() {
+            st.pinned = false;
+            hud.set_command_panel(None);
+        }
+    });
+}
+
+/// Closes the list when the handling of a released key ends, however it ends (there are many
+/// early exits between the release and the command running). `keep` leaves it up, for "more".
+#[cfg(any(windows, target_os = "linux"))]
+struct ListGuard {
+    hud: std::sync::Arc<dyn vaak_core::ports::HudOverlay>,
+    state: SharedListHold,
+    up: bool,
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+impl ListGuard {
+    fn close(&mut self) {
+        if std::mem::take(&mut self.up) {
+            lock_list(&self.state).pinned = false;
+            self.hud.set_command_panel(None);
+        }
+    }
+
+    fn keep(&mut self) {
+        self.up = false;
+    }
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+impl Drop for ListGuard {
+    fn drop(&mut self) {
+        self.close();
+    }
+}
+
 /// Silence after speech that ends a Dictionary voice sample: `audio.vad_min_silence_ms`, kept
 /// within 250–3000 ms (a note is logged when the configured value is outside). "Test sentence"
 /// waits 150 ms longer. Called at the start of each recording, so a config reload applies to
@@ -837,6 +945,9 @@ async fn run_daemon(
     let mut active_structured = false;
     let mut active_intent = RecordIntent::Dictate;
     let mut is_recording = false;
+    // The "what can I say" list, and a count of command-key holds for its timers.
+    let list_hold: SharedListHold = Arc::new(std::sync::Mutex::new(ListHold::default()));
+    let mut hold_seq: u64 = 0;
     let mut sidecars_sleeping = false;
     let mut rec_started = Instant::now();
     let mut last_activity = Instant::now();
@@ -1585,6 +1696,18 @@ async fn run_daemon(
                         }
                         // Pending pill hides from earlier recordings no longer apply.
                         note_recording_started();
+                        // Nor does a list timer from an earlier hold. The dictation key also
+                        // closes a list left up by "more": it was waiting for a command.
+                        {
+                            let mut st = lock_list(&list_hold);
+                            st.hold_id = None;
+                            st.shown = false;
+                            st.silence = Default::default();
+                            if intent != RecordIntent::Command && st.pinned {
+                                st.pinned = false;
+                                hud.set_command_panel(None);
+                            }
+                        }
                         last_activity = Instant::now();
                         active_ctx = ctx_detector.detect().unwrap_or_default();
                         if active_ctx.kind == vaak_core::ports::TargetKind::TerminalWsl
@@ -1644,8 +1767,15 @@ async fn run_daemon(
                         let badge_rms = badge.clone();
                         let mode_rms = mode_label.clone();
                         let last_draw = std::sync::Mutex::new(Instant::now());
+                        let list_rms = Arc::clone(&list_hold);
+                        let heard_from = Instant::now();
 
                         if let Err(e) = audio.start_recording(Box::new(move |rms| {
+                            // Every level counts towards "has anything been said". Never
+                            // wait on the lock here: this is the audio thread.
+                            if let Ok(mut st) = list_rms.try_lock() {
+                                st.silence.hear(heard_from.elapsed().as_millis() as u64, rms);
+                            }
                             if let Ok(mut last) = last_draw.try_lock() {
                                 if last.elapsed() >= Duration::from_millis(33) {
                                     *last = Instant::now();
@@ -1670,9 +1800,34 @@ async fn run_daemon(
                         if cfg.general.sounds {
                             sys::play_sound(sys::SoundCue::Start);
                         }
+                        // The command key held in silence shows what can be said here. The
+                        // list is worked out now, for the window the hold began in; a full
+                        // list already up from "more" is kept as it is.
+                        if intent == RecordIntent::Command {
+                            hold_seq += 1;
+                            {
+                                let mut st = lock_list(&list_hold);
+                                st.hold_id = Some(hold_seq);
+                                if !st.pinned {
+                                    let app = plugins
+                                        .matched_plugin(&active_ctx)
+                                        .map(|p| p.label.clone())
+                                        .unwrap_or_else(|| friendly_app_name(&active_ctx).0);
+                                    st.list = Some(plugins.commands_for(&active_ctx, &app));
+                                }
+                            }
+                            open_list_after_silence(&hud, &list_hold, hold_seq);
+                        }
                     }
                     HotkeyEvent::Cancel => {
                         if is_recording {
+                            {
+                                let mut st = lock_list(&list_hold);
+                                st.hold_id = None;
+                                st.shown = false;
+                                st.pinned = false;
+                            }
+                            hud.set_command_panel(None);
                             let _ = audio.stop_recording();
                             is_recording = false;
                             if cfg.general.sounds {
@@ -1691,6 +1846,30 @@ async fn run_daemon(
                         let hold_ms = rec_started.elapsed().as_millis() as u64;
                         let t_all = Instant::now();
 
+                        // The hold is over: its list timer no longer applies. If the list is
+                        // up, it closes when this release has been dealt with, unless the
+                        // word said was "more".
+                        let (list_was_up, heard_speech, hold_peak) = {
+                            let mut st = lock_list(&list_hold);
+                            let up = st.shown || st.pinned;
+                            st.hold_id = None;
+                            st.shown = false;
+                            (up, st.silence.heard_speech(), st.silence.peak)
+                        };
+                        let mut list_guard = ListGuard {
+                            hud: Arc::clone(&hud),
+                            state: Arc::clone(&list_hold),
+                            up: list_was_up,
+                        };
+                        if active_intent == RecordIntent::Command {
+                            // The speech level is a first guess; this line is how to check it.
+                            println!(
+                                "[LIST] hold {hold_ms}ms, loudest level {hold_peak:.4} (speech from {:.3}), list {}",
+                                vaak_core::command_list::SilentHold::SPEECH_RMS,
+                                if list_was_up { "shown" } else { "not shown" }
+                            );
+                        }
+
                         let raw_pcm = match audio.stop_recording() {
                             Ok(pcm) => {
                                 if cfg.general.sounds {
@@ -1704,6 +1883,15 @@ async fn run_daemon(
                                 continue;
                             }
                         };
+
+                        // The list was read and the key let go with nothing said. That is how
+                        // the list is closed, not a failed command: no speech engine (which
+                        // can make words out of room noise), no warning, nothing in History.
+                        if list_was_up && !heard_speech {
+                            println!("[LIST] closed without a command.");
+                            hud.set_state(HudState::Hidden);
+                            continue;
+                        }
 
                         let trimmed = trim_silence(&raw_pcm, TARGET_SAMPLE_RATE, 0.002);
                         if trimmed.len() < (TARGET_SAMPLE_RATE as usize / 6) {
@@ -1862,6 +2050,36 @@ async fn run_daemon(
                             hud.set_state(HudState::Hidden);
                             continue;
                         }
+
+                        // "more", said while the list is up, grows it into the full list. The
+                        // full list stays up without the key held, for the next command or
+                        // until it times out. At any other time "more" is an ordinary word.
+                        if is_command
+                            && list_was_up
+                            && vaak_core::command_list::asks_for_more(&tier0_text)
+                        {
+                            let pinned = {
+                                let mut st = lock_list(&list_hold);
+                                st.list.clone().map(|list| {
+                                    st.pinned = true;
+                                    st.pin_id += 1;
+                                    (list, st.pin_id)
+                                })
+                            };
+                            if let Some((list, pin_id)) = pinned {
+                                hud.set_command_panel(Some(
+                                    vaak_core::command_list::CommandPanel { list, full: true },
+                                ));
+                                list_guard.keep();
+                                close_pinned_list_later(&hud, &list_hold, pin_id);
+                                println!("[LIST] more: the full list is up.");
+                                hud.set_state(HudState::Hidden);
+                                continue;
+                            }
+                        }
+                        // Anything else said is a command, or not one: either way the list
+                        // has done its job.
+                        list_guard.close();
 
                         // Contextual plugin fast-path (runs at 0 ms right after Tier 0, before LLM).
                         let mut plugin_plan = if is_command {

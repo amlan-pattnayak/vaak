@@ -12,6 +12,9 @@ mod host {
         OverlayInput, OverlayOptions, OverlaySpec, RendererKind, ScreenEdge, Shadow, TextStyle,
         Tray, TrayEvent, TrayIcon, TrayItem, TraySpec, col, el, icon, row, text,
     };
+    use vaak_core::command_list::{
+        CommandPanel, FullLine, SpokenCommand, SpokenPart, FULL_COLUMN_LINES, MORE_WORD, SHORT_ROWS,
+    };
     use vaak_core::config::HudConfig;
     use vaak_core::ports::{HudOverlay, HudState};
 
@@ -425,6 +428,188 @@ mod host {
         col().w_full().h_full().center().child(content)
     }
 
+    // The "what can I say" list. It has a window of its own, so the pill's window and drawing
+    // are exactly as they were without it. The window is as large as the full list and fully
+    // transparent around the box; the box sits against the side nearest the pill.
+    //
+    // Sizes are fixed whatever the list holds, so the box never changes size as the app in
+    // front changes. Nothing scrolls: the window takes no input, like the pill's.
+    const LIST_PAD: f32 = 24.0; // room for the drop shadow
+    const LIST_GAP: f32 = 10.0; // between the pill and the box
+    const SHORT_W: f32 = 386.0;
+    const SHORT_ROW_H: f32 = 30.0;
+    const SHORT_FOOT_H: f32 = 38.0;
+    const SHORT_H: f32 = SHORT_ROWS as f32 * SHORT_ROW_H + 14.0 + 1.0 + SHORT_FOOT_H;
+    const FULL_W: f32 = 560.0;
+    const FULL_LINE_H: f32 = 28.0;
+    const FULL_FOOT_H: f32 = 34.0;
+    const FULL_H: f32 = FULL_COLUMN_LINES as f32 * FULL_LINE_H + 16.0 + 1.0 + FULL_FOOT_H;
+    const LIST_WIN_W: f32 = FULL_W + 2.0 * LIST_PAD;
+    const LIST_WIN_H: f32 = FULL_H + 2.0 * LIST_PAD;
+    /// From the screen edge to the list's window: past the pill (which is centred in its own
+    /// window) and the gap, less the list window's own padding.
+    const LIST_MARGIN: f32 = (OVERLAY_H + PILL_H) / 2.0 + LIST_GAP - LIST_PAD;
+    /// Longest spoken form and description drawn, in characters; the rest is cut with "…".
+    /// Text is cut here, by count, so no row depends on how the window measures it.
+    const SAY_CHARS: usize = 30;
+    const DOES_CHARS: usize = 18;
+
+    struct ListModel {
+        panel: Option<CommandPanel>,
+        light_theme: bool,
+        /// The pill is at the top of the screen, so the list hangs below it.
+        at_top: bool,
+    }
+
+    fn clip(text: &str, max: usize) -> String {
+        if text.chars().count() <= max {
+            return text.to_string();
+        }
+        let cut: String = text.chars().take(max.saturating_sub(1)).collect();
+        format!("{}…", cut.trim_end())
+    }
+
+    /// What to say, drawn word by word: words in ink, values the speaker supplies in grey.
+    fn say_el(command: &SpokenCommand, pal: &PillPalette) -> El {
+        let mut line = row().gap(7.0).items_center();
+        let mut used = 0usize;
+        for part in &command.parts {
+            let (shown, color, weight) = match part {
+                SpokenPart::Word(w) => (w.clone(), pal.ink, 500.0),
+                SpokenPart::Value(v) => (format!("<{v}>"), pal.muted, 400.0),
+            };
+            let len = shown.chars().count() + 1;
+            if used + len > SAY_CHARS {
+                line = line.child(text("…").font(TextStyle::new(13.0, 400.0).mono()).color(pal.muted));
+                break;
+            }
+            used += len;
+            line = line.child(text(shown).font(TextStyle::new(13.0, weight).mono()).color(color));
+        }
+        line
+    }
+
+    fn chip(label: &str, pal: &PillPalette) -> El {
+        row()
+            .h(22.0)
+            .radius(11.0)
+            .px(8.0)
+            .items_center()
+            .fill(pal.badge_top)
+            .border(1.0, pal.badge_border)
+            .child(text(label.to_string()).font(TextStyle::new(11.5, 500.0).mono()).color(pal.ink))
+    }
+
+    fn note(label: impl Into<String>, pal: &PillPalette) -> El {
+        text(label.into()).font(TextStyle::new(12.0, 400.0)).color(pal.muted)
+    }
+
+    fn rule(pal: &PillPalette) -> El {
+        el().w_full().h(1.0).fill(pal.badge_border)
+    }
+
+    fn list_box(w: f32, h: f32, pal: &PillPalette) -> El {
+        col()
+            .key("list")
+            .size(w, h)
+            .radius(16.0)
+            .fill(pal.grad_bottom)
+            .gradient(pal.grad_top, pal.grad_bottom)
+            .border(1.5, pal.edge)
+            .box_shadow(Shadow {
+                y: 8.0,
+                blur: 20.0,
+                color: pal.shadow_far,
+                ..Shadow::default()
+            })
+            .box_shadow(Shadow {
+                y: 2.0,
+                blur: 6.0,
+                color: pal.shadow_near,
+                ..Shadow::default()
+            })
+    }
+
+    fn short_list(panel: &CommandPanel, pal: &PillPalette) -> El {
+        let short = panel.list.short();
+        let mut rows = col().w_full().h(SHORT_ROWS as f32 * SHORT_ROW_H + 14.0).px(6.0).pt(8.0);
+        for command in &short.rows {
+            rows = rows.child(
+                row()
+                    .w_full()
+                    .h(SHORT_ROW_H)
+                    .px(10.0)
+                    .gap(12.0)
+                    .items_center()
+                    .child(say_el(command, pal))
+                    .child(el().grow(1.0))
+                    .child(note(clip(&command.does, DOES_CHARS), pal)),
+            );
+        }
+
+        let mut foot = row().w_full().h(SHORT_FOOT_H).px(14.0).gap(6.0).items_center();
+        if let Some(example) = &short.example {
+            foot = foot.child(note("Anywhere:", pal)).child(chip(&clip(&example.words(), 16), pal));
+        } else if !short.rows_are_for_app {
+            foot = foot.child(note("These work in every app", pal));
+        }
+        foot = foot.child(el().grow(1.0));
+        if short.others > 0 {
+            let others = if short.others == 1 { "for 1 other".to_string() } else { format!("for {} others", short.others) };
+            foot = foot.child(note("say", pal)).child(chip(MORE_WORD, pal)).child(note(others, pal));
+        } else {
+            foot = foot.child(note("let go to close", pal));
+        }
+
+        list_box(SHORT_W, SHORT_H, pal).child(rows).child(rule(pal)).child(foot)
+    }
+
+    fn full_list(panel: &CommandPanel, pal: &PillPalette) -> El {
+        let [left, right] = panel.list.columns(FULL_COLUMN_LINES);
+        let column = |lines: &[FullLine]| -> El {
+            let mut column = col().w((FULL_W - 1.0) / 2.0 - 2.0).h_full().px(6.0).pt(8.0);
+            for line in lines {
+                let mut one = row().w_full().h(FULL_LINE_H).px(10.0).gap(8.0).items_center();
+                one = match line {
+                    FullLine::Heading { title, count } => one
+                        .child(text(clip(title, 26)).font(TextStyle::new(12.5, 600.0)).color(pal.muted))
+                        .child(el().grow(1.0))
+                        .child(text(count.to_string()).font(TextStyle::new(11.0, 400.0).mono()).color(pal.muted)),
+                    FullLine::Command(command) => one.child(say_el(command, pal)),
+                    FullLine::Cut { hidden } => one.child(note(format!("and {hidden} more, listed in Settings"), pal)),
+                };
+                column = column.child(one);
+            }
+            column
+        };
+        let columns = row()
+            .w_full()
+            .h(FULL_COLUMN_LINES as f32 * FULL_LINE_H + 16.0)
+            .child(column(&left))
+            .child(el().w(1.0).h_full().fill(pal.badge_border))
+            .child(column(&right));
+        let foot = row()
+            .w_full()
+            .h(FULL_FOOT_H)
+            .px(14.0)
+            .items_center()
+            .child(note("Hold the command key and say one", pal))
+            .child(el().grow(1.0))
+            .child(note("closes after your next command", pal));
+        list_box(FULL_W, FULL_H, pal).child(columns).child(rule(pal)).child(foot)
+    }
+
+    fn list_view(s: &ListModel, _: &mut Cx<ListModel>) -> El {
+        let pal = PillPalette::for_theme(s.light_theme);
+        let root = col().w_full().h_full().padding(LIST_PAD).items_center();
+        let root = if s.at_top { root } else { root.justify_end() };
+        match &s.panel {
+            Some(panel) if panel.full => root.child(full_list(panel, &pal)),
+            Some(panel) => root.child(short_list(panel, &pal)),
+            None => root,
+        }
+    }
+
     struct Host;
     fn host_init() -> Host {
         Host
@@ -515,6 +700,9 @@ mod host {
     /// Thread-safe handle implementing `HudOverlay` over Rune's `OverlayHandle<PillModel>`.
     pub struct RunePillHud {
         overlay: OverlayHandle<PillModel>,
+        /// The "what can I say" list, in a window of its own beside the pill.
+        list: OverlayHandle<ListModel>,
+        list_visible: AtomicBool,
         visible: AtomicBool,
         listening: Arc<AtomicBool>,
         /// Warming or writing: the ballistics thread moves the sweep only while this is set.
@@ -547,6 +735,12 @@ mod host {
                 s.show_app = show_app;
                 s.show_mode = show_mode;
             });
+            let at_top = cfg.position == "top";
+            self.list.place(edge, LIST_MARGIN);
+            self.list.update(move |s: &mut ListModel, _| {
+                s.light_theme = light;
+                s.at_top = at_top;
+            });
         }
 
         pub fn quit(&self) {
@@ -570,6 +764,29 @@ mod host {
     }
 
     impl HudOverlay for RunePillHud {
+        fn set_command_panel(&self, panel: Option<CommandPanel>) -> bool {
+            match panel {
+                Some(panel) => {
+                    let light_theme = self.light_theme.load(Ordering::Relaxed);
+                    self.list.update(move |s: &mut ListModel, _| {
+                        s.panel = Some(panel);
+                        s.light_theme = light_theme;
+                    });
+                    if !self.list_visible.swap(true, Ordering::Relaxed) {
+                        self.list.fade_in(Duration::from_millis(160));
+                    }
+                    true
+                }
+                None => {
+                    // The model keeps the last list, so the box does not empty while it fades.
+                    if self.list_visible.swap(false, Ordering::Relaxed) {
+                        self.list.fade_out(Duration::from_millis(120));
+                    }
+                    false
+                }
+            }
+        }
+
         fn set_state(&self, state: HudState) {
             self.refresh_tray(|t| t.hud = TrayLamp::of(&state));
             self.busy.store(
@@ -749,6 +966,29 @@ mod host {
             },
         );
 
+        let list_spec = OverlaySpec {
+            edge,
+            margin: LIST_MARGIN,
+            align: Align::Center,
+            ..OverlaySpec::new("vaak commands", (LIST_WIN_W, LIST_WIN_H), list_view)
+        };
+        let list = app.overlay(
+            list_spec
+                .options(OverlayOptions {
+                    input: OverlayInput::None,
+                    keys: KeyPolicy::None,
+                    prewarm: true,
+                    exclude_from_capture: false,
+                    ..Default::default()
+                })
+                .renderer(RendererKind::Cpu),
+            ListModel {
+                panel: None,
+                light_theme: initial_light,
+                at_top: hud_cfg.position == "top",
+            },
+        );
+
         let app_handle = app.handle();
         let on_tray = Arc::new(on_tray);
         let tray_cb = Arc::clone(&on_tray);
@@ -845,6 +1085,8 @@ mod host {
 
         let hud = Arc::new(RunePillHud {
             overlay,
+            list,
+            list_visible: AtomicBool::new(false),
             visible: AtomicBool::new(false),
             listening,
             busy,

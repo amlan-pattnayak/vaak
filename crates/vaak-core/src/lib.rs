@@ -1,3 +1,4 @@
+pub mod command_list;
 pub mod config;
 pub mod history;
 pub mod ipc;

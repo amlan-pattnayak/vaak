@@ -740,7 +740,7 @@ impl PluginRegistry {
     ///
     /// - A choice is shown with the words that run this action; the others are left out.
     /// - A number is shown only if both ends of its range run this action. (With no upper
-    ///   limit, the lowest number and 12 are tried.)
+    ///   limit, only the lowest number is tried.)
     /// - Slots are tried together, up to [`Self::MOST_TRIED`] combinations, to find values
     ///   that work; a trigger with none among those is not shown.
     fn row_that_runs(
@@ -776,7 +776,8 @@ impl PluginRegistry {
             .iter()
             .map(|slot| match &slot.kind {
                 SlotKind::Number { min, max } => {
-                    let top = if *max == u64::MAX { (*min).max(12) } else { *max };
+                    // No upper limit: there is no far end to try.
+                    let top = if *max == u64::MAX { *min } else { *max };
                     let mut ends = vec![min.to_string(), top.to_string()];
                     ends.dedup();
                     ends

@@ -1789,12 +1789,24 @@ async fn run_daemon(
                         let last_draw = std::sync::Mutex::new(Instant::now());
                         let list_rms = Arc::clone(&list_hold);
                         let heard_from = Instant::now();
+                        // When the start sound plays, in ms after `heard_from`. Opening the
+                        // microphone can take hundreds of ms (a stream being recovered), and
+                        // the sound plays only once it is open, so the part of the hold that
+                        // is not judged is counted from the sound, not from here.
+                        const NOT_YET: u64 = u64::MAX;
+                        let cue_at = Arc::new(std::sync::atomic::AtomicU64::new(NOT_YET));
+                        let cue_at_rms = Arc::clone(&cue_at);
 
                         if let Err(e) = audio.start_recording(Box::new(move |rms| {
                             // Every level counts towards "has anything been said". Never
                             // wait on the lock here: this is the audio thread.
-                            if let Ok(mut st) = list_rms.try_lock() {
-                                st.silence.hear(heard_from.elapsed().as_millis() as u64, rms);
+                            let cue = cue_at_rms.load(Ordering::Relaxed);
+                            if cue != NOT_YET {
+                                if let Ok(mut st) = list_rms.try_lock() {
+                                    let since_cue =
+                                        (heard_from.elapsed().as_millis() as u64).saturating_sub(cue);
+                                    st.silence.hear(since_cue, rms);
+                                }
                             }
                             if let Ok(mut last) = last_draw.try_lock() {
                                 if last.elapsed() >= Duration::from_millis(33) {
@@ -1817,24 +1829,33 @@ async fn run_daemon(
                         }
                         rec_started = Instant::now();
                         is_recording = true;
+                        cue_at.store(heard_from.elapsed().as_millis() as u64, Ordering::Relaxed);
                         if cfg.general.sounds {
                             sys::play_sound(sys::SoundCue::Start);
                         }
                         // The command key held in silence shows what can be said here. The
-                        // list is worked out now, for the window the hold began in; a full
-                        // list already up from "more" is kept as it is.
+                        // list is worked out now, for the window the hold began in. A full
+                        // list already up from "more" stays up, and is drawn again if this
+                        // window can be told something else (another app in front, or the
+                        // cursor now in a text field), so it never offers what would not run.
                         if intent == RecordIntent::Command {
                             hold_seq += 1;
-                            {
+                            let app = plugins
+                                .matched_plugin(&active_ctx)
+                                .map(|p| p.label.clone())
+                                .unwrap_or_else(|| friendly_app_name(&active_ctx).0);
+                            let list = plugins.commands_for(&active_ctx, &app);
+                            let redraw = {
                                 let mut st = lock_list(&list_hold);
                                 st.hold_id = Some(hold_seq);
-                                if !st.pinned {
-                                    let app = plugins
-                                        .matched_plugin(&active_ctx)
-                                        .map(|p| p.label.clone())
-                                        .unwrap_or_else(|| friendly_app_name(&active_ctx).0);
-                                    st.list = Some(plugins.commands_for(&active_ctx, &app));
-                                }
+                                let changed = st.list.as_ref() != Some(&list);
+                                st.list = Some(list.clone());
+                                st.pinned && changed
+                            };
+                            if redraw {
+                                hud.set_command_panel(Some(
+                                    vaak_core::command_list::CommandPanel { list, full: true },
+                                ));
                             }
                             open_list_after_silence(&hud, &list_hold, hold_seq);
                         }
@@ -1869,12 +1890,12 @@ async fn run_daemon(
                         // The hold is over: its list timer no longer applies. If the list is
                         // up, it closes when this release has been dealt with, unless the
                         // word said was "more".
-                        let (list_was_up, heard_speech, hold_peak) = {
+                        let (list_was_up, hold_peak) = {
                             let mut st = lock_list(&list_hold);
                             let up = st.shown || st.pinned;
                             st.hold_id = None;
                             st.shown = false;
-                            (up, st.silence.heard_speech(), st.silence.peak)
+                            (up, st.silence.peak)
                         };
                         let mut list_guard = ListGuard {
                             hud: Arc::clone(&hud),
@@ -1904,16 +1925,19 @@ async fn run_daemon(
                             }
                         };
 
-                        // The list was read and the key let go with nothing said. That is how
-                        // the list is closed, not a failed command: no speech engine (which
-                        // can make words out of room noise), no warning, nothing in History.
-                        if list_was_up && !heard_speech {
+                        // Whether anything was said is decided from the recording itself, as
+                        // for every other hold. The level that opens the list is only a
+                        // guess for that purpose: it skips the start of the hold and sits
+                        // well above quiet speech, so it must not throw a command away.
+                        let trimmed = trim_silence(&raw_pcm, TARGET_SAMPLE_RATE, 0.002);
+                        if trimmed.len() < (TARGET_SAMPLE_RATE as usize / 6) && list_was_up {
+                            // The list was read and the key let go with nothing said. That is
+                            // how the list is closed, not a failed command: no speech engine,
+                            // no warning, nothing in History.
                             println!("[LIST] closed without a command.");
                             hud.set_state(HudState::Hidden);
                             continue;
                         }
-
-                        let trimmed = trim_silence(&raw_pcm, TARGET_SAMPLE_RATE, 0.002);
                         if trimmed.len() < (TARGET_SAMPLE_RATE as usize / 6) {
                             let peak = raw_pcm.iter().fold(0.0f32, |m, &s| m.max(s.abs()));
                             let raw_ms = (raw_pcm.len() * 1000) / TARGET_SAMPLE_RATE as usize;

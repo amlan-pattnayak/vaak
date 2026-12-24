@@ -51,6 +51,9 @@ impl SpokenCommand {
     }
 }
 
+/// The longest spoken form the short list's example chip has room for.
+pub const EXAMPLE_CHARS: usize = 16;
+
 /// Everything the command key would run in one window.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CommandList {
@@ -107,6 +110,9 @@ impl CommandList {
     }
 
     /// The short list for this window.
+    ///
+    /// Its example is the first anywhere-command whose whole spoken form is at most
+    /// [`EXAMPLE_CHARS`] long; there is none if every one is longer.
     pub fn short(&self) -> ShortList {
         if self.here.is_empty() {
             let rows: Vec<_> = self.anywhere.iter().take(SHORT_ROWS).cloned().collect();
@@ -119,7 +125,13 @@ impl CommandList {
             };
         }
         let rows: Vec<_> = self.here.iter().take(SHORT_ROWS).cloned().collect();
-        let example = self.anywhere.first().cloned();
+        // The example is shown whole, values and all, so it is one that fits its chip: said
+        // as shown, it must run.
+        let example = self
+            .anywhere
+            .iter()
+            .find(|c| c.spoken().chars().count() <= EXAMPLE_CHARS)
+            .cloned();
         let shown = rows.len() + usize::from(example.is_some());
         ShortList {
             rows,
@@ -262,6 +274,17 @@ mod tests {
     }
 
     #[test]
+    fn the_example_is_a_command_that_fits_whole() {
+        let mut l = list(2, 0);
+        l.anywhere = vec![cmd("insert todo <text>"), cmd("google <text>"), cmd("pause")];
+        // "insert todo" alone runs nothing: it needs its words. The next one fits whole.
+        assert_eq!(l.short().example, Some(cmd("google <text>")));
+        l.anywhere = vec![cmd("insert a long todo <text>")];
+        assert_eq!(l.short().example, None);
+        assert_eq!(l.short().others, 1);
+    }
+
+    #[test]
     fn a_command_reads_as_words_and_values() {
         let c = cmd("go to line <number>");
         assert_eq!(c.words(), "go to line");
@@ -273,7 +296,7 @@ mod tests {
         let short = list(4, 19).short();
         assert!(short.rows_are_for_app);
         assert_eq!(short.rows.len(), 4);
-        assert_eq!(short.example.as_ref().map(SpokenCommand::words).as_deref(), Some("any 0"));
+        assert_eq!(short.example.as_ref().map(SpokenCommand::spoken).as_deref(), Some("any 0 <text>"));
         // 23 in all; four rows and the example are shown.
         assert_eq!(short.others, 18);
     }

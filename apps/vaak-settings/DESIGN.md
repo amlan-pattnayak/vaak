@@ -335,7 +335,10 @@ something Rune can draw.
   - **The short list** is as wide as the widest pill (386 px) and always six rows tall, so it never changes size
     as the app in front changes. Each row is what to say and, at the right, what it does. Values the speaker
     supplies are grey and in angle brackets: `go to line <number>`, `open file <text>`. The last line names one
-    command that works in every app and offers the word that shows the rest: `say more for 18 others`.
+    command that works in every app and offers the word that shows the rest: `say more for 18 others`. That
+    example is shown whole, values included (`google <text>`), so saying it as shown runs it; it is the first
+    such command of 16 characters or fewer, and there is none if all are longer. A number with a range says the
+    range: `tab <number 1-8>`.
   - **The full list**, after "more", is two columns of 13 lines, 560 px wide: the app's commands, then
     "Anywhere". It does not scroll, because the pill's window takes no input; a list too long for it ends in
     "and N more, listed in Settings".
@@ -343,7 +346,10 @@ something Rune can draw.
     editing comes last, because it only does something with text selected (owner's decision, 2026-12-24). So the
     example on the short list's last line is never a command that needs a selection. A pack may set `order`.
   - **Every row is a command that runs.** The list comes from the matcher's own pass, so a command that is
-    switched off, broken, or blocked while a text field is focused is not shown.
+    switched off, broken, or blocked while a text field is focused is not shown. A full list left up from "more"
+    is drawn again at the next hold if the window in front can be told something else.
+  - **Whether a release was silent is decided from the recording**, as for any hold, never from the level that
+    opens the list. A quiet command said with the list up still runs.
   - **Type:** what to say is key text, so IBM Plex Mono; descriptions and the last line are Inter. Colours are
     the pill's own, in both themes.
   - **It is a window of its own** (`list_view` in `crates/vaak-hud-rune`), so nothing about the pill changes when

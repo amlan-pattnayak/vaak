@@ -147,7 +147,7 @@ Hold the command key (`Ctrl`, then `Right Alt`) and say nothing. After about hal
 
 - **To run one,** keep holding, say it, and let go, as with any command.
 - **To close the list,** let go without speaking. Nothing is typed and nothing is added to History.
-- **To see every command,** say *"more"* and let go. The full list stays on screen without the key held: this app's commands first, then the ones that work in every app. Hold the command key and say one. The list closes after that command, after 20 seconds, when you press and release the command key without speaking, or when you start a dictation.
+- **To see more of them,** say *"more"* and let go. The larger list stays on screen without the key held: this app's commands first, then the ones that work in every app. If there are more commands than fit, its last line says how many are left out, and all of them are in **Settings → Modes → Voice actions**. Hold the command key and say one. The list closes after that command, after 20 seconds, when you press and release the command key without speaking, or when you start a dictation.
 
 How to read a row: plain words are said as written; a grey word in angle brackets is something you supply. `open file <text>` means *"open file"* followed by any words; `go to line <number>` takes a number.
 

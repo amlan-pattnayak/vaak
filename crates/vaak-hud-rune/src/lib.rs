@@ -549,7 +549,7 @@ mod host {
 
         let mut foot = row().w_full().h(SHORT_FOOT_H).px(14.0).gap(6.0).items_center();
         if let Some(example) = &short.example {
-            foot = foot.child(note("Anywhere:", pal)).child(chip(&clip(&example.words(), 16), pal));
+            foot = foot.child(note("Anywhere:", pal)).child(chip(&example.spoken(), pal));
         } else if !short.rows_are_for_app {
             foot = foot.child(note("These work in every app", pal));
         }

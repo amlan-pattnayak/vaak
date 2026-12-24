@@ -137,7 +137,9 @@ vaak ships with **9 declarative TOML plugin packs** in `%APPDATA%\vaak\plugins\`
 - **Try a command.** Type what you would say, choose the app that would be in front, and say whether the cursor would be in a text field. vaak shows what the command key and the dictation key would each do: the command and its steps in order, with your words and numbers filled in. If nothing would run, it says why: the pack is switched off, a different app needs to be in front, the command stands down in a text field, it is a terminal, or the command needs words after it. Nothing is sent to any app.
 - **Mistakes show on the pack.** A pack with a mistake has a count on its row. Open it and the reason is under the command it belongs to. A command that cannot run at all is marked "Does not run"; the others keep working. A file that vaak cannot read as a pack is listed at the end with the reason, such as the line of a missing quote.
 - **Each command shows how to say it**, and the other ways after "also:". Only ways that work are shown.
-- **Save and try again.** vaak reads the packs from disk each time, so there is nothing to restart: save the file, and both the list and the try box follow.
+- **Save and try again.** There is nothing to restart: save the file, and within a few seconds both the list and the try box follow.
+- **Open file** on an opened pack opens that pack in the app your PC uses for `.toml` files. **Open folder** shows them all.
+- **Home tells you too.** While a pack has a mistake, Home lists it under "Needs a look" with the file's name.
 
 ### Seeing what you can say
 

@@ -67,8 +67,9 @@ function Tip({ label, side, children }: { label?: string; side?: "right" | "top"
 function StatusLine({ collapsed }: { collapsed: boolean }) {
   const { phase } = useSim();
   const [status] = useLoad((b) => b.status());
+  const [packs] = useLoad((b) => b.packs());
   const startup = useStartup();
-  const issues = status ? issuesOf(status) : [];
+  const issues = status ? issuesOf(status, packs) : [];
   const problem = issues.find((i) => i.kind === "problem");
   const busy = phase === "listening" || phase === "processing" || phase === "warming";
   const starting = startup.stage === "launching" || startup.stage === "ipc" || startup.stage === "speech";

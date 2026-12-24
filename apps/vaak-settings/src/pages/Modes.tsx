@@ -45,6 +45,8 @@ import {
   type TryWindow,
 } from "@/data";
 import { useLoad } from "@/lib/use";
+import { leftOut, packMistakes } from "@/lib/issues";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import { Group, PageHeader, Row } from "@/components/rows";
 import type { PageId } from "@/components/shell";
 import { PageSkeleton } from "@/components/skeleton";
@@ -166,9 +168,7 @@ export function Modes({ sub: subRoute, go }: { sub?: string; go: (p: PageId, sub
 
   const sub = (subRoute && subRoute in SUBS && (subRoute !== "voice" || (plugins?.length ?? 0) > 0) ? subRoute : null) as ModesSub | null;
   const pluginsOn = plugins?.filter((p) => p.enabled).length ?? 0;
-  // Everything in the packs folder that will not run as written: actions and ways of saying them that are left
-  // out, and files that are not packs.
-  const packProblems = report ? report.unread.length + report.packs.reduce((n, p) => n + leftOut(p), 0) : 0;
+  const packProblems = report ? packMistakes(report) : 0;
 
   if (sub)
     return (
@@ -289,6 +289,7 @@ export function Modes({ sub: subRoute, go }: { sub?: string; go: (p: PageId, sub
               p={p}
               open={openPlugin === p.id}
               onToggleOpen={() => setOpenPlugin(openPlugin === p.id ? null : p.id)}
+              onOpenFile={() => b.openPackFile(p.file).catch(() => {})}
               onToggleEnabled={(enabled) => {
                 setReport({ ...report, packs: plugins.map((x) => (x.id === p.id ? { ...x, enabled } : x)) });
                 b.setPluginEnabled(p.id, enabled);
@@ -301,6 +302,7 @@ export function Modes({ sub: subRoute, go }: { sub?: string; go: (p: PageId, sub
               icon={TriangleAlert}
               title={<>{f.file}<span className="row-tag">Not a pack yet</span></>}
               sub={<>None of its commands are loaded. {f.why}</>}
+              control={<Button variant="ghost" size="sm" onClick={() => b.openPackFile(f.file).catch(() => {})}>Open file</Button>}
             />
           ))}
           </Group>
@@ -374,9 +376,6 @@ export function Modes({ sub: subRoute, go }: { sub?: string; go: (p: PageId, sub
   );
 }
 
-/** How many of a pack's actions, and ways of saying them, are left out. */
-const leftOut = (p: PluginInfo) => p.actions.reduce((n, a) => n + a.problems.length, 0);
-
 /** The plugins folder inside vaak's settings folder, with the separator that folder already uses. */
 const packsFolder = (configDir: string) => `${configDir}${configDir.includes("\\") ? "\\" : "/"}plugins`;
 
@@ -405,7 +404,8 @@ function tryWindows(packs: PluginInfo[]): { value: string; label: string; window
 /** What one key would do with the words. */
 function TryResult({ name, keys, result }: { name: string; keys: ReactNode; result?: TryKey }) {
   return (
-    <div className="flex min-w-0 flex-col gap-1.5">
+    <ScrollArea className="h-full min-w-0">
+    <div className="flex min-w-0 flex-col gap-1.5 pr-3">
       <div className="flex items-center gap-2 text-[12.5px] font-semibold text-muted-foreground">{keys}<span>{name}</span></div>
       {result?.plan ? (
         <>
@@ -425,6 +425,7 @@ function TryResult({ name, keys, result }: { name: string; keys: ReactNode; resu
         </>
       ) : null}
     </div>
+    </ScrollArea>
   );
 }
 
@@ -463,8 +464,8 @@ function TryCommand({ packs }: { packs: PluginInfo[] }) {
             Cursor in a text field
           </label>
         </div>
-        {/* A fixed height, so the page below does not move as the answer changes. */}
-        <div className="grid h-[150px] grid-cols-2 gap-5 overflow-hidden border-t border-[var(--gesso-line)] pt-3">
+        {/* A fixed height, so the page below does not move as the answer changes; a long list of steps scrolls inside it. */}
+        <div className="grid h-[150px] grid-cols-2 grid-rows-[minmax(0,1fr)] gap-5 border-t border-[var(--gesso-line)] pt-3">
           {outcome ? (
             <>
               <TryResult name="Command key" keys={<KeyChips keys={HOTKEYS.command.keys} />} result={outcome.commandKey} />
@@ -496,11 +497,13 @@ function PluginRow({
   p,
   open,
   onToggleOpen,
+  onOpenFile,
   onToggleEnabled,
 }: {
   p: PluginInfo;
   open: boolean;
   onToggleOpen: () => void;
+  onOpenFile: () => void;
   onToggleEnabled: (enabled: boolean) => void;
 }) {
   const Icon = pluginIcon(p);
@@ -551,7 +554,10 @@ function PluginRow({
                 ))}
               </div>
             ))}
-            {leftOut(p) > 0 && <p className="text-[12px] text-subtle-foreground">In {p.file}.</p>}
+            <div className="flex items-center gap-2 text-[12px] text-subtle-foreground">
+              <span className="font-mono">{p.file}</span>
+              <Button variant="ghost" size="sm" onClick={onOpenFile}>Open file</Button>
+            </div>
           </div>
         </div>
       </Collapse>

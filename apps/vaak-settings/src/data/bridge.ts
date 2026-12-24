@@ -642,6 +642,8 @@ export interface Bridge {
   logTail(lines?: number): Promise<string[]>;
   /** Opens a vaak folder (logs or config) in Windows File Explorer. */
   openFolder(path: string): Promise<void>;
+  /** Opens one file of the packs folder, by its name, in the app this PC uses for it. */
+  openPackFile(file: string): Promise<void>;
   /** Opens an HTTPS URL in the default browser. */
   openExternalUrl(url: string): Promise<void>;
   /** Plays a short preview of the listening-start cue when enabling Sounds. */

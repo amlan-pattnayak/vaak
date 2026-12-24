@@ -2159,6 +2159,52 @@ fn open_folder(path: String) -> Result<(), String> {
     }
 }
 
+/// Opens one file of the packs folder in the app this PC uses for it. Takes the file's name,
+/// as the pack report gives it, never a path: the folder is always vaak's own.
+#[tauri::command]
+fn open_pack_file(file: String) -> Result<(), String> {
+    let target = pack_file_path(&config_root().join("plugins"), &file)?;
+    #[cfg(windows)]
+    {
+        Command::new("explorer.exe")
+            .arg(&target)
+            .spawn()
+            .map_err(|e| format!("Failed opening the file: {e}"))?;
+        Ok(())
+    }
+    #[cfg(target_os = "linux")]
+    {
+        Command::new("xdg-open")
+            .arg(&target)
+            .spawn()
+            .map_err(|e| format!("Failed opening the file: {e}"))?;
+        Ok(())
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    {
+        let _ = target;
+        Ok(())
+    }
+}
+
+/// The path of the pack file called `file` in `dir`. Only a bare `.toml` file name that is a
+/// file there now is accepted, so nothing outside the folder is opened and nothing is made.
+fn pack_file_path(dir: &Path, file: &str) -> Result<PathBuf, String> {
+    let bare = Path::new(file).file_name().and_then(|n| n.to_str()) == Some(file)
+        && !file.contains(['/', '\\', ':']);
+    let is_toml = Path::new(file)
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("toml"));
+    if !bare || !is_toml {
+        return Err(format!("Not the name of a pack file: {file}"));
+    }
+    let target = dir.join(file);
+    if !target.is_file() {
+        return Err(format!("{file} is no longer in the packs folder."));
+    }
+    Ok(target)
+}
+
 #[tauri::command]
 fn play_sound_preview() {
     #[cfg(any(windows, target_os = "linux"))]
@@ -2598,6 +2644,7 @@ fn main() {
             test_dictionary_sentence,
             get_about,
             open_folder,
+            open_pack_file,
             play_sound_preview,
             updater::check_updates,
             updater::download_update,
@@ -2611,4 +2658,38 @@ fn main() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running vaak settings");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pack_file_is_opened_by_name_and_only_from_the_packs_folder() {
+        let dir = std::env::temp_dir().join(format!("vaak-pack-open-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("inner")).unwrap();
+        std::fs::write(dir.join("mine.toml"), "id = \"mine\"").unwrap();
+        std::fs::write(dir.join("notes.txt"), "x").unwrap();
+        std::fs::write(dir.join("inner").join("deep.toml"), "x").unwrap();
+
+        assert_eq!(pack_file_path(&dir, "mine.toml"), Ok(dir.join("mine.toml")));
+        for name in [
+            "../mine.toml",
+            "inner/deep.toml",
+            "inner\\deep.toml",
+            "C:mine.toml",
+            "notes.txt",
+            "..",
+            "",
+            "inner",
+        ] {
+            assert!(pack_file_path(&dir, name).is_err(), "{name:?} was accepted");
+        }
+        // A file that has gone is refused, and nothing is made in its place.
+        assert!(pack_file_path(&dir, "gone.toml").is_err());
+        assert!(!dir.join("gone.toml").exists());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

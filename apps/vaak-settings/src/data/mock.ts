@@ -555,6 +555,7 @@ export function createMockBridge(s: Scenario): Bridge {
     tryCommand: (words, window) => wait(tryInMock(packReport(s === "pack-problems"), words, window)),
     setPluginEnabled: async () => { changed(); },
     openFolder: async () => {},
+    openPackFile: async () => {},
     openExternalUrl: async (url) => { window.open(url, "_blank", "noopener,noreferrer"); },
     playSoundPreview: async () => {},
     checkUpdates: async () => ({

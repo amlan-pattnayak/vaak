@@ -129,6 +129,28 @@ const MODE_SUMMARIES: Record<string, string> = {
   "shell-translate": "Turns plain English into a shell command (never runs it).",
 };
 
+/** `get_pack_report`, as Rust sends it. */
+type RawPackReport = {
+  packs: {
+    id: string;
+    label: string;
+    enabled: boolean;
+    file: string;
+    processes: string[];
+    window_titles: string[];
+    actions: {
+      id: string;
+      label: string;
+      say: string | null;
+      also: string[];
+      on_dictation_key: boolean;
+      review_first: boolean;
+      problems: string[];
+    }[];
+  }[];
+  unread_files: { file: string; why: string }[];
+};
+
 export function createTauriBridge(): Bridge {
   const listeners = new Set<() => void>();
   const notify = () => listeners.forEach((fn) => fn());
@@ -209,6 +231,22 @@ export function createTauriBridge(): Bridge {
   window.setInterval(() => {
     fetchStatus().catch(() => {});
   }, 3000);
+
+  // The packs are files someone edits in another app, so nothing here knows when one is saved. Read them again
+  // when this window comes back to the front, and every few seconds while it is in view beside the editor; tell
+  // the pages only when what was read is different.
+  let lastPacks: string | undefined;
+  const fetchPacks = async () => {
+    const raw = await invoke<RawPackReport>("get_pack_report");
+    const sig = JSON.stringify(raw);
+    const changed = lastPacks !== undefined && sig !== lastPacks;
+    lastPacks = sig;
+    if (changed) notify();
+    return raw;
+  };
+  const lookAtPacks = () => { if (document.visibilityState === "visible") fetchPacks().catch(() => {}); };
+  window.addEventListener("focus", lookAtPacks);
+  window.setInterval(lookAtPacks, 3000);
 
   const loadConfig = () => invoke<RustConfig>("get_config");
   const saveConfig = async (cfg: RustConfig) => {
@@ -446,26 +484,7 @@ export function createTauriBridge(): Bridge {
     },
 
     async packs(): Promise<PackReport> {
-      const raw = await invoke<{
-        packs: {
-          id: string;
-          label: string;
-          enabled: boolean;
-          file: string;
-          processes: string[];
-          window_titles: string[];
-          actions: {
-            id: string;
-            label: string;
-            say: string | null;
-            also: string[];
-            on_dictation_key: boolean;
-            review_first: boolean;
-            problems: string[];
-          }[];
-        }[];
-        unread_files: { file: string; why: string }[];
-      }>("get_pack_report");
+      const raw = await fetchPacks();
       return {
         packs: raw.packs.map((p) => ({
           id: p.id,
@@ -797,6 +816,10 @@ export function createTauriBridge(): Bridge {
 
     async openFolder(path: string) {
       await invoke("open_folder", { path });
+    },
+
+    async openPackFile(file: string) {
+      await invoke("open_pack_file", { file });
     },
 
     async openExternalUrl(url: string) {

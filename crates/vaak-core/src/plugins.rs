@@ -695,39 +695,35 @@ impl PluginRegistry {
     pub fn commands_for(&self, ctx: &TargetContext, app: &str) -> CommandList {
         let mut here: Vec<(i32, SpokenCommand)> = Vec::new();
         let mut anywhere: Vec<(i32, SpokenCommand)> = Vec::new();
-        let mut seen: Vec<String> = Vec::new();
-        for (plugin, action) in self.eligible_actions(ctx) {
-            let Some(parts) = action
-                .triggers
-                .iter()
-                .filter(|t| !t.trim().is_empty())
-                .filter_map(|t| parse_trigger(t).ok())
-                .find(|parts| !parts.is_empty() && supplies_every_slot(action, parts))
-            else {
+        let eligible = self.eligible_actions(ctx);
+        // Every way of saying every action, in the matcher's order. The first action to have
+        // a spoken form is the one that runs when it is said, whichever of its triggers that
+        // is, so a later action is never shown by a form an earlier one takes.
+        let ways: Vec<Vec<SpokenCommand>> = eligible
+            .iter()
+            .map(|(_, action)| {
+                action
+                    .triggers
+                    .iter()
+                    .filter(|t| !t.trim().is_empty())
+                    .filter_map(|t| parse_trigger(t).ok())
+                    .filter(|parts| !parts.is_empty() && trigger_can_run(action, parts))
+                    .map(|parts| spoken_command(action, &parts))
+                    .collect()
+            })
+            .collect();
+        let mut taken: Vec<String> = Vec::new();
+        for ((plugin, _), ways) in eligible.iter().zip(&ways) {
+            let command = ways.iter().find(|c| !taken.contains(&c.spoken())).cloned();
+            for way in ways {
+                let key = way.spoken();
+                if !taken.contains(&key) {
+                    taken.push(key);
+                }
+            }
+            let Some(command) = command else {
                 continue;
             };
-            let mut spoken: Vec<SpokenPart> = parts
-                .iter()
-                .map(|p| match p {
-                    TriggerPart::Word(w) => SpokenPart::Word(w.clone()),
-                    TriggerPart::Slot(slot) => SpokenPart::Value(match &slot.kind {
-                        SlotKind::Number { .. } => "number".to_string(),
-                        SlotKind::Choice(options) => options.join("|"),
-                    }),
-                })
-                .collect();
-            if action.require_payload {
-                spoken.push(SpokenPart::Value("text".to_string()));
-            }
-            let command = SpokenCommand {
-                parts: spoken,
-                does: action.label.clone(),
-            };
-            let key = command.spoken();
-            if seen.contains(&key) {
-                continue;
-            }
-            seen.push(key);
             // Blank entries ask nothing (see `ports::window_matches`), so they name no app.
             let for_every_app = !crate::ports::names_an_app(
                 &plugin.matcher.processes,
@@ -1223,6 +1219,67 @@ fn supplies_every_slot(action: &PluginAction, parts: &[TriggerPart]) -> bool {
         .flat_map(placeholder_names)
         .filter(|n| !RESERVED_SLOT_NAMES.contains(n))
         .all(|n| supplied.contains(&n))
+}
+
+/// True if a trigger can run its action: it supplies every slot the steps use, and some value
+/// its slots accept gives steps that can be sent. A choice whose every word makes a keystroke
+/// `parse_chord` refuses (`{key:foo|bar}` in `send_keys`) matches nothing when said.
+fn trigger_can_run(action: &PluginAction, parts: &[TriggerPart]) -> bool {
+    if !supplies_every_slot(action, parts) {
+        return false;
+    }
+    let slots: Vec<&Slot> = parts
+        .iter()
+        .filter_map(|p| match p {
+            TriggerPart::Slot(slot) => Some(slot),
+            TriggerPart::Word(_) => None,
+        })
+        .collect();
+    // Each slot's values in turn, with the other slots at their first.
+    let values = |slot: &Slot| -> Vec<String> {
+        match &slot.kind {
+            SlotKind::Number { min, .. } => vec![min.to_string()],
+            SlotKind::Choice(options) => options.clone(),
+        }
+    };
+    let firsts: Vec<(String, String)> = slots
+        .iter()
+        .map(|s| (s.name.clone(), values(s).into_iter().next().unwrap_or_default()))
+        .collect();
+    if slots.is_empty() {
+        return true;
+    }
+    slots.iter().enumerate().all(|(i, slot)| {
+        values(slot).into_iter().any(|value| {
+            let mut filled = firsts.clone();
+            filled[i].1 = value;
+            resolve_slots(&action.steps, &filled).is_some()
+        })
+    })
+}
+
+/// How a trigger of `action` is said, for the list: its words, with what the speaker supplies
+/// as values. A number slot with a range says the range, since a number outside it runs
+/// nothing.
+fn spoken_command(action: &PluginAction, parts: &[TriggerPart]) -> SpokenCommand {
+    let mut spoken: Vec<SpokenPart> = parts
+        .iter()
+        .map(|p| match p {
+            TriggerPart::Word(w) => SpokenPart::Word(w.clone()),
+            TriggerPart::Slot(slot) => SpokenPart::Value(match &slot.kind {
+                SlotKind::Number { min: 0, max: u64::MAX } => "number".to_string(),
+                SlotKind::Number { min, max } => format!("number {min}-{max}"),
+                SlotKind::Choice(options) => options.join("|"),
+            }),
+        })
+        .collect();
+    if action.require_payload {
+        spoken.push(SpokenPart::Value("text".to_string()));
+    }
+    SpokenCommand {
+        parts: spoken,
+        does: action.label.clone(),
+    }
 }
 
 /// True if the action uses slots and `steps` (already resolved for one trigger) still hold a
@@ -3233,6 +3290,12 @@ steps = [{ kind = "paste_payload" }]
             .map(|p| match p {
                 SpokenPart::Word(w) => w.clone(),
                 SpokenPart::Value(v) if v == "number" => "12".to_string(),
+                // `number 1-8`: the lowest number the range takes.
+                SpokenPart::Value(v) if v.starts_with("number ") => v["number ".len()..]
+                    .split('-')
+                    .next()
+                    .unwrap_or_default()
+                    .to_string(),
                 SpokenPart::Value(v) if v == "text" => "notes".to_string(),
                 SpokenPart::Value(v) => v.split('|').next().unwrap_or_default().to_string(),
             })
@@ -3443,6 +3506,79 @@ steps = [{ kind = "send_keys", keys = "F5" }]
         );
     }
 
+    /// A pack for every app with one action per `(id, triggers, keys)`.
+    fn pack_of(actions: &[(&str, &[&str], &str)]) -> PluginRegistry {
+        let actions: String = actions
+            .iter()
+            .map(|(id, triggers, keys)| {
+                format!(
+                    r#"
+[[actions]]
+id = "{id}"
+label = "{id}"
+triggers = [{}]
+allow_in_editable = true
+require_payload = false
+steps = [{{ kind = "send_keys", keys = "{keys}" }}]
+"#,
+                    triggers.iter().map(|t| format!("\"{t}\"")).collect::<Vec<_>>().join(", ")
+                )
+            })
+            .collect();
+        let spec: PluginSpec =
+            toml::from_str(&format!("id = \"p\"\nlabel = \"P\"\n{actions}")).expect("valid pack");
+        PluginRegistry::from_specs(vec![spec])
+    }
+
+    /// Every row of the list, said to the matcher, runs the action the row names.
+    fn every_row_runs_its_action(reg: &PluginRegistry) -> Vec<String> {
+        let ctx = notepad_ctx(false);
+        let list = reg.commands_for(&ctx, "Notepad");
+        for command in &list.anywhere {
+            let said = sample_utterance(command);
+            assert_eq!(
+                reg.match_command(&said, &ctx).map(|p| p.action_label),
+                Some(command.does.clone()),
+                "{said:?}"
+            );
+        }
+        said(&list.anywhere)
+    }
+
+    #[test]
+    fn a_row_is_never_a_form_that_an_earlier_action_takes() {
+        // "shared" is the second way to say `a`, and the only way to say `b`. Said, it runs
+        // `a`, so `b` has no row; `c` is shown by the form that is its own.
+        let reg = pack_of(&[
+            ("a", &["alpha", "shared"], "F5"),
+            ("b", &["shared"], "F6"),
+            ("c", &["shared", "gamma"], "F7"),
+        ]);
+        assert_eq!(every_row_runs_its_action(&reg), ["alpha", "gamma"]);
+    }
+
+    #[test]
+    fn a_row_is_a_trigger_whose_values_can_be_sent() {
+        // Neither "foo" nor "bar" is a key, so the first trigger matches nothing when said.
+        let reg = pack_of(&[(
+            "choose",
+            &["choose {key:foo|bar}", "choose {key:up|down}"],
+            "{{key}}",
+        )]);
+        assert_eq!(every_row_runs_its_action(&reg), ["choose <up|down>"]);
+        // With no way of saying it that can be sent, the action has no row.
+        let reg = pack_of(&[("choose", &["choose {key:foo|bar}"], "{{key}}")]);
+        assert!(every_row_runs_its_action(&reg).is_empty());
+    }
+
+    #[test]
+    fn a_number_with_a_range_says_the_range() {
+        let reg = pack_of(&[("tab", &["tab {n:number:3-8}"], "Ctrl+{{n}}")]);
+        assert_eq!(every_row_runs_its_action(&reg), ["tab <number 3-8>"]);
+        let ctx = notepad_ctx(false);
+        assert!(reg.match_command("tab 9", &ctx).is_none());
+    }
+
     #[test]
     fn a_pack_can_choose_its_place_in_the_list_without_changing_what_runs() {
         let pack = |id: &str, order: &str, label: &str| -> PluginSpec {
@@ -3472,10 +3608,10 @@ steps = [{{ kind = "send_keys", keys = "F5" }}]
         let ctx = notepad_ctx(false);
         let list = reg.commands_for(&ctx, "Notepad");
         // All three say "shared"; "a" is first in pack order, so it is the one that runs
-        // and the one row shown. An action is listed once, by its first trigger, so "b" and
-        // "c" do not appear under their second.
-        assert_eq!(said(&list.anywhere), ["shared"]);
-        assert_eq!(list.anywhere[0].does, "A");
+        // and the one shown by it. "b" and "c" are shown by the form that is theirs alone,
+        // and "b" leads because it asked to.
+        assert_eq!(said(&list.anywhere), ["b only", "shared", "c only"]);
+        assert_eq!(list.anywhere[1].does, "A");
         assert_eq!(
             reg.match_command("shared", &ctx).map(|p| p.plugin_id),
             Some("a".to_string())

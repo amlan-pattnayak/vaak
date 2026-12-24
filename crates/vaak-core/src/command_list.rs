@@ -296,7 +296,7 @@ mod tests {
         let short = list(4, 19).short();
         assert!(short.rows_are_for_app);
         assert_eq!(short.rows.len(), 4);
-        assert_eq!(short.example.as_ref().map(SpokenCommand::spoken).as_deref(), Some("any 0"));
+        assert_eq!(short.example.as_ref().map(SpokenCommand::spoken).as_deref(), Some("any 0 <text>"));
         // 23 in all; four rows and the example are shown.
         assert_eq!(short.others, 18);
     }

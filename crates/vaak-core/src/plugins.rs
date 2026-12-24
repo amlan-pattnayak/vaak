@@ -3497,12 +3497,13 @@ steps = [{ kind = "send_keys", keys = "F5" }]
         assert!(at("insert todo <text>") < at("mute teams"));
         assert!(at("zoom camera") < at("rewrite this"));
         assert_eq!(anywhere.last().map(String::as_str), Some("explain this"));
-        // So the short list's example is not a command that needs a selection. (With the
-        // editor focused the searches do not run, so the launcher's first is the snippet.)
+        // So the short list's example is not a command that needs a selection. With the
+        // editor focused the searches do not run and the launcher's first is the snippet,
+        // which is too long to show whole; the example is the next that fits.
         let vscode = reg.commands_for(&vscode_ctx(), "VS Code").short();
         assert_eq!(
             vscode.example.as_ref().map(SpokenCommand::spoken).as_deref(),
-            Some("insert todo <text>")
+            Some("mute teams")
         );
     }
 

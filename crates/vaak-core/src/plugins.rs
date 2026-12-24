@@ -696,39 +696,15 @@ impl PluginRegistry {
         let mut here: Vec<(i32, SpokenCommand)> = Vec::new();
         let mut anywhere: Vec<(i32, SpokenCommand)> = Vec::new();
         let eligible = self.eligible_actions(ctx);
-        // Every way of saying every action that can run.
-        let ways: Vec<Vec<Vec<TriggerPart>>> = eligible
-            .iter()
-            .map(|(_, action)| {
-                action
-                    .triggers
-                    .iter()
-                    .filter(|t| !t.trim().is_empty())
-                    .filter_map(|t| parse_trigger(t).ok())
-                    .filter(|parts| !parts.is_empty() && trigger_can_run(action, parts))
-                    .collect()
-            })
-            .collect();
-        // All of them in the order the matcher tries them. A way of saying an action is
-        // taken when another action's trigger, tried earlier, accepts everything it does:
-        // said, it runs that other action. This is asked of what the triggers match, not of
-        // how they read, so `tab <number 3-8>` is taken by an earlier `tab <number 1-8>`.
-        let mut tried: Vec<(usize, usize)> = ways
-            .iter()
-            .enumerate()
-            .flat_map(|(a, of_action)| (0..of_action.len()).map(move |w| (a, w)))
-            .collect();
-        tried.sort_by_cached_key(|&(a, w)| trigger_rank(&ways[a][w]));
-        let taken = |a: usize, w: usize| {
-            tried
+        for (plugin, action) in &eligible {
+            // The first trigger that the matcher itself runs this action for.
+            let command = action
+                .triggers
                 .iter()
-                .take_while(|&&at| at != (a, w))
-                .any(|&(a2, w2)| a2 != a && trigger_covers(&ways[a2][w2], &ways[a][w]))
-        };
-        for (a, (plugin, action)) in eligible.iter().enumerate() {
-            let command = (0..ways[a].len())
-                .find(|&w| !taken(a, w))
-                .map(|w| spoken_command(action, &ways[a][w]));
+                .filter(|t| !t.trim().is_empty())
+                .filter_map(|t| parse_trigger(t).ok())
+                .filter(|parts| !parts.is_empty() && trigger_can_run(action, parts))
+                .find_map(|parts| self.row_that_runs(ctx, plugin, action, &parts));
             let Some(command) = command else {
                 continue;
             };
@@ -754,6 +730,114 @@ impl PluginRegistry {
             anywhere: anywhere.into_iter().map(|(_, c)| c).collect(),
         }
     }
+
+    /// How a trigger is shown in the list, or `None` if saying it does not run its action.
+    ///
+    /// The matcher is asked, not reasoned about: the trigger is said with values in its slots
+    /// and `match_command` must answer with this action. So whatever decides what runs
+    /// (which trigger is tried first, a payload that is wanted, a keystroke that cannot be
+    /// sent, the case of a word) decides what is listed, by the same code.
+    ///
+    /// - A choice is shown with the words that run this action; the others are left out.
+    /// - A number is shown only if both ends of its range run this action. (With no upper
+    ///   limit, the lowest number and 12 are tried.)
+    /// - Slots are tried together, up to [`Self::MOST_TRIED`] combinations, to find values
+    ///   that work; a trigger with none among those is not shown.
+    fn row_that_runs(
+        &self,
+        ctx: &TargetContext,
+        plugin: &PluginSpec,
+        action: &PluginAction,
+        parts: &[TriggerPart],
+    ) -> Option<SpokenCommand> {
+        let runs = |values: &[String]| -> bool {
+            let mut values = values.iter();
+            let mut said: Vec<String> = parts
+                .iter()
+                .map(|p| match p {
+                    TriggerPart::Word(w) => w.clone(),
+                    TriggerPart::Slot(_) => values.next().cloned().unwrap_or_default(),
+                })
+                .collect();
+            if action.require_payload {
+                said.push("notes".to_string());
+            }
+            self.match_command(&said.join(" "), ctx)
+                .is_some_and(|plan| plan.plugin_id == plugin.id && plan.action_id == action.id)
+        };
+        let slots: Vec<&Slot> = parts
+            .iter()
+            .filter_map(|p| match p {
+                TriggerPart::Slot(slot) => Some(slot),
+                TriggerPart::Word(_) => None,
+            })
+            .collect();
+        let options: Vec<Vec<String>> = slots
+            .iter()
+            .map(|slot| match &slot.kind {
+                SlotKind::Number { min, max } => {
+                    let top = if *max == u64::MAX { (*min).max(12) } else { *max };
+                    let mut ends = vec![min.to_string(), top.to_string()];
+                    ends.dedup();
+                    ends
+                }
+                SlotKind::Choice(words) => words.clone(),
+            })
+            .collect();
+        // Values that work together: the first combination that runs this action.
+        let combinations = options
+            .iter()
+            .try_fold(1usize, |n, o| n.checked_mul(o.len()))
+            .unwrap_or(usize::MAX)
+            .min(Self::MOST_TRIED);
+        let base = (0..combinations)
+            .map(|mut n| {
+                options
+                    .iter()
+                    .map(|o| {
+                        let value = o[n % o.len()].clone();
+                        n /= o.len();
+                        value
+                    })
+                    .collect::<Vec<String>>()
+            })
+            .find(|values| runs(values))?;
+        // Then each slot on its own, the others held at those values.
+        let mut kept: Vec<SlotKind> = Vec::with_capacity(slots.len());
+        for (i, slot) in slots.iter().enumerate() {
+            let works = |value: &String| {
+                let mut values = base.clone();
+                values[i] = value.clone();
+                runs(&values)
+            };
+            match &slot.kind {
+                SlotKind::Number { .. } => {
+                    if !options[i].iter().all(works) {
+                        return None;
+                    }
+                    kept.push(slot.kind.clone());
+                }
+                SlotKind::Choice(words) => {
+                    kept.push(SlotKind::Choice(words.iter().filter(|w| works(w)).cloned().collect()));
+                }
+            }
+        }
+        let mut kept = kept.into_iter();
+        let shown: Vec<TriggerPart> = parts
+            .iter()
+            .map(|p| match p {
+                TriggerPart::Word(w) => TriggerPart::Word(w.clone()),
+                TriggerPart::Slot(slot) => TriggerPart::Slot(Slot {
+                    name: slot.name.clone(),
+                    kind: kept.next().unwrap_or_else(|| slot.kind.clone()),
+                }),
+            })
+            .collect();
+        Some(spoken_command(action, &shown))
+    }
+
+    /// The most combinations of slot values tried for one trigger.
+    const MOST_TRIED: usize = 256;
 
     fn match_pass(
         &self,
@@ -1245,14 +1329,17 @@ fn trigger_can_run(action: &PluginAction, parts: &[TriggerPart]) -> bool {
         })
         .collect();
     // The slots are tried together: `{a:foo|up} {b:bar|down}` runs as "up down", though
-    // neither slot's first word is a key. A trigger with more combinations than this is
-    // taken to have one that works, and not searched.
-    const MOST_TRIED: usize = 256;
-    let combinations = values.iter().map(Vec::len).product::<usize>();
+    // neither slot's first word is a key. A trigger with more combinations than are tried is
+    // not searched here; the list asks the matcher about it (`row_that_runs`).
+    // Too many to multiply is more than are tried.
+    let combinations = values
+        .iter()
+        .try_fold(1usize, |n, v| n.checked_mul(v.len()))
+        .unwrap_or(usize::MAX);
     if combinations == 0 {
         return false;
     }
-    if combinations > MOST_TRIED {
+    if combinations > PluginRegistry::MOST_TRIED {
         return true;
     }
     (0..combinations).any(|mut n| {
@@ -1281,27 +1368,6 @@ fn trigger_rank(parts: &[TriggerPart]) -> std::cmp::Reverse<(usize, usize)> {
         })
         .sum();
     std::cmp::Reverse((parts.len(), letters))
-}
-
-/// True if `first` matches everything `second` does, word for word and value for value: tried
-/// before it, `first` is the trigger that runs.
-fn trigger_covers(first: &[TriggerPart], second: &[TriggerPart]) -> bool {
-    first.len() == second.len()
-        && first.iter().zip(second).all(|(a, b)| match (a, b) {
-            (TriggerPart::Word(a), TriggerPart::Word(b)) => a == b,
-            (TriggerPart::Slot(a), TriggerPart::Word(b)) => match &a.kind {
-                SlotKind::Choice(options) => options.contains(b),
-                SlotKind::Number { .. } => false,
-            },
-            (TriggerPart::Word(_), TriggerPart::Slot(_)) => false,
-            (TriggerPart::Slot(a), TriggerPart::Slot(b)) => match (&a.kind, &b.kind) {
-                (SlotKind::Number { min: a0, max: a1 }, SlotKind::Number { min: b0, max: b1 }) => {
-                    a0 <= b0 && b1 <= a1
-                }
-                (SlotKind::Choice(a), SlotKind::Choice(b)) => b.iter().all(|o| a.contains(o)),
-                _ => false,
-            },
-        })
 }
 
 /// How a trigger of `action` is said, for the list: its words, with what the speaker supplies
@@ -3656,10 +3722,76 @@ steps = [{ kind = "send_keys", keys = "{{a}}" }, { kind = "send_keys", keys = "{
         let ctx = notepad_ctx(false);
         // Neither "foo" nor "bar" is a key, but "up down" is two that are.
         assert!(reg.match_command("choose up down", &ctx).is_some());
+        // The row offers the words that run it, and no others.
+        assert_eq!(every_row_runs_its_action(&reg), ["choose <up> <down>"]);
+    }
+
+    #[test]
+    fn the_list_is_what_the_matcher_runs_in_the_awkward_cases() {
+        // A choice partly taken: "up" is a key and runs `a`; "foo" and "bar" are not, so the
+        // matcher passes `a` over and runs `b`.
+        let reg = pack_of(&[
+            ("a", &["choose {key:up|foo|bar}"], "{{key}}"),
+            ("b", &["choose {key:foo|bar}"], "F6"),
+        ]);
+        assert_eq!(every_row_runs_its_action(&reg), ["choose <up>", "choose <foo|bar>"]);
+        let ctx = notepad_ctx(false);
+        assert_eq!(reg.match_command("choose bar", &ctx).map(|p| p.action_id), Some("b".into()));
+
+        // A range taken by two earlier ones between them: `c` never runs.
+        let reg = pack_of(&[
+            ("a", &["tab {n:number:1-4}"], "Ctrl+{{n}}"),
+            ("b", &["tab {n:number:5-8}"], "Ctrl+{{n}}"),
+            ("c", &["tab {n:number:3-6}"], "Alt+{{n}}"),
+            // Partly taken: 9 runs `d`, 3 does not, so the row would mislead.
+            ("d", &["tab {n:number:3-9}"], "Alt+{{n}}"),
+        ]);
         assert_eq!(
-            said(&reg.commands_for(&ctx, "Notepad").anywhere),
-            ["choose <foo|up> <bar|down>"]
+            every_row_runs_its_action(&reg),
+            ["tab <number 1-4>", "tab <number 5-8>"]
         );
+
+        // The case of a choice is not what is said.
+        let reg = pack_of(&[
+            ("a", &["choose {w:Up|down}"], "F5"),
+            ("b", &["choose {w:up|down}"], "F6"),
+        ]);
+        assert_eq!(every_row_runs_its_action(&reg), ["choose <Up|down>"]);
+
+        // More slots than can be multiplied, let alone tried: no row, and no overflow.
+        let many: String = (0..70).map(|i| format!(" {{s{i}:foo|bar}}")).collect();
+        let reg = pack_of(&[("a", &[&format!("choose{many}")], "{{s0}}")]);
+        assert!(every_row_runs_its_action(&reg).is_empty());
+    }
+
+    #[test]
+    fn an_action_that_wants_words_does_not_take_the_bare_trigger() {
+        // "note" alone runs `b`: `a` wants words after it. Both have a row.
+        let spec: PluginSpec = toml::from_str(
+            r#"
+id = "p"
+label = "P"
+
+[[actions]]
+id = "a"
+label = "a"
+triggers = ["note"]
+allow_in_editable = true
+require_payload = true
+steps = [{ kind = "paste_payload" }]
+
+[[actions]]
+id = "b"
+label = "b"
+triggers = ["note"]
+allow_in_editable = true
+require_payload = false
+steps = [{ kind = "send_keys", keys = "F6" }]
+"#,
+        )
+        .expect("valid pack");
+        let reg = PluginRegistry::from_specs(vec![spec]);
+        assert_eq!(every_row_runs_its_action(&reg), ["note <text>", "note"]);
     }
 
     #[test]

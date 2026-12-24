@@ -236,6 +236,10 @@ impl SilentHold {
     /// when the meter was built. The daemon logs the peak so it can be set from real holds.
     pub const SPEECH_RMS: f32 = 0.012;
 
+    /// With the list up, a release whose recording holds less sound than this is a silent
+    /// one. The start sound is 64 ms; a spoken word is several times that. Untuned.
+    pub const SPOKEN_MS: u64 = 150;
+
     /// Feeds one level, `at_ms` after recording started.
     pub fn hear(&mut self, at_ms: u64, rms: f32) {
         if at_ms >= Self::IGNORE_MS && rms > self.peak {

@@ -65,6 +65,23 @@ pub fn trim_silence(samples: &[f32], sample_rate: u32, rms_threshold: f32) -> Ve
     samples[start..end].to_vec()
 }
 
+/// How much of a recording is not silence, in ms: its 30 ms frames at or above
+/// `rms_threshold`, the same frames [`trim_silence`] calls active. Unlike the trimmed length,
+/// this does not count the quiet between two sounds or the padding kept around them, so a
+/// single short sound (the start cue, picked up by the microphone) stays short.
+pub fn active_ms(samples: &[f32], sample_rate: u32, rms_threshold: f32) -> u64 {
+    let frame_len = (sample_rate as usize / 100).max(1) * 3;
+    let active: usize = samples
+        .chunks(frame_len)
+        .filter(|chunk| {
+            let mean_sq = chunk.iter().map(|s| s * s).sum::<f32>() / chunk.len() as f32;
+            mean_sq.sqrt() >= rms_threshold
+        })
+        .map(<[f32]>::len)
+        .sum();
+    (active as u64 * 1000) / u64::from(sample_rate.max(1))
+}
+
 /// Encodes mono f32 samples (-1.0..=1.0) into a standard 16-bit PCM WAV byte buffer.
 pub fn encode_wav_16khz(samples: &[f32]) -> Vec<u8> {
     let num_samples = samples.len() as u32;
@@ -104,6 +121,28 @@ mod tests {
         assert_eq!(&wav[0..4], b"RIFF");
         assert_eq!(&wav[8..12], b"WAVE");
         assert_eq!(wav.len(), 44 + 8);
+    }
+
+    #[test]
+    fn a_short_burst_is_little_sound_however_long_the_trimmed_recording() {
+        let rate = TARGET_SAMPLE_RATE;
+        let ms = |n: u32| (rate * n / 1000) as usize;
+        // Two seconds of silence with a 60 ms burst in it, as a start cue picked up by the
+        // microphone would be.
+        let mut hold = vec![0.0f32; ms(2000)];
+        for s in &mut hold[ms(300)..ms(360)] {
+            *s = 0.2;
+        }
+        // Trimming pads it past the 1/6 s that counts as "something recorded"...
+        assert!(trim_silence(&hold, rate, 0.002).len() >= rate as usize / 6);
+        // ...but there is under 150 ms of sound in it.
+        assert!(active_ms(&hold, rate, 0.002) < 150);
+        // A word is more.
+        for s in &mut hold[ms(900)..ms(1300)] {
+            *s = 0.01;
+        }
+        assert!(active_ms(&hold, rate, 0.002) >= 400);
+        assert_eq!(active_ms(&[], rate, 0.002), 0);
     }
 
     #[test]

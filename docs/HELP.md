@@ -157,7 +157,11 @@ The list only shows commands that would run right now. A pack you have switched 
 
 *"more"* is a command only while the list is showing. At any other time it is an ordinary word.
 
-If the list does not appear, vaak heard something in that first half second (a noisy room is enough). The daemon log has a line starting `[LIST]` for every hold of the command key, with the level it heard.
+If the list does not appear, it is one of these:
+
+- **vaak heard something in that first half second.** A noisy room is enough. The daemon log has a line starting `[LIST]` for each hold of the command key that you let go of, with the level it heard. A hold you cancel with `Esc` writes no such line.
+- **Nothing can be said in that window.** With every pack switched off, or none that applies there, there is no list to show.
+- **You use the older pill.** The list is drawn by the default (Rune) pill only. With `backend = "gdi"` under `[hud]` in `config.toml` (Windows), it never appears.
 
 ### Global Launcher, Media & Snippets (`zz-global.toml`)
 - `"youtube <query>"` / `"search youtube <query>"`: Opens YouTube search in your browser.

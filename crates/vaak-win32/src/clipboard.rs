@@ -32,7 +32,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_CONTROL, VK_RETURN, VK_SHIFT, VK_V,
 };
 #[cfg(windows)]
-use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 
 #[cfg(windows)]
 use crate::{CF_CAN_INCLUDE_HISTORY, CF_CAN_UPLOAD_CLOUD, CF_EXCLUDE_MONITOR};
@@ -320,6 +320,39 @@ pub fn foreground_unchanged(expected_hwnd: isize) -> bool {
     expected_hwnd == 0 || unsafe { GetForegroundWindow().0 as isize } == expected_hwnd
 }
 
+/// True if the app a command was aimed at (`ctx`) is still in front: the same window, or
+/// another window of the same process (see [`vaak_core::ports::same_target_app`]). An unknown
+/// start window (`ctx.hwnd == 0`) always passes.
+///
+/// Windows reports no foreground window for a moment while one is being activated, which is
+/// exactly when a command's own keys have just opened a dialog. So "none" is asked again for
+/// a short while before it counts as "not this app".
+#[cfg(windows)]
+pub fn target_app_in_front(ctx: &TargetContext) -> bool {
+    app_in_front(ctx.hwnd, ctx.pid)
+}
+
+/// [`target_app_in_front`] for any window: true if `hwnd`, or another window of process
+/// `pid`, is in front. A `hwnd` of 0 (not known) always passes.
+#[cfg(windows)]
+pub fn app_in_front(hwnd: isize, target_pid: u32) -> bool {
+    if hwnd == 0 {
+        return true;
+    }
+    for attempt in 0..8 {
+        let front = unsafe { GetForegroundWindow() };
+        if !front.0.is_null() {
+            let mut pid: u32 = 0;
+            unsafe { GetWindowThreadProcessId(front, Some(&mut pid)) };
+            return vaak_core::ports::same_target_app(hwnd, target_pid, front.0 as isize, pid);
+        }
+        if attempt < 7 {
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+    false
+}
+
 #[cfg(windows)]
 pub struct Win32ClipboardInjector;
 
@@ -331,8 +364,9 @@ impl Win32ClipboardInjector {
     /// check runs just before the paste keystroke; a switch inside the same window (a browser
     /// or terminal tab, a herdr pane) is not detected.
     ///
-    /// Plugin steps keep using plain `inject`: `Win32ActionExecutor` checks the window once
-    /// before its steps, and a pack may switch windows itself (e.g. `Ctrl+N`, then paste).
+    /// Plugin steps use plain `inject` instead. `Win32ActionExecutor` does its own check before
+    /// each step, against the app and not the window ([`target_app_in_front`]), because a
+    /// pack may open a window itself (e.g. `Ctrl+N`, then paste).
     pub fn inject_into_start_window(
         &self,
         text: &str,

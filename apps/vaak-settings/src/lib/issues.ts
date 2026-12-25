@@ -1,10 +1,10 @@
 // What's wrong, in one place. Home lists these, the sidebar's status line summarises them, the pill says the blocking
 // one when you try to dictate, and Input marks the row it concerns. Each issue says what happened and offers the one
 // thing that fixes it, in place — never a trip through setup.
-import type { Status } from "@/data";
+import type { PackReport, PluginInfo, Status } from "@/data";
 
 export type Issue = {
-  id: "not-running" | "model-missing" | "downloading" | "speech-stopped" | "mic-missing" | "no-gpu" | "wsl";
+  id: "not-running" | "model-missing" | "downloading" | "speech-stopped" | "mic-missing" | "no-gpu" | "wsl" | "packs";
   /** true: you can't dictate until it's dealt with. false: vaak works, but something needs a look or a decision. */
   blocking: boolean;
   kind: "problem" | "decision";
@@ -19,12 +19,28 @@ export type Issue = {
 
 export const pct = (s: Status["speech"]) => (s.download ? Math.round((s.download.doneMb / s.sizeMb) * 100) : 0);
 
-export function issuesOf(s: Status): Issue[] {
+/** How many of a pack's actions, and ways of saying them, are left out. */
+export const leftOut = (p: PluginInfo) => p.actions.reduce((n, a) => n + a.problems.length, 0);
+
+/** Everything in the packs folder that will not run as written: what is left out of each pack, and the files that are not packs. */
+export const packMistakes = (r: PackReport) => r.unread.length + r.packs.reduce((n, p) => n + leftOut(p), 0);
+
+/** The voice-action packs are read from disk by Settings, so their mistakes are known whether or not vaak is running. */
+function packIssue(r?: PackReport): Issue[] {
+  const n = r ? packMistakes(r) : 0;
+  if (!r || n === 0) return [];
+  const files = [...r.packs.filter((p) => leftOut(p) > 0).map((p) => p.file), ...r.unread.map((f) => f.file)];
+  return [{ id: "packs", blocking: false, kind: "problem",
+    title: n === 1 ? "A voice-action pack has a mistake" : `Voice-action packs have ${n} mistakes`,
+    sub: `In ${files.join(", ")}. Whatever is affected does not run; the other commands still work.`, action: "Show" }];
+}
+
+export function issuesOf(s: Status, packs?: PackReport): Issue[] {
   const out: Issue[] = [];
   if (!s.running) {
     out.push({ id: "not-running", blocking: true, kind: "problem", title: "vaak isn't running",
       sub: "Dictation is off. Settings still save here and apply when vaak starts.", action: "Start vaak" });
-    return out; // everything else is unknown while vaak is off
+    return [...out, ...packIssue(packs)]; // everything else is unknown while vaak is off
   }
   const sp = s.speech;
   if (sp.state === "missing")
@@ -50,6 +66,9 @@ export function issuesOf(s: Status): Issue[] {
     out.push({ id: "wsl", blocking: false, kind: "decision", title: "Type straight into WSL",
       sub: "Lets vaak see which tmux pane and Neovim mode you're in, and paste there directly. Today it pastes through Windows Terminal.",
       action: "Set up" });
+  // after the microphone: it stops some commands, never dictation
+  const firstDecision = out.findIndex((i) => i.kind === "decision");
+  out.splice(firstDecision === -1 ? out.length : firstDecision, 0, ...packIssue(packs));
   return out;
 }
 

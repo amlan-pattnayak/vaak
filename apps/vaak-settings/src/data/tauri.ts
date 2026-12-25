@@ -17,7 +17,10 @@ import type {
   ModelSettings,
   ModesSettings,
   PillSettings,
-  PluginInfo,
+  PackReport,
+  TryKey,
+  TryOutcome,
+  TryWindow,
   PrivacySettings,
   ProviderCheckResult,
   ProviderDraft,
@@ -126,6 +129,30 @@ const MODE_SUMMARIES: Record<string, string> = {
   "shell-translate": "Turns plain English into a shell command (never runs it).",
 };
 
+/** `get_pack_report`, as Rust sends it. */
+type RawPackReport = {
+  packs: {
+    id: string;
+    label: string;
+    enabled: boolean;
+    file: string;
+    processes: string[];
+    window_titles: string[];
+    actions: {
+      id: string;
+      label: string;
+      say: string | null;
+      also: string[];
+      on_dictation_key: boolean;
+      review_first: boolean;
+      problems: string[];
+    }[];
+  }[];
+  unread_files: { file: string; why: string }[];
+  /** Changes whenever a pack file is saved, even when nothing above does (an edit to a step). */
+  revision: string;
+};
+
 export function createTauriBridge(): Bridge {
   const listeners = new Set<() => void>();
   const notify = () => listeners.forEach((fn) => fn());
@@ -206,6 +233,22 @@ export function createTauriBridge(): Bridge {
   window.setInterval(() => {
     fetchStatus().catch(() => {});
   }, 3000);
+
+  // The packs are files someone edits in another app, so nothing here knows when one is saved. Read them again
+  // when this window comes back to the front, and every few seconds while it is in view beside the editor; tell
+  // the pages only when what was read is different.
+  let lastPacks: string | undefined;
+  const fetchPacks = async () => {
+    const raw = await invoke<RawPackReport>("get_pack_report");
+    const sig = JSON.stringify(raw);
+    const changed = lastPacks !== undefined && sig !== lastPacks;
+    lastPacks = sig;
+    if (changed) notify();
+    return raw;
+  };
+  const lookAtPacks = () => { if (document.visibilityState === "visible") fetchPacks().catch(() => {}); };
+  window.addEventListener("focus", lookAtPacks);
+  window.setInterval(lookAtPacks, 3000);
 
   const loadConfig = () => invoke<RustConfig>("get_config");
   const saveConfig = async (cfg: RustConfig) => {
@@ -442,38 +485,43 @@ export function createTauriBridge(): Bridge {
       notify();
     },
 
-    async plugins(): Promise<PluginInfo[]> {
-      const raw = await invoke<
-        {
-          id: string;
-          label: string;
-          enabled: boolean;
-          match: { processes: string[]; window_title_contains: string[] };
-          actions: {
-            id: string;
-            label: string;
-            triggers: string[];
-            safety: "read_only" | "mutating";
-            require_payload: boolean;
-            auto_submit: boolean;
-          }[];
-        }[]
-      >("get_plugins");
-      return raw.map((p) => ({
-        id: p.id,
-        label: p.label,
-        enabled: p.enabled,
-        processes: p.match.processes,
-        windowTitles: p.match.window_title_contains,
-        actions: p.actions.map((a) => ({
-          id: a.id,
-          label: a.label,
-          triggers: a.triggers,
-          safety: a.safety,
-          requirePayload: a.require_payload,
-          autoSubmit: a.auto_submit,
+    async packs(): Promise<PackReport> {
+      const raw = await fetchPacks();
+      return {
+        packs: raw.packs.map((p) => ({
+          id: p.id,
+          label: p.label,
+          enabled: p.enabled,
+          file: p.file,
+          processes: p.processes,
+          windowTitles: p.window_titles,
+          actions: p.actions.map((a) => ({
+            id: a.id,
+            label: a.label,
+            say: a.say,
+            also: a.also,
+            onDictationKey: a.on_dictation_key,
+            reviewFirst: a.review_first,
+            problems: a.problems,
+          })),
         })),
-      }));
+        unread: raw.unread_files.map((f) => ({ file: f.file, why: f.why })),
+      };
+    },
+
+    async tryCommand(words: string, window: TryWindow): Promise<TryOutcome> {
+      type RawPlan = { pack_label: string; action_label: string; payload: string; steps: string[]; review_first: boolean };
+      type RawKey = { plan: RawPlan | null; why_not: string[] };
+      const raw = await invoke<{ command_key: RawKey; dictation_key: RawKey }>("try_voice_command", {
+        words,
+        // The fields of a struct keep the names Rust gives them.
+        window: { process: window.process, title: window.title, text_field: window.textField, terminal: window.terminal },
+      });
+      const key = (k: RawKey): TryKey => ({
+        plan: k.plan && { pack: k.plan.pack_label, action: k.plan.action_label, payload: k.plan.payload, steps: k.plan.steps, reviewFirst: k.plan.review_first },
+        whyNot: k.why_not,
+      });
+      return { commandKey: key(raw.command_key), dictationKey: key(raw.dictation_key) };
     },
 
     async setPluginEnabled(id: string, enabled: boolean) {
@@ -770,6 +818,10 @@ export function createTauriBridge(): Bridge {
 
     async openFolder(path: string) {
       await invoke("open_folder", { path });
+    },
+
+    async openPackFile(file: string) {
+      await invoke("open_pack_file", { file });
     },
 
     async openExternalUrl(url: string) {

@@ -226,7 +226,34 @@ that were turned down are in `../../../docs/05-ui-stack-and-design-research.md` 
   that open sub-pages (Your modes, Apps and terminals, Inside terminal panes, Voice actions; each shows its count), and
   the fallback mode. **Your modes** makes each mode understandable at a glance (plain-English purpose + concrete
   *"What you say → What vaak writes"* example) and creates or edits custom modes alongside built-ins; **Voice actions**
-  holds the plugin toggles. Chosen from four layouts in `docs/prototypes/modes-ia.html`.
+  holds the plugin toggles. Each action shows how it is said: what the user supplies is in angle
+  brackets, never in the pack's own syntax (`go to line <number>`, `scroll <up|down>`, and `<text>` for a free
+  payload). Chosen from four layouts in `docs/prototypes/modes-ia.html`.
+- **Voice actions, for someone writing a pack** (owner chose "in place" over "gathered at the top" from a prototype,
+  2026-12-24):
+  - **vaak says how an action is said**, not the page: the first way that runs, then the others after "also:". A way
+    of saying it that is left out is never offered as the way to say it.
+  - **The page is there whenever the folder has a file**, even if none of them is a pack: the reasons are the
+    point.
+  - **A mistake shows where it is.** The pack's row carries a count ("2 mistakes"); opened, the reason sits under the
+    action it is about, with the file's name at the foot. An action that cannot run at all has no way to say it and
+    is tagged "Does not run". A file that is not a pack is a row of its own, tagged "Not a pack yet", with the
+    parser's reason. The Modes overview row adds the count after "N of M on".
+  - **Mistakes are ink** with the TriangleAlert icon, like every other problem (§3). The prototype drew them in
+    amber; amber means cloud, so the page does not.
+  - **Try a command** comes first on the page: a field for the words, the app in front, whether the cursor is in
+    a text field, and whether the app is a terminal (asked apart from the app, since a pack may be made for a
+    terminal). An answer to what was asked a moment ago is dimmed until the new one arrives, so a green check never
+    stands beside words it was not given for. The app is chosen, never detected, because Settings is the window in front while you try. The
+    answer has one column for each key, and a fixed height so the packs below do not move. A command that would run
+    shows a green check (a check that passed, §3) and its steps in order; otherwise "Runs nothing" and why.
+  - **Steps scroll inside the answer** when a command has more than fit, so the last step is never cut off unseen.
+  - **Open file** is at the foot of an opened pack, beside the file's name, and on the row of a file that is not a
+    pack. It opens that one file in the app this PC uses for `.toml`; **Open folder** on the group opens the folder.
+  - **Pack mistakes are an issue like any other** (§8): Home's "Needs a look" has a row naming the files, with
+    "Show" leading here, and the sidebar says "Needs a look". It does not block dictation.
+  - **Settings reads the packs itself, from disk**, when its window comes to the front and every 3 s while in view.
+    A file saved in an editor shows here without a click, and the mistakes are known while vaak is not running.
 - **Dictionary page (shipped — unified single list):** Merges terms, 1–3 spoken voice calibration samples (smart VAD
   auto-stop), and auto-learned or manual mishearings into a single expandable **Your words** list (one row per word,
   A–Z, in pages; see Long lists; the options are in `docs/prototypes/lists-ia.html`), with a top **Add / Add & teach** bar and live **Test sentence** before/after verification (`Whisper heard → vaak wrote ✓`).
@@ -256,7 +283,7 @@ that were turned down are in `../../../docs/05-ui-stack-and-design-research.md` 
 
 ## 8. Unhappy states
 
-- **One source:** `issuesOf(status)` (`src/lib/issues.ts`) feeds Home's "Needs a look" and "Needs a decision", the
+- **One source:** `issuesOf(status, packs)` (`src/lib/issues.ts`) feeds Home's "Needs a look" and "Needs a decision", the
   sidebar status line, the warning the pill shows, and the problem lines on Input. Diagnostics reads the same status.
   A problem never appears in one place and goes missing in another.
 - **Each issue has two flags:**
@@ -274,7 +301,7 @@ that were turned down are in `../../../docs/05-ui-stack-and-design-research.md` 
 - **Empty states** use the real pill as their picture, never a hand-drawn illustration. "No history yet" and
   "history is off" are different states.
 - **Scenarios** (`?s=`): `ok`, `first-run`, `downloading`, `no-gpu`, `speech-stopped`, `mic-missing`, `vaak-off`,
-  `history-off`, `long`, `wsl-off`, `full` (History at its cap of 50, a 149-word Dictionary), `models-loading`, `sleeping`. A new state gets a scenario, and every page has to read right in it.
+  `history-off`, `long`, `wsl-off`, `full` (History at its cap of 50, a 149-word Dictionary), `models-loading`, `sleeping`, `pack-problems` (a pack with a way of saying a command left out and a command that cannot run, and a file that is not a pack). A new state gets a scenario, and every page has to read right in it.
 
 ## 9. The pill
 
@@ -306,6 +333,33 @@ something Rune can draw.
 
   Chosen at the time of build for a distinct broadcast-meter look rather than vertical equalizer bars. The Rune pill uses the same numbers
   (`src/components/meters.tsx`).
+- **The command list ("what can I say")** is a box 10 px from the pill, on the side away from the screen edge. It
+  appears when the command key is held for 0.6 s with nothing said. The owner chose it from three prototypes on
+  2026-12-23 (a full panel, this short list, and a strip on the pill).
+  - **The short list** is as wide as the widest pill (386 px) and always six rows tall, so it never changes size
+    as the app in front changes. Each row is what to say and, at the right, what it does. Values the speaker
+    supplies are grey and in angle brackets: `go to line <number>`, `open file <text>`. The last line names one
+    command that works in every app and offers the word that shows the rest: `say more for 18 others`. That
+    example is shown whole, values included (`google <text>`), so saying it as shown runs it; it is the first
+    such command of 16 characters or fewer, and there is none if all are longer. A number with a range says the
+    range: `tab <number 1-8>`.
+  - **The full list**, after "more", is two columns of 13 lines, 560 px wide: the app's commands, then
+    "Anywhere". It does not scroll, because the pill's window takes no input; a list too long for it ends in
+    "and N more, listed in Settings".
+  - **Order:** in "Anywhere", the launcher (web searches, media, snippets) leads, then meetings, and selection
+    editing comes last, because it only does something with text selected (owner's decision, 2026-12-24). So the
+    example on the short list's last line is never a command that needs a selection. A pack may set `order`.
+  - **Every row is a command that runs.** The list comes from the matcher's own pass, so a command that is
+    switched off, broken, or blocked while a text field is focused is not shown. A full list left up from "more"
+    is drawn again at the next hold if the window in front can be told something else.
+  - **Whether a release was silent is decided from the recording**, as for any hold, never from the level that
+    opens the list. A quiet command said with the list up still runs.
+  - **Type:** what to say is key text, so IBM Plex Mono; descriptions and the last line are Inter. Colours are
+    the pill's own, in both themes.
+  - **It is a window of its own** (`list_view` in `crates/vaak-hud-rune`), so nothing about the pill changes when
+    it shows. It appears and goes at once; only its window fades where the platform can.
+  - **Not built:** the row for the command being said does not light up (the words are only known after the key
+    is let go), and the full list needs the key let go after "more" for the same reason.
 
 ## 10. Checking work
 

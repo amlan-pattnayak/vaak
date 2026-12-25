@@ -16,6 +16,7 @@ vaak-core = { path = "../vaak-core" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 cpal = "0.15"
+dbus = "0.9"
 evdev = "0.13"
 libc = "0.2"
 x11rb = { version = "0.13", features = ["xtest"] }

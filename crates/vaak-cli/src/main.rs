@@ -20,7 +20,9 @@ use vaak_core::wav::{encode_wav_16khz, trim_silence, TARGET_SAMPLE_RATE};
 
 #[cfg(windows)]
 mod sys {
-    pub use vaak_win32::action::{ActionOutcome, Win32ActionExecutor as PlatformActionExecutor};
+    pub use vaak_win32::action::{
+        ActionFailure, ActionOutcome, Win32ActionExecutor as PlatformActionExecutor,
+    };
     pub use vaak_win32::audio::{
         default_input_device_name, WasapiAudioCapture as PlatformAudioCapture,
     };
@@ -29,6 +31,7 @@ mod sys {
         Win32ClipboardInjector as PlatformClipboardInjector,
     };
     pub use vaak_win32::context::Win32ContextDetector as PlatformContextDetector;
+    pub use vaak_win32::hotkey::wait_modifiers_released;
     pub use vaak_win32::hotkey::Win32HotkeyProvider as PlatformHotkeyProvider;
     pub use vaak_win32::ipc_server::{run_ipc_server, IpcCommand, IpcServerHandles};
     pub use vaak_win32::memory::{gpu_bytes_by_process, processes_mb, system_mb};
@@ -40,7 +43,9 @@ mod sys {
 
 #[cfg(target_os = "linux")]
 mod sys {
-    pub use vaak_linux::action::{ActionOutcome, LinuxActionExecutor as PlatformActionExecutor};
+    pub use vaak_linux::action::{
+        ActionFailure, ActionOutcome, LinuxActionExecutor as PlatformActionExecutor,
+    };
     pub use vaak_linux::audio::{
         default_input_device_name, LinuxAudioCapture as PlatformAudioCapture,
     };
@@ -49,6 +54,7 @@ mod sys {
         LinuxClipboardInjector as PlatformClipboardInjector,
     };
     pub use vaak_linux::context::LinuxContextDetector as PlatformContextDetector;
+    pub use vaak_linux::hotkey::wait_modifiers_released;
     pub use vaak_linux::hotkey::LinuxHotkeyProvider as PlatformHotkeyProvider;
     pub use vaak_linux::ipc_server::{run_ipc_server, IpcCommand, IpcServerHandles};
     pub use vaak_linux::memory::{gpu_bytes_by_process, processes_mb, system_mb};
@@ -377,6 +383,39 @@ fn paste_failed_messages(history_on: bool) -> (String, String) {
     )
 }
 
+/// Pill text and History note for a voice action that stopped part-way
+/// ([`ActionOutcome::Failed`]). Every note says earlier steps may have run, because any step
+/// can follow others (a custom pack may send keys or paste before it opens a page).
+#[cfg(any(windows, target_os = "linux"))]
+fn action_failed_messages(failure: sys::ActionFailure) -> (&'static str, &'static str) {
+    match failure {
+        sys::ActionFailure::Launch => (
+            "Couldn't open the browser",
+            "Couldn't open the page in your browser, so this command stopped there. Earlier steps of the command may have run.",
+        ),
+        sys::ActionFailure::Keys => (
+            "Couldn't send the keys",
+            "Couldn't send this command's keystrokes, and no recovery copy was made. Earlier steps of the command may have run.",
+        ),
+        sys::ActionFailure::WindowChanged => (
+            "Window changed — command stopped",
+            "A different app came to the front, so this command stopped before its next step, and no recovery copy was made. Earlier steps of the command may have run.",
+        ),
+        sys::ActionFailure::AppNotFound => (
+            "App isn't open — command stopped",
+            "This command works in another app, and no open window of that app was found (or it did not come to the front in time), so the command stopped there. Earlier steps of the command may have run.",
+        ),
+        sys::ActionFailure::FocusRefused => (
+            "Couldn't switch windows — command stopped",
+            "This command needed to bring another window to the front and could not, so it stopped there. Earlier steps of the command may have run.",
+        ),
+        sys::ActionFailure::ModifierHeld => (
+            "Ctrl or Shift held — command stopped",
+            "Ctrl or Shift was held while this command was running, so it stopped before its next keystroke. Earlier steps of the command may have run.",
+        ),
+    }
+}
+
 /// Pill shown when a past dictation is copied for the user to paste (History → Paste elsewhere /
 /// Play, tray → Replay). Those requests come from Settings or the tray, so the window in front
 /// is not where the text belongs, and vaak copies instead of pasting.
@@ -387,12 +426,140 @@ const MIC_BUSY_DICTATING: &str = "vaak is recording a dictation — finish it, t
 
 /// Hides the pill after `ms`, for messages that should only show briefly.
 #[cfg(any(windows, target_os = "linux"))]
+/// Counts recordings started. A delayed pill hide belongs to the recording that scheduled it:
+/// if another has started since, the pill is showing that one's progress and must stay.
+///
+/// A mutex, not an atomic: a delayed hide holds it across "is this still my recording?" and
+/// the hide itself, and a new recording takes it to count itself before it shows anything.
+/// So the hide either finishes before the new recording's first pill state, or sees the new
+/// count and does nothing. It can never land in between.
+static RECORDINGS_STARTED: std::sync::Mutex<u64> = std::sync::Mutex::new(0);
+
+/// Marks the start of a recording. Call before showing any pill state for it.
+fn note_recording_started() {
+    *RECORDINGS_STARTED.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+}
+
+/// Hides the pill after `ms`, unless a new recording has started in the meantime.
 fn hide_hud_after(hud: &std::sync::Arc<dyn vaak_core::ports::HudOverlay>, ms: u64) {
     let hud = std::sync::Arc::clone(hud);
+    let scheduled_in = *RECORDINGS_STARTED.lock().unwrap_or_else(|e| e.into_inner());
     tokio::spawn(async move {
         tokio::time::sleep(Duration::from_millis(ms)).await;
-        hud.set_state(vaak_core::ports::HudState::Hidden);
+        // Held across the check and the hide; no await in between.
+        let started = RECORDINGS_STARTED.lock().unwrap_or_else(|e| e.into_inner());
+        if *started == scheduled_in {
+            hud.set_state(vaak_core::ports::HudState::Hidden);
+        }
     });
+}
+
+/// The "what can I say" list for the current hold of the command key. The daemon loop, the
+/// microphone callback and the timers that open and close the list all read and change it, so
+/// it sits behind a mutex. The lock is never held across an await.
+#[cfg(any(windows, target_os = "linux"))]
+#[derive(Default)]
+struct ListHold {
+    /// The hold the list may open for. `None` when the command key is not held.
+    hold_id: Option<u64>,
+    silence: vaak_core::command_list::SilentHold,
+    /// What this window can be told, worked out when the hold began.
+    list: Option<vaak_core::command_list::CommandList>,
+    /// The short list is on screen for this hold.
+    shown: bool,
+    /// The full list is on screen after "more". It stays through the next hold.
+    pinned: bool,
+    /// Counts pins, so a close timer closes only the pin that set it.
+    pin_id: u64,
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+type SharedListHold = std::sync::Arc<std::sync::Mutex<ListHold>>;
+
+/// How long the full list stays up waiting for a command before it closes by itself.
+#[cfg(any(windows, target_os = "linux"))]
+const PINNED_LIST_MS: u64 = 20_000;
+
+#[cfg(any(windows, target_os = "linux"))]
+fn lock_list(state: &SharedListHold) -> std::sync::MutexGuard<'_, ListHold> {
+    state.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Shows the short list once the command key has been held in silence for
+/// `SilentHold::OPEN_AFTER_MS`. It does nothing if the key was let go, if another hold has
+/// begun, if anything was said, or if the full list is already up.
+#[cfg(any(windows, target_os = "linux"))]
+fn open_list_after_silence(
+    hud: &std::sync::Arc<dyn vaak_core::ports::HudOverlay>,
+    state: &SharedListHold,
+    hold_id: u64,
+) {
+    use vaak_core::command_list::{CommandPanel, SilentHold};
+    let hud = std::sync::Arc::clone(hud);
+    let state = std::sync::Arc::clone(state);
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(SilentHold::OPEN_AFTER_MS)).await;
+        let mut st = lock_list(&state);
+        if st.hold_id != Some(hold_id) || st.pinned || st.silence.heard_speech() {
+            return;
+        }
+        let Some(list) = st.list.clone().filter(|l| !l.is_empty()) else {
+            return;
+        };
+        // `false` from a pill that cannot draw the list: then nothing is "shown", and "more"
+        // stays an ordinary word.
+        st.shown = hud.set_command_panel(Some(CommandPanel { list, full: false }));
+    });
+}
+
+/// Closes the full list after `PINNED_LIST_MS` if no command came. A hold in progress is left
+/// alone: its release closes the list.
+#[cfg(any(windows, target_os = "linux"))]
+fn close_pinned_list_later(
+    hud: &std::sync::Arc<dyn vaak_core::ports::HudOverlay>,
+    state: &SharedListHold,
+    pin_id: u64,
+) {
+    let hud = std::sync::Arc::clone(hud);
+    let state = std::sync::Arc::clone(state);
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(PINNED_LIST_MS)).await;
+        let mut st = lock_list(&state);
+        if st.pinned && st.pin_id == pin_id && st.hold_id.is_none() {
+            st.pinned = false;
+            hud.set_command_panel(None);
+        }
+    });
+}
+
+/// Closes the list when the handling of a released key ends, however it ends (there are many
+/// early exits between the release and the command running). `keep` leaves it up, for "more".
+#[cfg(any(windows, target_os = "linux"))]
+struct ListGuard {
+    hud: std::sync::Arc<dyn vaak_core::ports::HudOverlay>,
+    state: SharedListHold,
+    up: bool,
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+impl ListGuard {
+    fn close(&mut self) {
+        if std::mem::take(&mut self.up) {
+            lock_list(&self.state).pinned = false;
+            self.hud.set_command_panel(None);
+        }
+    }
+
+    fn keep(&mut self) {
+        self.up = false;
+    }
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+impl Drop for ListGuard {
+    fn drop(&mut self) {
+        self.close();
+    }
 }
 
 /// Silence after speech that ends a Dictionary voice sample: `audio.vad_min_silence_ms`, kept
@@ -634,7 +801,7 @@ async fn run_daemon(
     use vaak_core::ipc::{DaemonStatus, IpcMessage, IpcRequest};
     use vaak_core::ports::{
         AudioCapture, ContextDetector, HotkeyEvent, HotkeyProvider, HudState, InjectOutcome,
-        TargetContext,
+        RecordIntent, TargetContext,
     };
     use vaak_hud_rune::TrayAction;
     use sys::{
@@ -647,7 +814,18 @@ async fn run_daemon(
     let mut cfg = VaakConfig::load(&root.join("config.toml"))?;
     let mut dict = DictionaryConfig::load(&root.join("dictionary.toml")).unwrap_or_default();
     let mut modes = load_modes(&root.join("modes"))?;
-    let mut plugins = PluginRegistry::load_dir(&root.join("plugins")).unwrap_or_default();
+    // What the packs folder looked like when it was last read, to notice a pack saved by hand.
+    // Taken before the read, here and wherever the packs are read again: a file saved while
+    // they are being read then differs from this at the next key press, and is read then.
+    let packs_at_start = vaak_core::plugins::packs_fingerprint(&root.join("plugins"));
+    // A read that fails leaves no packs and nothing seen, so the next key press reads again.
+    let (mut plugins, mut packs_seen) = match PluginRegistry::load_dir(&root.join("plugins")) {
+        Ok(plugins) => (plugins, packs_at_start),
+        Err(e) => {
+            println!("[Plugin] WARN  could not read the packs: {e}");
+            (PluginRegistry::default(), Vec::new())
+        }
+    };
     // A broken pack file is skipped (the others still load); say which one.
     for e in plugins.load_errors() {
         println!("[Plugin] skipped: {e}");
@@ -657,6 +835,9 @@ async fn run_daemon(
 
     let audio = Arc::new(PlatformAudioCapture::new());
     let ctx_detector = PlatformContextDetector;
+    // Linux learns the focused control from accessibility events, so listen from startup.
+    #[cfg(target_os = "linux")]
+    vaak_linux::focus::start();
     let injector = PlatformClipboardInjector;
     let wsl_bridge = Arc::new(PlatformBridgeClient::new(""));
     let hotkeys = Arc::new(PlatformHotkeyProvider::new(cfg.hotkeys.double_tap_ms));
@@ -775,9 +956,16 @@ async fn run_daemon(
     )?;
     let mut active_ctx = TargetContext::default();
     let mut active_structured = false;
+    let mut active_intent = RecordIntent::Dictate;
     let mut is_recording = false;
+    // The "what can I say" list, and a count of command-key holds for its timers.
+    let list_hold: SharedListHold = Arc::new(std::sync::Mutex::new(ListHold::default()));
+    let mut hold_seq: u64 = 0;
     let mut sidecars_sleeping = false;
     let mut rec_started = Instant::now();
+    // Whether the recording under way began with the start sound. The setting can change
+    // while the key is held, and the sound is already in the recording by then.
+    let mut rec_had_cue = false;
     let mut last_activity = Instant::now();
     let mut idle_tick = tokio::time::interval(Duration::from_secs(60));
 
@@ -793,6 +981,7 @@ async fn run_daemon(
     println!("\nvaak is LIVE (IPC {} ready)!", ipc_endpoint_display());
     println!("  • Hold Right-Alt to dictate (double-tap for hands-free)");
     println!("  • Hold Right-Alt + Shift for structured Agent Prompt mode");
+    println!("  • Hold Ctrl, then Right-Alt, for a voice command");
     println!("  • Press Escape to cancel, or Ctrl+C here to quit.\n");
 
     loop {
@@ -979,11 +1168,13 @@ async fn run_daemon(
                                 cfg = new_cfg;
                                 dict = new_dict;
                                 modes = new_modes;
+                                let packs_now = vaak_core::plugins::packs_fingerprint(&root.join("plugins"));
                                 if let Ok(new_plugins) = PluginRegistry::load_dir(&root.join("plugins")) {
                                     for e in new_plugins.load_errors() {
                                         println!("[Plugin] skipped: {e}");
                                     }
                                     plugins = new_plugins;
+                                    packs_seen = packs_now;
                                 }
                                 // Keep local STT sidecar lifecycle aligned with live Settings changes.
                                 if matches!(cfg.resolve_stt(), ResolvedStt::External { .. }) {
@@ -1567,13 +1758,44 @@ async fn run_daemon(
             }
             Some(ev) = ev_rx.recv() => {
                 match ev {
-                    HotkeyEvent::StartRecording {
-                        structured_override,
-                    } => {
+                    HotkeyEvent::StartRecording { intent } => {
                         if is_recording {
                             continue;
                         }
+                        // Pending pill hides from earlier recordings no longer apply.
+                        note_recording_started();
+                        // Nor does a list timer from an earlier hold. The dictation key also
+                        // closes a list left up by "more": it was waiting for a command.
+                        {
+                            let mut st = lock_list(&list_hold);
+                            st.hold_id = None;
+                            st.shown = false;
+                            st.silence = Default::default();
+                            if intent != RecordIntent::Command && st.pinned {
+                                st.pinned = false;
+                                hud.set_command_panel(None);
+                            }
+                        }
                         last_activity = Instant::now();
+                        // A pack edited by hand takes effect on the next key press: no
+                        // restart, and no need to open Settings. Looking costs a directory
+                        // listing; the packs are read again only when a file has changed.
+                        let packs_now = vaak_core::plugins::packs_fingerprint(&root.join("plugins"));
+                        if packs_now != packs_seen {
+                            match PluginRegistry::load_dir(&root.join("plugins")) {
+                                Ok(new_plugins) => {
+                                    // Only a read that worked counts as seen; one that failed
+                                    // is tried again at the next key press.
+                                    packs_seen = packs_now;
+                                    println!("[Plugin] packs changed on disk; read again.");
+                                    for e in new_plugins.load_errors() {
+                                        println!("[Plugin] skipped: {e}");
+                                    }
+                                    plugins = new_plugins;
+                                }
+                                Err(e) => println!("[Plugin] WARN  could not read the packs again: {e}"),
+                            }
+                        }
                         active_ctx = ctx_detector.detect().unwrap_or_default();
                         if active_ctx.kind == vaak_core::ports::TargetKind::TerminalWsl
                             && !is_windows_shell_title(&active_ctx.window_title)
@@ -1591,7 +1813,8 @@ async fn run_daemon(
                             .and_then(|res| res.ok())
                             .flatten();
                         }
-                        active_structured = structured_override;
+                        active_intent = intent;
+                        active_structured = intent == RecordIntent::Structured;
                         let mode = resolve_mode(
                             &modes,
                             &cfg.general.default_mode,
@@ -1606,9 +1829,14 @@ async fn run_daemon(
                         let badge = matched_plug
                             .map(|p| p.label.clone())
                             .unwrap_or_else(|| format_target_badge(&active_ctx));
-                        let mode_label = mode
-                            .map(|m| m.label.clone())
-                            .unwrap_or_else(|| "DEFAULT".to_string());
+                        // On the command key (Ctrl + Right Alt) the words are matched against
+                        // voice commands and never pasted as dictation, whatever mode the window resolves to.
+                        let mode_label = if intent == RecordIntent::Command {
+                            "COMMAND".to_string()
+                        } else {
+                            mode.map(|m| m.label.clone())
+                                .unwrap_or_else(|| "DEFAULT".to_string())
+                        };
                         let cloud_active = mode.map(|m| cfg.is_cloud_active(m)).unwrap_or(false);
 
                         println!(
@@ -1626,8 +1854,27 @@ async fn run_daemon(
                         let badge_rms = badge.clone();
                         let mode_rms = mode_label.clone();
                         let last_draw = std::sync::Mutex::new(Instant::now());
+                        let list_rms = Arc::clone(&list_hold);
+                        let heard_from = Instant::now();
+                        // When the start sound plays, in ms after `heard_from`. Opening the
+                        // microphone can take hundreds of ms (a stream being recovered), and
+                        // the sound plays only once it is open, so the part of the hold that
+                        // is not judged is counted from the sound, not from here.
+                        const NOT_YET: u64 = u64::MAX;
+                        let cue_at = Arc::new(std::sync::atomic::AtomicU64::new(NOT_YET));
+                        let cue_at_rms = Arc::clone(&cue_at);
 
                         if let Err(e) = audio.start_recording(Box::new(move |rms| {
+                            // Every level counts towards "has anything been said". Never
+                            // wait on the lock here: this is the audio thread.
+                            let cue = cue_at_rms.load(Ordering::Relaxed);
+                            if cue != NOT_YET {
+                                if let Ok(mut st) = list_rms.try_lock() {
+                                    let since_cue =
+                                        (heard_from.elapsed().as_millis() as u64).saturating_sub(cue);
+                                    st.silence.hear(since_cue, rms);
+                                }
+                            }
                             if let Ok(mut last) = last_draw.try_lock() {
                                 if last.elapsed() >= Duration::from_millis(33) {
                                     *last = Instant::now();
@@ -1649,12 +1896,47 @@ async fn run_daemon(
                         }
                         rec_started = Instant::now();
                         is_recording = true;
+                        cue_at.store(heard_from.elapsed().as_millis() as u64, Ordering::Relaxed);
+                        rec_had_cue = cfg.general.sounds;
                         if cfg.general.sounds {
                             sys::play_sound(sys::SoundCue::Start);
+                        }
+                        // The command key held in silence shows what can be said here. The
+                        // list is worked out now, for the window the hold began in. A full
+                        // list already up from "more" stays up, and is drawn again if this
+                        // window can be told something else (another app in front, or the
+                        // cursor now in a text field), so it never offers what would not run.
+                        if intent == RecordIntent::Command {
+                            hold_seq += 1;
+                            let app = plugins
+                                .matched_plugin(&active_ctx)
+                                .map(|p| p.label.clone())
+                                .unwrap_or_else(|| friendly_app_name(&active_ctx).0);
+                            let list = plugins.commands_for(&active_ctx, &app);
+                            let redraw = {
+                                let mut st = lock_list(&list_hold);
+                                st.hold_id = Some(hold_seq);
+                                let changed = st.list.as_ref() != Some(&list);
+                                st.list = Some(list.clone());
+                                st.pinned && changed
+                            };
+                            if redraw {
+                                hud.set_command_panel(Some(
+                                    vaak_core::command_list::CommandPanel { list, full: true },
+                                ));
+                            }
+                            open_list_after_silence(&hud, &list_hold, hold_seq);
                         }
                     }
                     HotkeyEvent::Cancel => {
                         if is_recording {
+                            {
+                                let mut st = lock_list(&list_hold);
+                                st.hold_id = None;
+                                st.shown = false;
+                                st.pinned = false;
+                            }
+                            hud.set_command_panel(None);
                             let _ = audio.stop_recording();
                             is_recording = false;
                             if cfg.general.sounds {
@@ -1673,6 +1955,30 @@ async fn run_daemon(
                         let hold_ms = rec_started.elapsed().as_millis() as u64;
                         let t_all = Instant::now();
 
+                        // The hold is over: its list timer no longer applies. If the list is
+                        // up, it closes when this release has been dealt with, unless the
+                        // word said was "more".
+                        let (list_was_up, hold_peak) = {
+                            let mut st = lock_list(&list_hold);
+                            let up = st.shown || st.pinned;
+                            st.hold_id = None;
+                            st.shown = false;
+                            (up, st.silence.peak)
+                        };
+                        let mut list_guard = ListGuard {
+                            hud: Arc::clone(&hud),
+                            state: Arc::clone(&list_hold),
+                            up: list_was_up,
+                        };
+                        if active_intent == RecordIntent::Command {
+                            // The speech level is a first guess; this line is how to check it.
+                            println!(
+                                "[LIST] hold {hold_ms}ms, loudest level {hold_peak:.4} (speech from {:.3}), list {}",
+                                vaak_core::command_list::SilentHold::SPEECH_RMS,
+                                if list_was_up { "shown" } else { "not shown" }
+                            );
+                        }
+
                         let raw_pcm = match audio.stop_recording() {
                             Ok(pcm) => {
                                 if cfg.general.sounds {
@@ -1687,7 +1993,29 @@ async fn run_daemon(
                             }
                         };
 
+                        // Whether anything was said is decided from the recording itself, as
+                        // for every other hold. The level that opens the list is only a
+                        // guess for that purpose: it skips the start of the hold and sits
+                        // well above quiet speech, so it must not throw a command away.
+                        //
+                        // With the list up, what counts is how much sound there is, not how
+                        // long the trimmed recording is: the start sound, picked up by the
+                        // microphone, is one short burst that trimming pads past its limit.
                         let trimmed = trim_silence(&raw_pcm, TARGET_SAMPLE_RATE, 0.002);
+                        // That only applies when the start sound plays: without it, any
+                        // sound in the recording is the speaker.
+                        let nothing_said = trimmed.len() < (TARGET_SAMPLE_RATE as usize / 6)
+                            || (rec_had_cue
+                                && vaak_core::wav::active_ms(&raw_pcm, TARGET_SAMPLE_RATE, 0.002)
+                                    < vaak_core::command_list::SilentHold::SPOKEN_MS);
+                        if list_was_up && nothing_said {
+                            // The list was read and the key let go with nothing said. That is
+                            // how the list is closed, not a failed command: no speech engine,
+                            // no warning, nothing in History.
+                            println!("[LIST] closed without a command.");
+                            hud.set_state(HudState::Hidden);
+                            continue;
+                        }
                         if trimmed.len() < (TARGET_SAMPLE_RATE as usize / 6) {
                             let peak = raw_pcm.iter().fold(0.0f32, |m, &s| m.max(s.abs()));
                             let raw_ms = (raw_pcm.len() * 1000) / TARGET_SAMPLE_RATE as usize;
@@ -1740,9 +2068,15 @@ async fn run_daemon(
                             format_target_badge(&active_ctx)
                         };
                         let cloud_active = cfg.is_cloud_active(mode);
+                        let is_command = active_intent == RecordIntent::Command;
+                        let mode_badge = if is_command {
+                            "COMMAND".to_string()
+                        } else {
+                            mode.label.clone()
+                        };
                         hud.set_state(HudState::Processing {
                             target_badge: badge.clone(),
-                            mode_badge: mode.label.clone(),
+                            mode_badge: mode_badge.clone(),
                             cloud_active,
                         });
 
@@ -1797,7 +2131,7 @@ async fn run_daemon(
                                     }
                                     hud.set_state(HudState::Processing {
                                         target_badge: badge.clone(),
-                                        mode_badge: mode.label.clone(),
+                                        mode_badge: mode_badge.clone(),
                                         cloud_active,
                                     });
                                 }
@@ -1839,8 +2173,65 @@ async fn run_daemon(
                             continue;
                         }
 
+                        // "more", said while the list is up, grows it into the full list. The
+                        // full list stays up without the key held, for the next command or
+                        // until it times out. At any other time "more" is an ordinary word.
+                        if is_command
+                            && list_was_up
+                            && vaak_core::command_list::asks_for_more(&tier0_text)
+                        {
+                            let pinned = {
+                                let mut st = lock_list(&list_hold);
+                                st.list.clone().map(|list| {
+                                    st.pinned = true;
+                                    st.pin_id += 1;
+                                    (list, st.pin_id)
+                                })
+                            };
+                            if let Some((list, pin_id)) = pinned {
+                                hud.set_command_panel(Some(
+                                    vaak_core::command_list::CommandPanel { list, full: true },
+                                ));
+                                list_guard.keep();
+                                close_pinned_list_later(&hud, &list_hold, pin_id);
+                                println!("[LIST] more: the full list is up.");
+                                hud.set_state(HudState::Hidden);
+                                continue;
+                            }
+                        }
+                        // Anything else said is a command, or not one: either way the list
+                        // has done its job.
+                        list_guard.close();
+
                         // Contextual plugin fast-path (runs at 0 ms right after Tier 0, before LLM).
-                        let mut plugin_plan = plugins.match_intent(&tier0_text, &active_ctx);
+                        let mut plugin_plan = if is_command {
+                            plugins.match_command(&tier0_text, &active_ctx)
+                        } else {
+                            plugins.match_intent(&tier0_text, &active_ctx)
+                        };
+                        // A short one-word command spoken on the dictation key ("pause",
+                        // "google rust async") is typed like any dictation, with a hint that
+                        // the command key would have run it.
+                        let command_hint = active_intent == RecordIntent::Dictate
+                            && plugin_plan.is_none()
+                            && plugins.looks_like_command_key_command(&tier0_text, &active_ctx);
+
+                        // Why a command-key utterance ran nothing; shown on the pill and in History.
+                        let mut command_miss: &'static str = "No command matched";
+                        // The command chord leaves Ctrl held for a moment after Right Alt is
+                        // released. Wait for it (and Shift) before any keystroke is sent, or `k`
+                        // would arrive as Ctrl+K and the selection copy as Ctrl+Shift+C.
+                        if is_command && plugin_plan.is_some() {
+                            let released = tokio::task::spawn_blocking(|| {
+                                sys::wait_modifiers_released(Duration::from_millis(1200))
+                            })
+                            .await
+                            .unwrap_or(false);
+                            if !released {
+                                plugin_plan = None;
+                                command_miss = "Release Ctrl first — command not run";
+                            }
+                        }
 
                         // An AI action only applies if there's something to act on. With nothing
                         // selected (or clean-up off for an action that doesn't read the selection),
@@ -1854,7 +2245,13 @@ async fn run_daemon(
                         let llm_on = !matches!(cfg.resolve_llm(), ResolvedLlm::None);
                         let mut selection = String::new();
                         if is_ai_action {
-                            if needs_selection {
+                            if is_command && !llm_on {
+                                // Checked before the selection is read: the edit cannot run, so
+                                // don't send Ctrl+C, and let the common refusal below record it.
+                                println!("[EDIT] Clean-up LLM is off.");
+                                command_miss = "Turn on Clean-up in Models first";
+                                plugin_plan = None;
+                            } else if needs_selection {
                                 use sys::SelectionCapture;
                                 let hwnd = active_ctx.hwnd;
                                 match tokio::task::spawn_blocking(move || {
@@ -1865,18 +2262,35 @@ async fn run_daemon(
                                 {
                                     SelectionCapture::Text(s) => selection = s,
                                     SelectionCapture::NothingSelected => {
-                                        println!("[EDIT] no text selected — pasting as dictation.");
+                                        if is_command {
+                                            println!("[EDIT] no text selected.");
+                                            command_miss = "Nothing selected";
+                                        } else {
+                                            println!("[EDIT] no text selected — pasting as dictation.");
+                                        }
                                         plugin_plan = None;
                                     }
-                                    SelectionCapture::WindowChanged => {
-                                        // The words were a command for a selection in the window
-                                        // the user has left: don't paste them anywhere and don't
-                                        // copy them either.
-                                        println!(
-                                            "[EDIT] window changed before the selection was read; nothing edited"
-                                        );
+                                    refused @ (SelectionCapture::WindowChanged
+                                    | SelectionCapture::Unclear) => {
+                                        // WindowChanged: the words were a command for a selection
+                                        // in the window the user has left. Unclear: text may be
+                                        // selected, but it could not be read for certain. Either
+                                        // way don't paste the words anywhere (they could replace
+                                        // the selection) and don't copy them either.
+                                        let (pill, note) = if refused == SelectionCapture::Unclear {
+                                            (
+                                                "Couldn't read the selection — nothing edited",
+                                                "Couldn't tell whether text was selected, so nothing was edited. Copy something else, select the text again and retry.",
+                                            )
+                                        } else {
+                                            (
+                                                "Window changed — nothing edited",
+                                                "Window changed before the selection was read — nothing edited",
+                                            )
+                                        };
+                                        println!("[EDIT] {pill}");
                                         hud.set_state(HudState::Warning {
-                                            message: "Window changed — nothing edited".to_string(),
+                                            message: pill.to_string(),
                                         });
                                         hide_hud_after(&hud, 2400);
                                         let total_ms = t_all.elapsed().as_millis() as u64;
@@ -1897,10 +2311,7 @@ async fn run_daemon(
                                                 words: tier0_text.split_whitespace().count(),
                                                 outcome: "failed".to_string(),
                                                 method,
-                                                note: Some(
-                                                    "Window changed before the selection was read — nothing edited"
-                                                        .to_string(),
-                                                ),
+                                                note: Some(note.to_string()),
                                                 audio_ms: Some(audio_ms),
                                                 total_ms,
                                             },
@@ -1915,6 +2326,37 @@ async fn run_daemon(
                             }
                         }
 
+                        // The command key never types. If nothing ran, say why and stop here;
+                        // the clipboard is left alone and History keeps the words.
+                        if is_command && plugin_plan.is_none() {
+                            println!("[CMD]  {command_miss}; nothing typed\n       -> {tier0_text}");
+                            hud.set_state(HudState::Warning {
+                                message: command_miss.to_string(),
+                            });
+                            hide_hud_after(&hud, 2400);
+                            let total_ms = t_all.elapsed().as_millis() as u64;
+                            let (app, kind) = friendly_app_name(&active_ctx);
+                            let _ = history.push(
+                                DictationRecord {
+                                    id: new_record_id(),
+                                    at: now_iso_utc(),
+                                    app,
+                                    detail: None,
+                                    kind,
+                                    mode: mode.id.clone(),
+                                    text: tier0_text.clone(),
+                                    words: tier0_text.split_whitespace().count(),
+                                    outcome: "failed".to_string(),
+                                    method: "command".to_string(),
+                                    note: Some(format!("{command_miss} — nothing typed")),
+                                    audio_ms: Some(audio_ms),
+                                    total_ms,
+                                },
+                                Some(&wav),
+                            );
+                            continue;
+                        }
+
                         if let Some(plan) = plugin_plan {
                             if let Some((sys_prompt, output_mode)) = plan.llm_transform_step() {
                                 let resolved_llm = cfg.resolve_llm();
@@ -1925,11 +2367,7 @@ async fn run_daemon(
                                     hud.set_state(HudState::Warning {
                                         message: "Turn on Clean-up in Models to edit selection".to_string(),
                                     });
-                                    let hud_done = Arc::clone(&hud);
-                                    tokio::spawn(async move {
-                                        tokio::time::sleep(Duration::from_millis(2400)).await;
-                                        hud_done.set_state(HudState::Hidden);
-                                    });
+                                    hide_hud_after(&hud, 2400);
                                     continue;
                                 }
                                 let cloud_active = matches!(
@@ -2106,11 +2544,7 @@ async fn run_daemon(
                                     Some(&wav),
                                 );
 
-                                let hud_done = Arc::clone(&hud);
-                                tokio::spawn(async move {
-                                    tokio::time::sleep(Duration::from_millis(1800)).await;
-                                    hud_done.set_state(HudState::Hidden);
-                                });
+                                hide_hud_after(&hud, 1800);
                                 continue;
                             }
 
@@ -2132,7 +2566,7 @@ async fn run_daemon(
                                 }
                                 Ok(ActionOutcome::ForegroundChangedFallbackClipboard) => {
                                     println!(
-                                        "[WARN] Window changed before plugin action; payload copied to clipboard."
+                                        "[WARN] Window changed before or during plugin action; text copied to clipboard."
                                     );
                                     hud.set_state(HudState::Warning {
                                         message: "Window changed — copied to clipboard".to_string(),
@@ -2153,6 +2587,16 @@ async fn run_daemon(
                                         Some("Admin window — copied to clipboard instead".to_string()),
                                     )
                                 }
+                                Ok(ActionOutcome::Failed(failure)) => {
+                                    let (pill, note) = action_failed_messages(failure);
+                                    println!(
+                                        "[WARN] {} stopped: {note}\n       -> {}",
+                                        plan.detail_label(),
+                                        plan.payload
+                                    );
+                                    hud.set_state(HudState::Warning { message: pill.to_string() });
+                                    ("failed".to_string(), plan.method_name(), Some(note.to_string()))
+                                }
                                 Err(e) => {
                                     // Steps before the failed paste may already have run (e.g. `/` focused search).
                                     eprintln!(
@@ -2166,6 +2610,7 @@ async fn run_daemon(
                                     ("failed".to_string(), plan.method_name(), Some(note))
                                 }
                             };
+                            let action_failed = outcome_str == "failed";
 
                             let _ = history.push(
                                 DictationRecord {
@@ -2186,11 +2631,8 @@ async fn run_daemon(
                                 Some(&wav),
                             );
 
-                            let hud_done = Arc::clone(&hud);
-                            tokio::spawn(async move {
-                                tokio::time::sleep(Duration::from_millis(1500)).await;
-                                hud_done.set_state(HudState::Hidden);
-                            });
+                            // A warning is a sentence to read, so it stays a little longer.
+                            hide_hud_after(&hud, if action_failed { 2400 } else { 1500 });
                             continue;
                         }
 
@@ -2353,6 +2795,19 @@ async fn run_daemon(
                                             mode.label
                                         )),
                                     )
+                                } else if command_hint {
+                                    println!("[HINT] typed; the command key would have run this as a command.");
+                                    hud.set_state(HudState::Warning {
+                                        message: "Typed — hold Ctrl for a command".to_string(),
+                                    });
+                                    (
+                                        "pasted".to_string(),
+                                        method.clone(),
+                                        Some(
+                                            "Typed as dictation. To run it as a voice command, hold Ctrl, then Right Alt."
+                                                .to_string(),
+                                        ),
+                                    )
                                 } else {
                                     hud.set_state(HudState::Done {
                                         preview: final_text.clone(),
@@ -2422,11 +2877,8 @@ async fn run_daemon(
                             Some(&wav),
                         );
 
-                        let hud_done = Arc::clone(&hud);
-                        tokio::spawn(async move {
-                            tokio::time::sleep(Duration::from_millis(1500)).await;
-                            hud_done.set_state(HudState::Hidden);
-                        });
+                        // The hint is a sentence to read, so it stays a little longer.
+                        hide_hud_after(&hud, if command_hint { 2600 } else { 1500 });
                     }
                 }
             }

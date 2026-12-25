@@ -23,7 +23,7 @@ steps = [
 [[actions]]
 id = "play_pause"
 label = "Play / Pause"
-triggers = ["pause", "play", "resume"]
+triggers = ["pause", "play", "resume", "pause song", "resume song", "pause spotify", "resume spotify", "play spotify"]
 safety = "read_only"
 allow_in_editable = false
 require_payload = false

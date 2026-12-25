@@ -23,7 +23,7 @@ import type { PageId } from "@/components/shell";
 
 const ICON: Record<Issue["id"], typeof Gauge> = {
   "not-running": TriangleAlert, "model-missing": Download, downloading: Download, "speech-stopped": TriangleAlert,
-  "mic-missing": Mic, "no-gpu": Info, wsl: SquareTerminal,
+  "mic-missing": Mic, "no-gpu": Info, wsl: SquareTerminal, packs: TriangleAlert,
 };
 
 function cleanupSubText(cleanup: Status["cleanup"], localName?: string): { text: string; cloud: boolean } {
@@ -81,7 +81,8 @@ export function Home({ go }: { go: (p: PageId, sub?: string) => void }) {
     }
   };
   const startup = useStartup();
-  const issues = status ? issuesOf(status) : [];
+  const [packs] = useLoad((x) => x.packs());
+  const issues = status ? issuesOf(status, packs) : [];
   const block = blockingOf(issues);
   const held = sim.phase === "warming" || sim.phase === "listening";
   if (!status) return <PageSkeleton stage groups={[3, 2]} />;
@@ -276,6 +277,7 @@ function IssueRow({ issue: i, status, go }: { issue: Issue; status: Status; go: 
     else if (i.id === "mic-missing") go("input");
     else if (i.id === "no-gpu") go("models");
     else if (i.id === "wsl") go("modes", "panes");
+    else if (i.id === "packs") go("modes", "voice");
   };
   const ActIcon = i.id === "speech-stopped" ? RotateCw : null;
   return (

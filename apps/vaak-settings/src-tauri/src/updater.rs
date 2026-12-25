@@ -179,6 +179,25 @@ pub fn is_newer_version(candidate: &str, current: &str) -> bool {
     }
 }
 
+/// The release to offer as an update: the highest version among the installable releases
+/// that are newer than `current`. Installable means it has both an archive for this platform
+/// and `SHA256SUMS.txt`: `download_update` refuses to install without the checksums, so
+/// offering a release that lacks them would offer a download that can only fail.
+///
+/// Every release is considered, not only the first. GitHub lists releases by publish date, so
+/// the first may be one this build should not move to (a beta, for a CI build of the same
+/// version) while a later entry is one it should (that version's stable release).
+fn pick_update<'a>(releases: &'a [ReleaseInfo], current: &str) -> Option<&'a ReleaseInfo> {
+    releases
+        .iter()
+        .filter(|r| {
+            r.zip_url.is_some()
+                && r.checksums_url.is_some()
+                && is_newer_version(&r.version, current)
+        })
+        .max_by(|a, b| parse_version(&a.version).cmp(&parse_version(&b.version)))
+}
+
 fn http_client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
         .user_agent(format!("vaak-settings/{}", current_app_version()))
@@ -327,11 +346,12 @@ pub async fn check_updates(include_prerelease: bool) -> Result<UpdateCheckResult
         })
         .collect();
 
-    let latest = releases.first().cloned();
-    let update_available = latest
-        .as_ref()
-        .map(|rel| rel.zip_url.is_some() && is_newer_version(&rel.version, &current))
-        .unwrap_or(false);
+    // The release to offer is the newest one this build can move to, wherever it sits in
+    // GitHub's list (which is by publish date, not by version). With none to offer,
+    // `latest` is the most recently published release, shown as "up to date".
+    let update = pick_update(&releases, &current).cloned();
+    let update_available = update.is_some();
+    let latest = update.or_else(|| releases.first().cloned());
 
     let now_secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -875,6 +895,69 @@ mod tests {
         assert!(is_newer_version("0.2.0", "0.1.9"));
         assert!(!is_newer_version("0.1.0-alpha.1", "0.1.0-alpha.1"));
         assert!(!is_newer_version("0.1.0-alpha.1", "0.1.0"));
+    }
+
+    #[test]
+    fn a_ci_build_is_offered_the_stable_release_but_not_its_prereleases() {
+        // CI builds are versioned `<Cargo version>-dev.<run>` (see build.yml).
+        assert!(!is_newer_version("0.2.0-alpha.1", "0.2.0-dev.412"));
+        assert!(!is_newer_version("0.2.0-alpha.9", "0.2.0-dev.412"));
+        assert!(!is_newer_version("0.2.0-beta.1", "0.2.0-dev.412"));
+        assert!(is_newer_version("0.2.0", "0.2.0-dev.412"));
+        assert!(is_newer_version("0.3.0-alpha.1", "0.2.0-dev.412"));
+        // The old hard-coded CI version, for contrast: this is what offered the "update".
+        assert!(is_newer_version("0.2.0-alpha.1", "0.1.0-alpha.1"));
+    }
+
+    fn release(version: &str, installable: bool) -> ReleaseInfo {
+        ReleaseInfo {
+            tag: format!("v{version}"),
+            version: version.to_string(),
+            name: version.to_string(),
+            published_at: String::new(),
+            prerelease: version.contains('-'),
+            body: String::new(),
+            html_url: String::new(),
+            zip_url: installable.then(|| "https://example.invalid/vaak.zip".to_string()),
+            zip_size_mb: 0,
+            bridge_url: None,
+            checksums_url: installable.then(|| "https://example.invalid/SHA256SUMS.txt".to_string()),
+        }
+    }
+
+    #[test]
+    fn the_update_offered_is_the_newest_eligible_release_not_the_first_listed() {
+        let offered = |list: &[ReleaseInfo], current: &str| {
+            pick_update(list, current).map(|r| r.version.clone())
+        };
+
+        // A beta published after the stable release is listed first. A CI build of that
+        // version must not be offered the beta, and must still be offered the stable one.
+        let list = [release("0.2.0-beta.1", true), release("0.2.0", true)];
+        assert_eq!(offered(&list, "0.2.0-dev.136").as_deref(), Some("0.2.0"));
+        // An older build is offered the higher version, not the first listed.
+        assert_eq!(offered(&list, "0.1.0").as_deref(), Some("0.2.0"));
+        // Nothing newer than the stable release itself.
+        assert_eq!(offered(&list, "0.2.0"), None);
+
+        // A patch to an old line published after a newer release.
+        let list = [release("0.1.1", true), release("0.2.0-alpha.2", true)];
+        assert_eq!(offered(&list, "0.1.0").as_deref(), Some("0.2.0-alpha.2"));
+        assert_eq!(offered(&list, "0.2.0-dev.136"), None);
+
+        // A release with no archive for this platform cannot be installed, so the next
+        // best is offered.
+        let list = [release("0.3.0", false), release("0.2.1", true)];
+        assert_eq!(offered(&list, "0.2.0").as_deref(), Some("0.2.1"));
+        assert_eq!(offered(&[release("0.3.0", false)], "0.2.0"), None);
+
+        // An archive without `SHA256SUMS.txt` cannot be installed either: the download
+        // step refuses it. A complete lower release is offered instead.
+        let mut no_sums = release("0.3.0", true);
+        no_sums.checksums_url = None;
+        assert_eq!(offered(&[no_sums.clone(), release("0.2.1", true)], "0.2.0").as_deref(), Some("0.2.1"));
+        assert_eq!(offered(&[no_sums], "0.2.0"), None);
+        assert_eq!(offered(&[], "0.2.0"), None);
     }
 
     #[test]

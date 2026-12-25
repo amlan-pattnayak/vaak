@@ -1,6 +1,6 @@
 # Open items
 
-The list of known problems and unfinished work in vaak. It holds the items found before the repository had issues. Newer items are GitHub issues (#32, the command list's numeric probes and spelled-out numbers; #34, Tier 0 clean-up in "Try a command"); new ones go there.
+The list of known problems and unfinished work in vaak. It stands in for an issue tracker. Two later items were opened as GitHub issues and are not repeated here: #32 (the command list's numeric probes and spelled-out numbers) and #34 (Tier 0 clean-up in "Try a command").
 Each item has an ID that does not change. When an item is done, set its **Status** to `Done (PR #n)`
 rather than deleting it.
 

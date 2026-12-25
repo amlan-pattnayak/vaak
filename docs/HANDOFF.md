@@ -37,7 +37,7 @@ Read this file first when starting a new coding session on **`vaak`**. It gives 
 | #16, #17 | merged | Resolved reviewer bug sweep (Privacy STT provider overwrite, `ensure_started` empty/disabled provider local fallback, longest-trigger plugin matching for GitHub `find file`, Replay shell hint, Reset settings semantics, Diagnostics report log tail, Mode edited badge persistence, Tray Quit sidecar cleanup, daemon `tracing-subscriber` logging, Welcome mic-level retry), refreshed docs, cleaned public-repo files (`LICENSE`, `SECURITY.md`, `CONTRIBUTING.md`, `CHANGELOG.md`), and published `v0.1.0-alpha.1` + `vaak.amlan.io` website (`website/`). |
 | #18 | merged | Phase 2 Native Linux Desktop Support: `crates/vaak-linux` (X11 + Wayland), shared `vaak-core` IPC/sound/resampler/ports, `vaak-bridge` library extraction with focused-PID subtree scoping & per-client `tmux` targeting, Linux `vaak-hud-rune` + `vaak-stt-onnx` (`$ORIGIN` rpath) + `vaak-settings` (Unix socket IPC, `xdg-open`, `.tar.gz` updater), `scripts/install.sh`, and 9-job Linux (`ubuntu-24.04`) + Windows CI/Release workflows. |
 
-Known gaps and unfinished work are tracked in [`docs/OPEN_ITEMS.md`](OPEN_ITEMS.md) (IDs `OI-01` …), not in GitHub issues.
+Known gaps and unfinished work are tracked in [`docs/OPEN_ITEMS.md`](OPEN_ITEMS.md) (IDs `OI-01` …); two later items are GitHub issues #32 and #34.
 
 **Earlier slices A through E are complete and live-verified:**
 - **Slice A & Stability:** Tally/Gesso UI polish (`Ctrl+K` Quick Jump, grouped sidebar, live test input, History search, Diagnostics sweep), kernel single-instance mutex (`Local\vaak-daemon-singleton`), silent `CREATE_NO_WINDOW` launch, `ERROR_PIPE_BUSY` retry loop, background-cached `nvidia-smi`.

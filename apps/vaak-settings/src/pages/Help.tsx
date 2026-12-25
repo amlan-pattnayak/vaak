@@ -76,9 +76,9 @@ const FAQ_ITEMS: FaqItem[] = [
     id: "admin-windows",
     cat: "troubleshoot",
     icon: Keyboard,
-    question: "Why isn’t my dictation pasted into an Administrator window?",
+    question: "Why doesn’t Right Alt work inside an Administrator window?",
     answer: [
-      "Windows blocks normal apps from sending keystrokes into elevated (Run as Administrator) windows for security. vaak still hears you: it leaves the text on the clipboard and the pill says so, and you press Ctrl+V yourself.",
+      "Windows blocks normal apps from sending keyboard events into elevated (Run as Administrator) windows for security. To dictate inside an elevated terminal or app, run vaak as administrator or use a standard user window.",
     ],
   },
   {

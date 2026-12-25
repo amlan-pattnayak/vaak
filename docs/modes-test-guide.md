@@ -127,7 +127,7 @@ When you press **Right Alt**, `vaak` picks the mode in this exact order:
   - Assign `notepad.exe` to `Bullets` under **Apps and terminals**.
   - Turn ON **Models → AI model (edits & clean-up) → Also rewrite everyday dictation**: a custom mode at the default *Standard clean-up* level only reaches the LLM with that switch on. With it off, your words are pasted as spoken.
 - **Test in Notepad:** Hold **Right Alt** and say: *"First buy coffee beans, second update the installer readme, third test shell mode on PowerShell."*
-- **Expected:** Pill badge shows your mode's name (`Bullets`); output pastes as clean Markdown bullets. *(Delete the temporary custom mode afterward.)*
+- **Expected:** Pill badge shows your mode's name; output pastes as clean Markdown bullets. *(Delete the temporary custom mode afterward.)*
 
 ---
 
@@ -181,6 +181,8 @@ Hold **Ctrl**, then **Right Alt**. The pill badge reads `COMMAND`, and nothing i
 
 ## 10. Commands with a Number, and Commands for Another App
 
+**Before you start:** vaak adds built-in packs that are missing but never overwrites one you already have. On an install from before these commands existed, `vscode.toml` has no *"go to line"*. Rename or delete `vscode.toml` in the packs folder (**Settings → Modes → Voice actions → Open folder**) and restart vaak to get the current one. `zz-meetings.toml` is added by itself.
+
 | # | Where to focus | Say this (either key) | Expected result | Pass? |
 |---|---|---|---|---|
 | N1 | VS Code | *"Go to line 240"* | `Ctrl+G`, `240`, Enter: the cursor moves to line 240 | [ ] |
@@ -188,7 +190,7 @@ Hold **Ctrl**, then **Right Alt**. The pill badge reads `COMMAND`, and nothing i
 | N3 | VS Code | *"Go to line 240 of the contract and check it"* | Typed as dictation on Right Alt; *"No command matched"* on the command key | [ ] |
 | M1 | Any app, Teams open in a meeting | *"Mute Teams"* | Teams mutes or unmutes, and you are returned to the app you were in | [ ] |
 | M2 | Any app, Teams not running | *"Mute Teams"* | Pill says *"App isn't open — command stopped"*; nothing is sent | [ ] |
-| M3 | Any app | *"Teams video call moved to Friday"* | Typed as dictation: a command for another app must be the whole sentence | [ ] |
+| M3 | Any app | *"Teams video call moved to Friday"* | Typed as dictation on Right Alt, *"No command matched"* on the command key: a command for another app must be the whole sentence | [ ] |
 
 Zoom has the same commands (*"mute zoom"*, *"zoom camera"*) and needs a meeting window open. On Linux under Wayland these commands are refused.
 

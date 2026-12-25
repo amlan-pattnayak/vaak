@@ -107,7 +107,7 @@ that were turned down are in `../../../docs/05-ui-stack-and-design-research.md` 
     graphite tile with a paper letter. In one strand of Indian thought on speech (*vāk*), speech begins as a bindu,
     a point; vaak's tally lamp can be that point. The dot stays red and means "live". Sizes up to 32 px use a small
     master, with a bigger glyph and dot, so it still reads at 16 px. Files come from
-    the brand export script (kept outside this repository; `docs/brand/` holds its output): `icon.ico` and `icon.png` here, the web favicon, and Rune's `tray-32.rgba`.
+    the brand export script (no longer in this repository; `docs/brand/` holds its output): `icon.ico` and `icon.png` here, the web favicon, and Rune's `tray-32.rgba`.
   - **Tray:** the same tile, and its dot follows vaak's state (decision at the time of build, 2026-12-08), mirroring the pill's
     lamp: green when ready, grey while warming or writing, red while listening, ink (light, on the dark tile) for a
     warning, and a hollow grey ring while dictation is paused. Rune paints the dot in code (`TrayLamp` in

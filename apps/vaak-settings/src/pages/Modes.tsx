@@ -283,7 +283,7 @@ export function Modes({ sub: subRoute, go }: { sub?: string; go: (p: PageId, sub
                 <FolderOpen weight="bold" />Open folder
               </Button>
             )}
-            note="Each pack is a file in the plugins folder. A file you save takes effect at your next key press. A pack made for an app is tried before the ones for every app."
+            note="Each pack is a file in the plugins folder. A file you save takes effect at your next key press. When two commands both fit what you said, the longer one wins."
           >
           {plugins.map((p) => (
             <PluginRow

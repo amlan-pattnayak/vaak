@@ -1,10 +1,10 @@
 # Open items
 
-The list of known problems and unfinished work in vaak. It stands in for an issue tracker.
+The list of known problems and unfinished work in vaak. These are the legacy items, recorded before the repository used GitHub issues, and they stay tracked here until each is done. Anything found since is a GitHub issue, and new items go there, not here.
 Each item has an ID that does not change. When an item is done, set its **Status** to `Done (PR #n)`
 rather than deleting it.
 
-File and line references were originally recorded against commit `fea825d` and have drifted since PRs #9–#15 (status re-checked at `2d37ed2`). Search for the named symbol or function rather than relying on older line numbers.
+File and line references were originally recorded against commit `fea825d` and have drifted since PRs #9–#15 (statuses re-checked against `main` after PR #19, 2026-12-26). Search for the named symbol or function rather than relying on older line numbers.
 
 ## How items are rated
 
@@ -26,7 +26,7 @@ File and line references were originally recorded against commit `fea825d` and h
   - **Maintainers:** people who work on vaak's code.
 
 CI runs unit tests for `vaak-core`, `vaak-bridge-proto`, `vaak-win32`, and `vaak-stt-onnx` on Windows, and for
-`vaak-core`, `vaak-bridge-proto` and `vaak-bridge` on Linux (across 5 CI jobs including Settings and Installer packaging). Nothing in `vaak-cli` (the daemon's
+`vaak-core`, `vaak-bridge-proto`, `vaak-bridge`, `vaak-linux`, `vaak-stt-onnx` and the Settings binary on Linux (9 CI jobs including Settings and Installer packaging). Nothing in `vaak-cli` (the daemon's
 `main.rs`) is tested. Every item that changes `main.rs` must be checked on Windows by hand.
 
 ## Summary
@@ -53,7 +53,7 @@ CI runs unit tests for `vaak-core`, `vaak-bridge-proto`, `vaak-win32`, and `vaak
 | [OI-18](#oi-18-a-window-switch-just-after-ctrlc-reads-as-nothing-selected) | A window switch just after Ctrl+C reads as "nothing selected" | Paste | Low | XS | Open |
 | [OI-19](#oi-19-the-vad-range-note-repeats-on-every-recording) | The `[VAD]` range note repeats on every recording | Daemon | Low | XS | Open |
 | [OI-20](#oi-20-the-gdi-fallback-pill-ignores-the-pill-settings) | The GDI fallback pill ignores the pill settings | HUD | Low | S | Open |
-| [OI-21](#oi-21-design-docs-describe-the-old-trigger-rule) | Design docs describe the old trigger rule | Docs | Low | XS | Open |
+| [OI-21](#oi-21-design-docs-describe-the-old-trigger-rule) | Design docs describe the old trigger rule | Docs | Low | XS | Closed (the docs were removed) |
 | [OI-22](#oi-22-settings-gives-voice-samples-20-s) | Settings gives voice samples 20 s | Settings | Low | XS | Done (PR #19) |
 | [OI-23](#oi-23-a-misheard-command-word-only-works-on-its-own) | A misheard command word only works on its own | Plugins | Low | XS | Partly done (PR #19) |
 
@@ -65,7 +65,7 @@ CI runs unit tests for `vaak-core`, `vaak-bridge-proto`, `vaak-win32`, and `vaak
 
 **Status:** Open · **Risk:** High · **Work:** L
 
-`run_daemon` (`crates/vaak-cli/src/main.rs`, about 1,445 of the file's 1,898 lines) handles
+`run_daemon` (`crates/vaak-cli/src/main.rs`, about 2,100 of the file's 2,970 lines) handles
 everything in one `tokio::select!` loop: hotkeys, tray clicks, idle unload and requests from
 Settings. Each handler is awaited inline, so a slow one stalls all the others.
 
@@ -78,12 +78,12 @@ Settings. Each handler is awaited inline, so a slow one stalls all the others.
 While the loop is blocked:
 
 - **Hotkey presses queue up.** When the loop frees, they replay back to back. The recording is
-  then too short and is dropped with no pill (around `main.rs:1175`). If the key is still held,
+  then too short and is dropped; a hold of 250 ms or more now says "No audio (held …)" on the pill. If the key is still held,
   recording starts late and the first words are lost.
-- **Abandoned requests still run.** The pipe server never notices that Settings stopped waiting
-  (`crates/vaak-win32/src/ipc_server.rs:130`). Repeated Play clicks stack up, and a queued voice
+- **Abandoned requests still run.** The IPC server never notices that Settings stopped waiting
+  (`handle_ipc_stream` in `crates/vaak-core/src/ipc.rs`). Repeated Play clicks stack up, and a queued voice
   sample opens the mic later.
-- **Settings shows vaak as offline.** Its 3 s status request times out.
+- **Settings no longer shows vaak as offline.** The IPC server answers a status request itself after 600 ms with the last status it had. Other requests still wait.
 - **Tray actions wait.** Pause and Quit are delayed until the handler finishes.
 
 A normal dictation also blocks the loop while it transcribes. That part is deliberate: the hook
@@ -426,7 +426,7 @@ Capture always opens the Windows default input (`open_default_stream`, which use
 
 `using_instead` is always `None` (`main.rs:650`). So the Input page's line "vaak is using X until
 it's back" (`apps/vaak-settings/src/pages/Input.tsx:58`) can't be filled in correctly.
-`docs/HELP.md` says "Choose microphone".
+`docs/HELP.md` says "Select microphone" (Settings Pages at a Glance, Input).
 
 **Fix:** open the named device, fall back to the default when it is missing, and report the
 fallback in `using_instead`.
@@ -458,7 +458,7 @@ keep.
 
 **Status:** Done (PR #14) · **Risk:** Low · **Work:** S (30–50 lines in `vaak-win32` and `main.rs`)
 
-Implemented synthesized non-blocking audio cues in `crates/vaak-win32/src/sound.rs` (`play_start`, `play_stop`, `play_cancel`) wired to `general.sounds` in `vaak-cli` and previewed from Settings → Input.
+Implemented synthesized non-blocking audio cues in `crates/vaak-win32/src/sound.rs` (`play(SoundCue)`) wired to `general.sounds` in `vaak-cli` and previewed from Settings → Input.
 
 ### OI-15 The pill's screen choice does nothing
 
@@ -552,9 +552,12 @@ fallback if the Rune pill fails to start on some machine.
 
 ### OI-21 Design docs describe the old trigger rule
 
-**Status:** Open · **Risk:** Low · **Work:** XS
+**Status:** Closed · **Risk:** Low · **Work:** XS
 
-The following describe the word-boundary trigger rule that was replaced by
+Both files below were removed from the repository in the public-release clean-up (`f20378e`), so
+there is nothing left to annotate. Kept for the record.
+
+The following described the word-boundary trigger rule that was replaced by
 whole-word, punctuation-tolerant matching:
 
 - `docs/superpowers/specs/2026-12-05-contextual-plugins-design.md:123`;

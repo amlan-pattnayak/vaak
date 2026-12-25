@@ -139,7 +139,7 @@ Highlight text in any regular app (browser, Notepad, Slack, VS Code), hold **`Ri
 
 ### Contextual Voice Actions
 
-8 customizable plugin packs are built in for **YouTube**, **GitHub**, **Gmail**, **Slack & Discord**, **VS Code**, **Spotify**, and **global launchers/media** (e.g., *"pause video"*, *"search github …"*, *"insert todo …"*). Focus-safety checks keep shortcuts from firing when your cursor is inside a text box.
+9 customizable plugin packs are built in for **YouTube**, **GitHub**, **Gmail**, **Slack & Discord**, **VS Code**, **Spotify**, **meetings** (Teams and Zoom mute and camera, from any app), **selection editing**, and **global launchers/media** (e.g., *"pause video"*, *"search github …"*, *"insert todo …"*). Hold the command key without speaking to see what you can say in the app in front, and check a pack you are writing in **Settings → Modes → Voice actions**. Focus-safety checks keep shortcuts from firing when your cursor is inside a text box.
 
 ---
 
@@ -185,7 +185,7 @@ Highlight text in any regular app (browser, Notepad, Slack, VS Code), hold **`Ri
 - **`apps/vaak-installer/`:** Custom Tally Windows installer (`vaak-setup-x64.exe`).
 - **`scripts/install.sh`:** SHA-256 verified per-user Linux installer (`~/.local/share/vaak`, `~/.local/bin/{vaak,vaak-settings}`, `vaak.desktop`).
 
-Pushing to GitHub runs [`.github/workflows/build.yml`](.github/workflows/build.yml) across 9 Linux (`ubuntu-24.04`) and Windows jobs, running unit tests, typechecking the React frontend, and packaging `vaak-setup-x64.exe`, `vaak-win-x64.zip`, and `vaak-linux-x64.tar.gz`.
+A pull request into `main`, or a push to `main`, runs [`.github/workflows/build.yml`](.github/workflows/build.yml) across 9 Linux and Windows jobs, running unit tests, typechecking the React frontend, and packaging `vaak-setup-x64.exe`, `vaak-win-x64.zip`, and `vaak-linux-x64.tar.gz`.
 
 </details>
 

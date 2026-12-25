@@ -46,12 +46,41 @@ const FAQ_ITEMS: FaqItem[] = [
     ],
   },
   {
+    id: "what-can-i-say",
+    cat: "power",
+    icon: Keyboard,
+    question: "How do I see which voice commands work in the app I’m in?",
+    answer: [
+      "Hold Ctrl, then Right Alt, and say nothing. After about half a second a short list appears above the pill with up to six commands for the app in front. Say one, or let go to close it. Say “more” and let go for the full list, which stays up until your next command, or for 20 seconds.",
+      "Every command listed would run at that moment: packs you have switched off, and commands that stand down while the cursor is in a text box, are left out.",
+    ],
+  },
+  {
+    id: "own-commands",
+    cat: "power",
+    icon: WandSparkles,
+    question: "How do I write my own voice commands and check them?",
+    answer: [
+      "Each pack is a text file in the plugins folder: open Modes → Voice actions and choose Open folder, or Open file on a pack. A file you save takes effect at your next key press.",
+      "On the same page, Try a command shows what the words you type would do on each key in the app you choose, step by step, or why nothing would run. Nothing is sent to any app. A mistake in a pack is shown under the command it belongs to, and on Home under Needs a look.",
+    ],
+  },
+  {
+    id: "meetings",
+    cat: "power",
+    icon: Sparkles,
+    question: "Can I mute a Teams or Zoom call while I’m in another app?",
+    answer: [
+      "Yes. Say “mute teams”, “teams camera”, “mute zoom” or “zoom camera” from any app. vaak brings the meeting forward, presses the app’s own shortcut, and returns you to where you were. The meeting must already be open, and the command must be all you say. On Linux this needs X11; under Wayland it is refused.",
+    ],
+  },
+  {
     id: "dictionary-calib",
     cat: "power",
     icon: BookA,
     question: "How do I teach vaak names, Indian cities, or technical jargon?",
     answer: [
-      "Open Dictionary, type the word (like Koramangala or herdr), and click Add & teach. Speak it once for 2 seconds so vaak hears how speech recognition mishears it and saves an automatic correction that runs before clean-up.",
+      "Open Dictionary, type the word (like Koramangala or herdr), and click Add & teach. Say it once (vaak stops listening when you stop) so it hears how speech recognition mishears it and saves an automatic correction that runs before clean-up.",
     ],
   },
   {
@@ -60,7 +89,7 @@ const FAQ_ITEMS: FaqItem[] = [
     icon: Sparkles,
     question: "How does voice editing (“make this concise”, “explain this”) work?",
     answer: [
-      "Highlight any text in any app, hold Right Alt, and say a command like “fix grammar”, “make this concise”, or “explain this”. Rewrites replace your selection in place; explanations open a floating answer card you can dismiss with Esc. Enable an AI model on Models (either locally on this PC or via your own API key).",
+      "Highlight text in any regular app (not a terminal, where copying the selection would interrupt what is running), hold Right Alt, and say a command like “fix grammar”, “make this concise”, or “explain this”. Rewrites replace your selection in place; explanations open a floating answer card you can dismiss with Esc. Enable an AI model on Models (either locally on this PC or via your own API key).",
     ],
   },
   {
@@ -69,7 +98,7 @@ const FAQ_ITEMS: FaqItem[] = [
     icon: ShieldCheck,
     question: "Does my audio or text leave this PC?",
     answer: [
-      "Not by default. Local speech models and local clean-up run entirely on your PC, and dictations are excluded from Windows Clipboard History (Win+V) and cloud clipboard sync. Anything that sends data to a cloud provider is always marked in amber, and API keys are stored in Windows Credential Manager rather than plain text files.",
+      "Not by default. Local speech models and local clean-up run entirely on your PC, and dictations are excluded from Windows Clipboard History (Win+V) and cloud clipboard sync. Anything that sends data to a cloud provider is always marked in amber, and API keys are stored in Windows Credential Manager (the Secret Service keyring on Linux) rather than plain text files.",
     ],
   },
   {

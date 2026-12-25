@@ -26,7 +26,7 @@ Welcome to **vaak**, your private, offline-first voice dictation, voice editing,
 ### Updating vaak
 You do not need to manually download installers for future updates:
 - Open **Settings → About** and click **Check for updates** (or click the update banner in the bottom-left sidebar whenever a new version is available).
-- Click **Install update** to download, SHA-256 verify, and apply the update (launching the Windows installer or updating `~/.local/share/vaak` on Linux) while preserving your settings, dictionary, modes, and history.
+- Click **Download & install** to download and SHA-256 verify the update, then **Restart & update** to apply it (vaak swaps in the new files and restarts on Windows, and updates `~/.local/share/vaak` on Linux) while preserving your settings, dictionary, modes, and history.
 - View full release notes for past and current versions under **Settings → About → Release history**.
 
 ---
@@ -46,17 +46,17 @@ You do not need to manually download installers for future updates:
 | **Quick Jump (in Settings)** | **`Ctrl + K`** | Opens the search palette inside Settings to jump to any page or option. |
 | **Toggle Sidebar (in Settings)** | **`Ctrl + B`** | Collapses or expands the Settings sidebar into a compact icon rail. |
 
-> **Right Alt and international keyboards (AltGr):** While vaak is active, `Right Alt` is reserved for dictation so it never opens app menus. Use **Pause vaak** (in the system tray or **Settings → Home**) whenever you need `Right Alt` back for AltGr characters (`@`, `{`, `€`). Idle GPU sleep is not a pause: `Right Alt` still wakes vaak automatically.
+> **Right Alt and international keyboards (AltGr):** While vaak is active, `Right Alt` is reserved for dictation so it never opens app menus. Use **Pause Dictation** in the system tray menu whenever you need `Right Alt` back for AltGr characters (`@`, `{`, `€`). Idle GPU sleep (which Settings shows as *Paused*) does not give the key back: `Right Alt` still wakes vaak automatically.
 
 ### Understanding the Floating Pill
 The floating pill never steals focus from the app you are working in. From left to right:
 1. **Status lamp:** Grey = warming up · Red = listening · Green check = pasted/done · Triangle = warning. (An amber ring appears around the live dot when a cloud model is active.)
 2. **Audio level meter:** Live microphone meter with peak hold (turns into a subtle sweep bar while transcribing or writing).
-3. **State label:** `Listening`, `Writing`, `Pasted · N words`, or a short status notice.
+3. **State label:** `Listening`, `Writing`, the first words of what was pasted, or a short status notice.
 4. **Target badge:** Shows where your text will land, such as `Chrome`, `Notepad`, `PowerShell`, `WSL · herdr · agy`, `WSL · tmux · claude`, or `WSL · nvim`.
-5. **Mode badge:** Active mode (`PROSE`, `AGENT`, `STRUCTURED`, `SHELL`, `RAW`), plus an amber **`Cloud`** badge whenever a cloud speech or AI provider is active.
+5. **Mode badge:** Active mode (`PROSE`, `AGENT`, `STRUCTURED`, `SHELL`, `RAW`, or `COMMAND` on the command key), plus an amber **`Cloud`** badge whenever a cloud speech or AI provider is active.
 
-You can switch between **Tally Light Ceramic** and **Tally Dark Ceramic** pills independently of your Settings window theme under **Settings → Appearance**, and toggle subtle start/stop audio chimes under **Settings → Input**.
+You can switch between the **Light** and **Dark** ceramic pill independently of your Settings window theme under **Settings → Appearance**, and turn the start/stop **Sounds** on or off under **Settings → Input**.
 
 ---
 
@@ -98,7 +98,7 @@ Optional **Cloud Speech-to-Text** providers are also supported (BYOK): **Sarvam 
 
 ## 5. Selection Voice Editing (Any App Except Terminals)
 
-Highlight text in Notepad, Chrome, VS Code, Slack, Word, or any regular app, hold **`Right Alt`**, and speak a command. Capitalization and punctuation do not matter.
+Highlight text in Notepad, Chrome, VS Code, Slack, Word, or any regular app, hold **`Right Alt`**, and speak a command. Capitalization and punctuation do not matter. The two one-word forms, `"proofread"` and `"rewrite <instruction>"`, need the command key (**`Ctrl + Right Alt`**); on plain `Right Alt` they are typed as dictation (see section 6).
 
 | Command | Spoken Triggers | Behavior |
 | :--- | :--- | :--- |
@@ -143,7 +143,7 @@ vaak ships with **9 declarative TOML plugin packs** in `%APPDATA%\vaak\plugins\`
 
 ### Seeing what you can say
 
-Hold the command key (`Ctrl`, then `Right Alt`) and say nothing. After about half a second a short list appears beside the pill, with up to six commands for the app in front and what each one does.
+Hold the command key (`Ctrl`, then `Right Alt`) and say nothing. After about half a second a short list appears above the pill, with up to six commands for the app in front and what each one does.
 
 - **To run one,** keep holding, say it, and let go, as with any command.
 - **To close the list,** let go without speaking. Nothing is typed and nothing is added to History.
@@ -289,6 +289,50 @@ steps = [
 
 ---
 
+### Pack file reference
+
+A pack is one `.toml` file in the `plugins` folder. The examples above show the common cases; this is everything a file may contain.
+
+**The pack**
+
+| Field | Meaning |
+| :--- | :--- |
+| `id`, `label` | Required. The `id` names the pack in the log and decides which pack wins when two triggers are equally long. |
+| `enabled` | `true` when left out. Settings switches a pack off by setting it to `false`. |
+| `order` | Optional. Where the pack sits in the command list (lower is earlier). |
+| `[match] processes` | The apps the pack is for. Names ignore capitals and `.exe`, so `chrome.exe` also matches `chrome` on Linux. Left out, the pack is for every app. |
+| `[match] window_title_contains` | The window title must contain any one of these pieces, ignoring capitals. Left out, any title will do. |
+
+**Each `[[actions]]` entry**
+
+| Field | When left out | Meaning |
+| :--- | :--- | :--- |
+| `id`, `label`, `triggers` | required | What to say. A trigger may have slots (see above). |
+| `steps` | none | What to do, in order. |
+| `require_payload` | `true` | The command needs words after the trigger (*"search google **rust traits**"*). Set it to `false` for a command that is complete on its own (*"pause video"*). |
+| `allow_in_editable` | `false` | Whether the command runs while the cursor is in a text box. Leave it `false` for single-key shortcuts that would otherwise be typed into the box. |
+| `safety` | `"mutating"` | `"read_only"` for a command that changes nothing (a search, opening a page). |
+| `auto_submit` | `false` | Lets a `press_enter` step press Enter. It only takes effect when `safety = "read_only"`, or when `allow_mutating_auto_submit = true` is also set. Otherwise the Enter is left for you. |
+| `strip_trailing_punctuation` | `true` | Removes the full stop or comma the speech engine puts after your words before they are used. |
+
+**Steps (`kind = …`)**
+
+| Step | Fields | What it does |
+| :--- | :--- | :--- |
+| `send_keys` | `keys` | Presses a key or chord, such as `"Ctrl+Shift+P"` or `"MediaPlayPause"`. |
+| `wait_ms` | `ms` | Waits. |
+| `paste_payload` | | Pastes the words said after the trigger. |
+| `paste_template` | `template` | Pastes text you write, with `{{payload}}`, `{{clipboard}}`, `{{date}}` and `{{time}}` filled in. The date and time are in UTC. |
+| `open_url` | `template` | Opens a page, with `{{query}}` or `{{payload}}` filled in and made safe for a web address. The address must begin with `http://` or `https://`. |
+| `press_enter` | | Presses Enter, if the action submits (see `auto_submit`). |
+| `read_selection` | | Copies the selected text for the next step. Never runs in a terminal. |
+| `llm_transform` | `system_prompt`, `output` | Rewrites the selected text with the Clean-up model. `output = "replace"` puts the result in its place; `"clipboard"` copies it and shows the Explain popup. An action with this step runs only the copy and the rewrite. |
+| `focus_app`, `wait_for_window`, `restore_focus` | see above | Act on another app. |
+
+**Slot names** may use letters, digits and `_`. The names `payload`, `query`, `clipboard`, `date` and `time` are taken, and each option of a choice is a single word.
+
+**When two triggers both match,** the longer one wins across all packs that fit the window. If they are equally long, packs are taken in order of their `id`, which is why the built-in packs for every app begin with `zz-`.
+
 ## 7. Voice-Calibrated Dictionary
 
 Teach vaak local place names (such as *Koramangala* or *Bengaluru*), personal names, or technical terms (`herdr`, `tmux`, `WezTerm`, `gRPC`) so they come out right every time with zero AI latency:
@@ -328,15 +372,15 @@ Want step-by-step spoken prompts to try out every mode and voice action? See the
 
 | Page | What You Can Do |
 | :--- | :--- |
-| **Home** | Live test dictation box with sample prompts, active pipeline controls (Microphone, Speech to text, Clean-up), GPU/RAM meter, and quick pause/resume. |
-| **History** | Searchable dictation log with app/mode filters, expandable full text, **Show more / Show less**, **Copy** (with instant confirmation), and **Play** (re-transcribes saved audio and copies the result). |
+| **Home** | Live test dictation box with sample prompts, active pipeline controls (Microphone, Speech to text, Clean-up), GPU/RAM meter, **Wake now** when the models are asleep, and **Stop vaak**. |
+| **History** | Dictation log with one filter box (text, app, or mode) and All / With audio / Pasted / Clipboard, expandable full text (**Show all N words** / **Show less**), **Copy** (with instant confirmation), and **Play** (re-transcribes saved audio and copies the result). |
 | **Modes** | Inspect and edit built-in modes, create custom modes, configure app/terminal rules, and toggle **Voice actions (Plugins)**. |
 | **Dictionary** | Unified **Your words** list with 1–3 voice samples, inline mishearing chips, and live **Test sentence** check. |
-| **Input** | Select microphone with live level meter, tune the double-tap window, toggle **Listening sound cues**, and toggle **Dictate and send** (presses Enter after pasting; never auto-sends in `SHELL` mode). |
+| **Input** | Select microphone with live level meter, tune the double-tap window, toggle **Sounds**, and toggle **Press Enter after pasting** (`dictate_and_send` in `config.toml`; never auto-sends in `SHELL` mode). |
 | **Models** | View active stack and memory usage, download/switch/delete local Speech-to-Text models, pick local or cloud Clean-up models, tune idle GPU sleep, and open the **Providers & API keys** sub-page. |
-| **Privacy & cloud** | Manage local-only vs. cloud routing, jump to screen-share-safe API keys, configure history & audio ring-buffer retention, or clear history. |
-| **Appearance** | Preview the live floating pill, choose **Tally Light Ceramic** or **Tally Dark Ceramic** pill independently of Settings Light/Dark/Auto theme, pick top/bottom placement, and toggle badges. |
-| **Diagnostics** | Live health check (daemon, mic, GPU, speech server, clean-up server, WSL bridge, dictionary), restart speech engine, and open config or log folders directly in Explorer. |
+| **Privacy & cloud** | Manage local-only vs. cloud routing, jump to screen-share-safe API keys, and choose how many dictations and how much of their audio to keep. (**Clear history** is under Diagnostics.) |
+| **Appearance** | Preview the live floating pill, choose the **Light** or **Dark** ceramic pill independently of Settings Light/Dark/Auto theme, pick top/bottom placement, and toggle badges. |
+| **Diagnostics** | Live health check (daemon, mic, GPU, speech server, clean-up server, WSL bridge, dictionary), a **Restart** button when the speech engine check fails, **Copy a report**, **Log files** and **Settings folder** (each opens in your file manager), **Clear history**, and **Reset settings**. |
 | **Help & guide** | Built-in quick reference for shortcuts, modes, selection editing, and troubleshooting. |
 | **About** | Current version, **Check for updates** & one-click install, and full **Release history**. |
 
@@ -354,7 +398,7 @@ Want step-by-step spoken prompts to try out every mode and voice action? See the
   - `plugins/*.toml`: Declarative voice action packs
   - `logs/daemon.log`: Live daemon log and latency timings
 - **Binaries:** `%LOCALAPPDATA%\vaak\` (Windows) or `~/.local/share/vaak/` with symlinks in `~/.local/bin/{vaak,vaak-settings}` (Linux).
-- **IPC Socket:** `\\.\pipe\vaak-ipc` (Windows) or `$XDG_RUNTIME_DIR/vaak.sock` (Linux).
+- **IPC Socket:** `\\.\pipe\vaak-ipc` (Windows) or `$XDG_RUNTIME_DIR/vaak-ipc.sock` (Linux).
 - **API Keys:** Stored securely in **Windows Credential Manager** or **Linux Secret Service (`libsecret`)** (never in plaintext files).
 - **Optional WSL2 Bridge (Windows):** `~/.local/bin/vaak-bridge` inside your WSL2 distro.
 
@@ -362,10 +406,10 @@ Want step-by-step spoken prompts to try out every mode and voice action? See the
 - **First dictation after being idle takes ~1–2 seconds:** vaak unloads GPU models after `idle_unload_minutes` (default 15 min) to free graphics memory for other apps. Your next dictation wakes the engine automatically, and subsequent dictations return to ~450 ms.
 - **Selection editing (*"make this concise"*, *"explain this"*) pasted the spoken words instead:** Either nothing was selected, or a terminal window was focused. Select text in a normal app and try again.
 - **Selection editing or `SHELL` mode says Clean-up is off:** Enable **This PC** or **Cloud** under **Settings → Models → Clean-up** (everyday dictation remains pure speech-to-text unless you also turn on *Also rewrite everyday dictation*).
-- **Pill says *"Window changed, copied to clipboard"*:** You switched to another app while vaak was still transcribing, or while a voice command was part-way through, so it avoided pasting into the wrong place. Return to your window and press `Ctrl+V` (`Ctrl+Shift+V` in a terminal).
+- **Pill says *"Window changed — copied to clipboard"*:** You switched to another app while vaak was still transcribing, or while a voice command was part-way through, so it avoided pasting into the wrong place. Return to your window and press `Ctrl+V` (`Ctrl+Shift+V` in a terminal).
 - **Pill says *"Window changed — command stopped"*:** A different app came to the front while a voice command was running, so vaak stopped before its next keystroke. It made no copy for you to paste, because the command had no text left to hand over. Steps that had already run stay done (a search box may be left open). Go back to the app and say the command again. vaak checks which app is in front before every keystroke and paste of a command; it cannot tell one window of the same app from another, or which box inside a window has focus.
-- **Pill says *"Couldn't transform, pasted your words"*:** The AI model was unavailable or returned an invalid output, so vaak fell back to your raw spoken words. Check History or `logs\daemon.log` for the exact reason.
-- **A plugin pack stopped working after editing its `.toml` file:** Check `logs\daemon.log` (`[Plugin] skipped: ...`) or run `vaak doctor` to see the syntax error; all other packs keep running.
+- **Pill says *"Couldn't transform — pasted your words"*:** The AI model was unavailable or returned an invalid output, so vaak fell back to your raw spoken words. Check History or `logs\daemon.log` for the exact reason.
+- **A plugin pack stopped working after editing its `.toml` file:** Open **Settings → Modes → Voice actions**: the mistake is shown on the pack, or the file is listed as *Not a pack yet* with the reason (Home lists it under *Needs a look*). The same reasons are in `logs\daemon.log` (`[Plugin] skipped: ...`) and in `vaak doctor`; all other packs keep running.
 - **Pill says *"Couldn't read the selection — nothing edited"* (Linux):** You asked for an edit (*"make this formal"*), and vaak could not tell whether text was selected: the clipboard already held the same text, or could not be read. Nothing was typed or changed. Copy something else, select the text again and retry.
 - **Admin / elevated window warning:** Windows blocks standard apps from pasting keystrokes into Administrator windows. When that happens, vaak copies your text to the clipboard so you can press `Ctrl+V` manually.
-- **Need to inspect logs quickly:** Open **Settings → Diagnostics** and click **Open log folder** or **Open config folder**.
+- **Need to inspect logs quickly:** Open **Settings → Diagnostics** and click **Open** beside **Log files** or **Settings folder**.

@@ -6,15 +6,15 @@ Use this playbook to verify every built-in mode, custom mode, and voice action o
 
 ## Before You Start (Pre-flight Checklist)
 
-1. **Speech engine running:** Open **Settings → Home** and confirm the sidebar status shows **Ready · on this PC** (or your chosen STT provider).
+1. **Speech engine running:** Open **Settings → Home** and confirm the sidebar status shows **Ready · on this PC**.
 2. **Clean-up LLM enabled (required for `SHELL`, `STRUCTURED`, and Selection Edits):**
-   - Open **Settings → Models** and make sure **Clean-up** is set to either **This PC** (local Qwen3 / Ollama) or **Cloud** (OpenRouter / Cloudflare / Groq).
+   - Open **Settings → Home** and set **Clean-up** to either **This PC** (local Qwen3 / Ollama) or **Cloud** (OpenRouter / Cloudflare / Groq). The models themselves are chosen under **Settings → Models → AI model (edits & clean-up)**.
    - **Important distinction:**
-     - `SHELL` and `STRUCTURED` **always** call your configured Clean-up LLM (even for short 3-word requests and even when *"Apply clean-up to everyday dictation"* is OFF).
-     - `PROSE` and `AGENT` use fast Tier-0 cleanup + Dictionary by default, and call the Clean-up LLM only when **Models → Clean-up tuning → Apply to everyday dictation** is ON (and the utterance is longer than the short-sentence threshold, or has a self-correction).
+     - `SHELL` and `STRUCTURED` **always** call your configured Clean-up LLM (even for short 3-word requests and even when *"Also rewrite everyday dictation"* is OFF).
+     - `PROSE` and `AGENT` use fast Tier-0 cleanup + Dictionary by default, and call the Clean-up LLM only when **Models → AI model (edits & clean-up) → Also rewrite everyday dictation** is ON (and the utterance is longer than the short-sentence threshold, or has a self-correction).
      - `RAW` **never** calls the LLM, even if Clean-up is ON.
 3. **Pill badges visible:** Open **Settings → Appearance** and turn ON **Show the app** and **Show the mode** so you can confirm the exact mode badge on the live pill during every test.
-4. **Auto-send safety test (optional):** You can turn ON **Input → Dictate and send (press Enter)** temporarily while testing **SHELL** mode to verify `never_auto_execute = true` blocks Enter on shell commands.
+4. **Auto-send safety test (optional):** You can turn ON **Input → Press Enter after pasting** temporarily while testing **SHELL** mode to verify `never_auto_execute = true` blocks Enter on shell commands.
 
 ---
 
@@ -31,7 +31,7 @@ When you press **Right Alt**, `vaak` picks the mode in this exact order:
 
 ## 1. SHELL Mode (`shell-translate`) — Highest Priority Check
 
-**Safety invariant:** `SHELL` **never** presses Enter automatically, even if *Dictate and send* is enabled. It only pastes the command for you to review and press Enter yourself.
+**Safety invariant:** `SHELL` **never** presses Enter automatically, even if *Press Enter after pasting* is on. It only pastes the command for you to review and press Enter yourself.
 
 ### 1A. Windows PowerShell (Standalone or Tab in Windows Terminal / WezTerm / Rex)
 - **Where to click:** Open **Windows PowerShell** (`powershell.exe` or `pwsh.exe`), or a **PowerShell tab** inside Windows Terminal / Rex / WezTerm.
@@ -45,7 +45,7 @@ When you press **Right Alt**, `vaak` picks the mode in this exact order:
 | S4 | *"Show disk space on all drives."* | `Get-PSDrive -PSProvider FileSystem` (or `Get-Volume`) | [ ] |
 
 ### 1B. WSL2 Bash / Zsh / Fish
-- **Where to click:** Focus a WSL2 terminal pane sitting at a bare `bash`, `zsh`, or `fish` prompt (make sure **Diagnostics → WSL bridge** is Connected).
+- **Where to click:** Focus a WSL2 terminal pane sitting at a bare `bash`, `zsh`, or `fish` prompt (make sure **Diagnostics → WSL2 bridge** is Connected).
 - **Expected pill badge:** `WSL · ... · bash` (or `zsh`) + `SHELL`.
 
 | # | Say this (hold Right Alt) | What to expect pasted | Pass? |
@@ -88,7 +88,7 @@ When you press **Right Alt**, `vaak` picks the mode in this exact order:
 
 | # | Say this (hold Right Alt) | What to expect pasted | Pass? |
 |---|---|---|---|
-| P1 | *"Um hey can we move the standup to uh three thirty, actually four pm, and send the notes before five."* | Clean, punctuated sentence with fillers (`um`, `uh`) removed and self-correction resolved: *"Hey, can we move the standup to 4:00 PM and send the notes before 5?"* *(Note: full self-correction rewrite requires Clean-up → Apply to everyday dictation ON; with it OFF, Tier-0 still strips fillers and fixes dictionary terms.)* | [ ] |
+| P1 | *"Um hey can we move the standup to uh three thirty, actually four pm, and send the notes before five."* | Clean, punctuated sentence with fillers (`um`, `uh`) removed and self-correction resolved: *"Hey, can we move the standup to 4:00 PM and send the notes before 5?"* *(Note: full self-correction rewrite requires *Also rewrite everyday dictation* ON; with it OFF, Tier-0 still strips fillers and fixes dictionary terms.)* | [ ] |
 | P2 | *"Thanks, looks good to me."* (short 5-word test) | Fast paste with minimal latency (skips LLM via short-utterance bypass when there is no self-correction). | [ ] |
 | P3 | Say a word you added to **Settings → Dictionary** (e.g. *"vaak"* or a custom name). | Exact Dictionary spelling is applied automatically. | [ ] |
 
@@ -113,7 +113,7 @@ When you press **Right Alt**, `vaak` picks the mode in this exact order:
 
 | # | Say this (hold Right Alt) | What to expect pasted | Pass? |
 |---|---|---|---|
-| R1 | *"Check vaak status and list all three options verbatim without rewriting anything."* | Verbatim speech-to-text output (with Dictionary replacements only). Verify in **History** that LLM time is `0 ms` / no LLM rewrite occurred. | [ ] |
+| R1 | *"Check vaak status and list all three options verbatim without rewriting anything."* | Verbatim speech-to-text output (with Dictionary replacements only). Verify in `daemon.log` that the `[DONE]` line shows `llm` at `0 ms` (History shows only words, mode and total time). | [ ] |
 
 *(Remember to remove the temporary Notepad → RAW rule afterward if you don't want to keep it.)*
 
@@ -125,8 +125,9 @@ When you press **Right Alt**, `vaak` picks the mode in this exact order:
   - Name: `Bullets`
   - Instructions: *"Turn the speaker's words into a short Markdown bulleted list. Output ONLY the bullets."*
   - Assign `notepad.exe` to `Bullets` under **Apps and terminals**.
+  - Turn ON **Models → AI model (edits & clean-up) → Also rewrite everyday dictation**: a custom mode at the default *Standard clean-up* level only reaches the LLM with that switch on. With it off, your words are pasted as spoken.
 - **Test in Notepad:** Hold **Right Alt** and say: *"First buy coffee beans, second update the installer readme, third test shell mode on PowerShell."*
-- **Expected:** Pill badge shows `BULLETS`; output pastes as clean Markdown bullets. *(Delete the temporary custom mode afterward.)*
+- **Expected:** Pill badge shows your mode's name; output pastes as clean Markdown bullets. *(Delete the temporary custom mode afterward.)*
 
 ---
 
@@ -150,7 +151,9 @@ When you press **Right Alt**, `vaak` picks the mode in this exact order:
 
 ## 8. Global & App Voice Actions (`zz-global`, YouTube, GitHub, VS Code)
 
-*(Requires focus NOT inside an editable text box for browser launchers, except `insert todo` and VS Code triggers which allow editable focus.)*
+*(Requires focus NOT inside an editable text box for browser launchers. `insert todo`, the VS Code triggers, selection editing and the meetings commands allow editable focus.)*
+
+*(Every phrase in this table has two or more words, so it runs on plain **Right Alt**. One-word commands are section 9.)*
 
 | # | Where to focus | Say this | Expected result | Pass? |
 |---|---|---|---|---|
@@ -158,6 +161,65 @@ When you press **Right Alt**, `vaak` picks the mode in this exact order:
 | V2 | Desktop / non-text area of Chrome | *"Search Google Rust tokio timeout"* | Opens Google Search for `Rust tokio timeout` in your browser | [ ] |
 | V3 | YouTube tab (click empty margin, not comment box) | *"Search for lo-fi coding beats"* | Focuses YouTube search bar, pastes query, submits | [ ] |
 | V4 | VS Code (`Code.exe`) | *"Open file config.rs"* | Presses `Ctrl+P`, pastes `config.rs` | [ ] |
+
+---
+
+## 9. The Command Key (`Ctrl + Right Alt`) and the One-Word Rule
+
+Hold **Ctrl**, then **Right Alt**. The pill badge reads `COMMAND`, and nothing is typed unless a command matches. No mode applies on this key.
+
+| # | Where to focus | Key | Say this | Expected result | Pass? |
+|---|---|---|---|---|---|
+| C1 | YouTube tab (empty margin) | Ctrl + Right Alt | *"Pause"* | The video pauses | [ ] |
+| C2 | YouTube tab (empty margin) | Right Alt | *"Pause"* | The word is typed or pasted as dictation; pill says *"Typed — hold Ctrl for a command"* | [ ] |
+| C3 | Desktop / non-text area of Chrome | Ctrl + Right Alt | *"Google rust tokio timeout"* | Opens a Google search (with the cursor in a text box it stands down: *"No command matched"*) | [ ] |
+| C4 | Notepad | Ctrl + Right Alt | *"The weather is nice today"* | Nothing is typed; pill says *"No command matched"* | [ ] |
+| C5 | Gmail tab | either key | *"Search Google rust traits"* | The global Google search runs, not Gmail's own search: the longer trigger wins on both keys | [ ] |
+| C6 | Notepad, text selected | Ctrl + Right Alt | *"Proofread"* | The selection is corrected in place | [ ] |
+
+---
+
+## 10. Commands with a Number, and Commands for Another App
+
+**Before you start:** vaak adds built-in packs that are missing but never overwrites one you already have. On an install from before these commands existed, `vscode.toml` has no *"go to line"*. Rename or delete `vscode.toml` in the packs folder (**Settings → Modes → Voice actions → Open folder**) and restart vaak to get the current one. `zz-meetings.toml` is added by itself.
+
+| # | Where to focus | Say this (either key) | Expected result | Pass? |
+|---|---|---|---|---|
+| N1 | VS Code | *"Go to line 240"* | `Ctrl+G`, `240`, Enter: the cursor moves to line 240 | [ ] |
+| N2 | VS Code | *"Go to line two hundred and forty"* | Same as N1 | [ ] |
+| N3 | VS Code | *"Go to line 240 of the contract and check it"* | Typed as dictation on Right Alt; *"No command matched"* on the command key | [ ] |
+| M1 | Any app, Teams open in a meeting | *"Mute Teams"* | Teams mutes or unmutes, and you are returned to the app you were in | [ ] |
+| M2 | Any app, Teams not running | *"Mute Teams"* | Pill says *"App isn't open — command stopped"*; nothing is sent | [ ] |
+| M3 | Any app | *"Teams video call moved to Friday"* | Typed as dictation on Right Alt, *"No command matched"* on the command key: a command for another app must be the whole sentence | [ ] |
+
+Zoom has the same commands (*"mute zoom"*, *"zoom camera"*) and needs a meeting window open. On Linux under Wayland these commands are refused.
+
+---
+
+## 11. Seeing What You Can Say
+
+| # | Do this | Expected result | Pass? |
+|---|---|---|---|
+| L1 | In a YouTube tab, hold **Ctrl + Right Alt** and say nothing | After about half a second a list of up to six commands appears above the pill | [ ] |
+| L2 | Let go without speaking | The list closes; nothing is typed and no "No command matched" appears | [ ] |
+| L3 | Hold again and say one of the listed commands | It runs | [ ] |
+| L4 | Hold, say *"more"*, let go | The full list appears and stays without the key held; it closes at your next command or after 20 seconds | [ ] |
+| L5 | Hold the key with the cursor in a text box | Commands that stand down in a text box are not listed | [ ] |
+
+The list needs the default (Rune) pill.
+
+---
+
+## 12. Checking a Pack in Settings (Modes → Voice actions)
+
+| # | Do this | Expected result | Pass? |
+|---|---|---|---|
+| A1 | In **Try a command**, type `pause`, choose YouTube | The command key column shows the steps; the dictation key column says why it does not run (one word) | [ ] |
+| A2 | Type `the weather is nice` | Both columns say *"Runs nothing"* with the reason | [ ] |
+| A3 | Click **Open file** on a pack, break a trigger (remove a `}` from a slot), save | Within a few seconds the pack shows a mistake count and the reason under that command; Home lists it under *Needs a look* | [ ] |
+| A4 | Save a file `notes.toml` containing plain text into the packs folder (**Open folder**) | It is listed as *Not a pack yet* with the reason; the other packs still work | [ ] |
+| A5 | Fix both files, then use the fixed command with the daemon running | It works at the next key press, with no restart | [ ] |
+| A6 | Switch a pack off, then hold the command key silently in its app | Its commands are not in the list and do not run | [ ] |
 
 ---
 

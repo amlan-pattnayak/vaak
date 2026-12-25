@@ -133,10 +133,18 @@ mod tests {
         for s in &mut hold[ms(300)..ms(360)] {
             *s = 0.2;
         }
+        assert!(crate::command_list::SilentHold::SPOKEN_MS > 90);
+        assert!(crate::command_list::SilentHold::SPOKEN_MS <= 120);
         // Trimming pads it past the 1/6 s that counts as "something recorded"...
         assert!(trim_silence(&hold, rate, 0.002).len() >= rate as usize / 6);
-        // ...but there is under 150 ms of sound in it.
-        assert!(active_ms(&hold, rate, 0.002) < 150);
+        // ...but there is under 100 ms of sound in it, wherever its frames fall.
+        assert!(active_ms(&hold, rate, 0.002) <= 90);
+        // A short, quiet word at the very start of a hold is more than that.
+        let mut early = vec![0.0f32; ms(600)];
+        for s in &mut early[ms(30)..ms(150)] {
+            *s = 0.006;
+        }
+        assert!(active_ms(&early, rate, 0.002) >= 100);
         // A word is more.
         for s in &mut hold[ms(900)..ms(1300)] {
             *s = 0.01;

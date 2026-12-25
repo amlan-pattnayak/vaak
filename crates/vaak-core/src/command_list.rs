@@ -236,9 +236,11 @@ impl SilentHold {
     /// when the meter was built. The daemon logs the peak so it can be set from real holds.
     pub const SPEECH_RMS: f32 = 0.012;
 
-    /// With the list up, a release whose recording holds less sound than this is a silent
-    /// one. The start sound is 64 ms; a spoken word is several times that. Untuned.
-    pub const SPOKEN_MS: u64 = 150;
+    /// With the list up and the start sound on, a release whose recording holds less sound
+    /// than this is a silent one. Sound is counted in 30 ms frames: the 64 ms start sound
+    /// fills at most three (90 ms), and the shortest word worth calling a command, four
+    /// (120 ms). Untuned on real microphones, where a room's echo may lengthen the sound.
+    pub const SPOKEN_MS: u64 = 100;
 
     /// Feeds one level, `at_ms` after recording started.
     pub fn hear(&mut self, at_ms: u64, rms: f32) {

@@ -1914,9 +1914,12 @@ async fn run_daemon(
                         // long the trimmed recording is: the start sound, picked up by the
                         // microphone, is one short burst that trimming pads past its limit.
                         let trimmed = trim_silence(&raw_pcm, TARGET_SAMPLE_RATE, 0.002);
+                        // That only applies when the start sound plays: without it, any
+                        // sound in the recording is the speaker.
                         let nothing_said = trimmed.len() < (TARGET_SAMPLE_RATE as usize / 6)
-                            || vaak_core::wav::active_ms(&raw_pcm, TARGET_SAMPLE_RATE, 0.002)
-                                < vaak_core::command_list::SilentHold::SPOKEN_MS;
+                            || (cfg.general.sounds
+                                && vaak_core::wav::active_ms(&raw_pcm, TARGET_SAMPLE_RATE, 0.002)
+                                    < vaak_core::command_list::SilentHold::SPOKEN_MS);
                         if list_was_up && nothing_said {
                             // The list was read and the key let go with nothing said. That is
                             // how the list is closed, not a failed command: no speech engine,

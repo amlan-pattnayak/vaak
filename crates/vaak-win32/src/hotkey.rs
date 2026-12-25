@@ -491,8 +491,13 @@ impl HotkeyProvider for Win32HotkeyProvider {
                 }
 
                 if ev.vk == VK_ESCAPE.0 && ev.is_down && (right_alt_down || hands_free) {
+                    // Like the pause path: `right_alt_down` tracks the physical key and is left
+                    // alone, so a repeated key-down from a Right Alt still held cannot start a
+                    // new recording. Dropping the press and tap state means its release sends no
+                    // StopRecording and cannot count towards a double-tap (OI-08).
                     hands_free = false;
-                    right_alt_down = false;
+                    press_started = None;
+                    last_quick_tap = None;
                     recording_active.store(false, Ordering::Relaxed);
                     let _ = out_tx.send(HotkeyEvent::Cancel);
                     continue;

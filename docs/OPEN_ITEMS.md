@@ -34,13 +34,13 @@ CI runs unit tests for `vaak-core`, `vaak-bridge-proto`, `vaak-win32`, and `vaak
 | ID | Item | Area | Risk | Work | Status |
 |---|---|---|---|---|---|
 | [OI-01](#oi-01-slow-settings-requests-block-the-daemon) | Slow Settings requests block the daemon | Daemon | High | L | Open |
-| [OI-02](#oi-02-a-voice-sample-can-overwrite-a-dictation-in-progress) | A voice sample can overwrite a dictation in progress | Daemon | Low | XS | Open |
-| [OI-03](#oi-03-settings-gives-restart-speech-3-s) | Settings gives Restart speech 3 s | Settings | Low | XS | Open |
+| [OI-02](#oi-02-a-voice-sample-can-overwrite-a-dictation-in-progress) | A voice sample can overwrite a dictation in progress | Daemon | Low | XS | Done (PR #19) |
+| [OI-03](#oi-03-settings-gives-restart-speech-3-s) | Settings gives Restart speech 3 s | Settings | Low | XS | Done (PR #19) |
 | [OI-04](#oi-04-esc-cannot-cancel-a-dictation-being-processed) | Esc cannot cancel a dictation being processed | Daemon, hotkey | High | M–L | Open |
-| [OI-05](#oi-05-tray-replay-fails-when-the-models-are-unloaded) | Tray Replay fails when the models are unloaded | Daemon | Low | XS | Open |
+| [OI-05](#oi-05-tray-replay-fails-when-the-models-are-unloaded) | Tray Replay fails when the models are unloaded | Daemon | Low | XS | Done (PR #19) |
 | [OI-06](#oi-06-configurable-hotkeys) | Configurable hotkeys | Hotkey, Settings | Medium–High | L | Open |
 | [OI-07](#oi-07-hotkey-state-machine-has-no-tests) | Hotkey state machine has no tests | Hotkey | Medium | L | Open |
-| [OI-08](#oi-08-esc-during-a-hold-leaves-stale-press-state) | Esc during a hold leaves stale press state | Hotkey | Low | XS | Open |
+| [OI-08](#oi-08-esc-during-a-hold-leaves-stale-press-state) | Esc during a hold leaves stale press state | Hotkey | Low | XS | Done (PR #19) |
 | [OI-09](#oi-09-leftover-key-capture-plumbing) | Leftover key-capture plumbing | Hotkey, IPC, Settings | Low | M | Open |
 | [OI-10](#oi-10-tmux-and-plain-terminal-panes-report-the-wrong-program) | tmux and plain-terminal panes report the wrong program | WSL bridge | Low | S–M | Open |
 | [OI-11](#oi-11-tmux-inside-herdr-gets-no-mode) | tmux inside herdr gets no mode | WSL bridge | Medium | S–M | Open |
@@ -54,8 +54,8 @@ CI runs unit tests for `vaak-core`, `vaak-bridge-proto`, `vaak-win32`, and `vaak
 | [OI-19](#oi-19-the-vad-range-note-repeats-on-every-recording) | The `[VAD]` range note repeats on every recording | Daemon | Low | XS | Open |
 | [OI-20](#oi-20-the-gdi-fallback-pill-ignores-the-pill-settings) | The GDI fallback pill ignores the pill settings | HUD | Low | S | Open |
 | [OI-21](#oi-21-design-docs-describe-the-old-trigger-rule) | Design docs describe the old trigger rule | Docs | Low | XS | Open |
-| [OI-22](#oi-22-settings-gives-voice-samples-20-s) | Settings gives voice samples 20 s | Settings | Low | XS | Open |
-| [OI-23](#oi-23-a-misheard-command-word-only-works-on-its-own) | A misheard command word only works on its own | Plugins | Low | XS | Open |
+| [OI-22](#oi-22-settings-gives-voice-samples-20-s) | Settings gives voice samples 20 s | Settings | Low | XS | Done (PR #19) |
+| [OI-23](#oi-23-a-misheard-command-word-only-works-on-its-own) | A misheard command word only works on its own | Plugins | Low | XS | Partly done (PR #19) |
 
 ---
 
@@ -124,7 +124,7 @@ has tests. `SidecarManager` is a concrete type, so tests would first need a port
 
 ### OI-02 A voice sample can overwrite a dictation in progress
 
-**Status:** Open · **Risk:** Low · **Work:** XS
+**Status:** Done (PR #19) · **Risk:** Low · **Work:** XS
 
 RecordSample and TestDictionary call `audio.start_recording` without checking `is_recording`
 (`crates/vaak-cli/src/main.rs:896`, `:980`). Hotkey dictation uses the same capture buffer, so a
@@ -141,7 +141,7 @@ audio.
 
 ### OI-03 Settings gives Restart speech 3 s
 
-**Status:** Open · **Risk:** Low · **Work:** XS
+**Status:** Done (PR #19) · **Risk:** Low · **Work:** XS
 
 Settings' `restart_speech` (`apps/vaak-settings/src-tauri/src/main.rs:455`) uses the default 3 s
 `ipc_call`, but the daemon waits up to 45 s for the speech engine to start. Settings reports a
@@ -178,7 +178,7 @@ task the loop can cancel (OI-01, option C).
 
 ### OI-05 Tray Replay fails when the models are unloaded
 
-**Status:** Open · **Risk:** Low · **Work:** XS
+**Status:** Done (PR #19) · **Risk:** Low · **Work:** XS
 
 The tray's "Replay Last Dictation (Copy)" (around `crates/vaak-cli/src/main.rs:530`) transcribes
 without calling `ensure_started`. Settings' Play does call it. After an idle unload, the tray
@@ -188,6 +188,9 @@ action fails.
 
 **Risk:** the tray action can now take as long as Settings' Play, so it blocks the loop for the
 same time (OI-01).
+
+**Done in PR #19:** the tray action also uses the configured cloud STT provider; before, it always
+called the local engine.
 
 **Value:**
 - **Users:** the tray action works at any time.
@@ -287,7 +290,7 @@ checked by hand on Windows.
 
 ### OI-08 Esc during a hold leaves stale press state
 
-**Status:** Open · **Risk:** Low · **Work:** XS
+**Status:** Done (PR #19) · **Risk:** Low · **Work:** XS
 
 When Esc is pressed during a Right Alt hold (`hotkey.rs:315-320`), the hook clears `right_alt_down`
 but leaves `press_started` and `last_quick_tap` set. If another Right Alt key-down arrives while the
@@ -567,7 +570,7 @@ documents, so a note is enough.
 
 ### OI-22 Settings gives voice samples 20 s
 
-**Status:** Open · **Risk:** Low · **Work:** XS
+**Status:** Done (PR #19) · **Risk:** Low · **Work:** XS
 
 Settings waits 20 s for RecordSample and TestDictionary (`apps/vaak-settings/src-tauri/src/main.rs:467`,
 `:487`). With cold models the daemon can take about 65 s: up to 6 s of recording, 30 s for the
@@ -590,7 +593,7 @@ before it opens the mic, so the wait happens before the user speaks.
 
 ### OI-23 A misheard command word only works on its own
 
-**Status:** Open · **Risk:** Low · **Work:** XS
+**Status:** Partly done (PR #19) · **Risk:** Low · **Work:** XS
 
 Trigger matching accepts a short list of Whisper mishearings for a command's first word, such as
 *made* for *make* (`FIRST_WORD_ALIASES` in `crates/vaak-core/src/plugins.rs`). It does so only when
@@ -603,6 +606,15 @@ commands.
 
 **Fix:** allow a payload after an alias for actions that take one, and keep the whole-utterance rule
 for the rest. Add tests for the false positives it must still reject.
+
+**Done in PR #19:** an alias may be followed by a payload when the action has
+`require_payload = true` (`match_pass`).
+
+**Still open:** "Made this concise, keep the numbers" is still pasted as text, because
+`make_concise` does not require a payload and "Made this concise for the client." must stay
+dictation. No default pack has a payload-requiring trigger that starts with an aliased word, so
+the change only reaches user packs. Closing the rest needs a rule that tells an instruction from
+an ordinary sentence.
 
 **Risk:** a looser rule turns more ordinary sentences into edit commands. The existing tests
 (`mishearing_aliases_never_turn_ordinary_sentences_into_commands`) are the guard.

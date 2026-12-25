@@ -1223,6 +1223,13 @@ impl PluginRegistry {
         for (plugin, action, parts) in &candidates {
             if let Some(found) = match_trigger(trimmed, parts, allow_alias) {
                 let rest = found.rest;
+                // A misheard first word only counts when the utterance is the whole trigger,
+                // so "Made this concise for the client." stays dictation. The one exception is
+                // an action that cannot run without a payload: there the words after the
+                // trigger are what it is for (OI-23).
+                if found.via_alias && !rest.is_empty() && !action.require_payload {
+                    continue;
+                }
                 let has_slots = !found.slots.is_empty();
                 // A slotted trigger must account for the whole utterance: "go to line 240" is
                 // a command, "go to line 240 of the contract and check it" is a sentence.
@@ -2136,6 +2143,8 @@ struct TriggerMatch<'a> {
     rest: &'a str,
     /// Each slot's name and value, in trigger order.
     slots: Vec<(String, String)>,
+    /// The first word was heard as one of its [`FIRST_WORD_ALIASES`].
+    via_alias: bool,
 }
 
 /// Matches a parsed trigger against the first words of `input`, ignoring case and the
@@ -2145,8 +2154,10 @@ struct TriggerMatch<'a> {
 /// `("Insert, To Do, Test the Card.", "insert to-do")` → `"Test the Card."`.
 ///
 /// With `allow_alias`, the first word of a trigger of two or more parts may also be heard as
-/// one of its [`FIRST_WORD_ALIASES`], but then the utterance must be the whole trigger: "Made
-/// this concise." matches "make this concise"; "Made this concise for the client." does not.
+/// one of its [`FIRST_WORD_ALIASES`]. `via_alias` says whether that happened; `match_pass` then
+/// decides if words after the trigger are allowed (only for an action that requires a
+/// payload). "Made this concise." matches "make this concise"; "Made this concise for the
+/// client." does not.
 fn match_trigger<'a>(
     input: &'a str,
     parts: &[TriggerPart],
@@ -2196,10 +2207,11 @@ fn match_trigger<'a>(
     }
     let end = said[at - 1].1;
     let rest = input[end..].trim_start_matches(is_word_separator);
-    if via_alias && !rest.is_empty() {
-        return None;
-    }
-    Some(TriggerMatch { rest, slots })
+    Some(TriggerMatch {
+        rest,
+        slots,
+        via_alias,
+    })
 }
 
 /// Reads a whole number from the start of `words` (the words of `input`, with their end
@@ -3093,6 +3105,54 @@ steps = [{ kind = "send_keys", keys = "Ctrl+L" }]
             .match_intent("Fixed grammar.", &notepad)
             .expect("fixed grammar through the alias");
         assert_eq!(plan.action_id, "fix_grammar");
+    }
+
+    #[test]
+    fn a_misheard_first_word_takes_a_payload_only_when_the_action_requires_one() {
+        let spec: PluginSpec = toml::from_str(
+            r#"
+id = "notes"
+label = "Notes"
+[[actions]]
+id = "make_note"
+label = "Make Note"
+triggers = ["make note"]
+require_payload = true
+allow_in_editable = true
+steps = [{ kind = "paste_payload" }]
+[[actions]]
+id = "fix_list"
+label = "Fix List"
+triggers = ["fix list"]
+require_payload = false
+allow_in_editable = true
+steps = [{ kind = "paste_payload" }]
+"#,
+        )
+        .expect("valid spec");
+        let reg = PluginRegistry::from_specs(vec![spec]);
+        let notepad = notepad_ctx(false);
+
+        // Requires a payload: the alias may be followed by one, capitals kept. Both keys agree.
+        for plan in [
+            reg.match_intent("Made note, call Priya on Monday.", &notepad),
+            reg.match_command("Made note, call Priya on Monday.", &notepad),
+        ] {
+            let plan = plan.expect("made note + payload");
+            assert_eq!(plan.action_id, "make_note");
+            assert_eq!(plan.payload, "call Priya on Monday");
+        }
+        // ...but still never without one, and the rest of the trigger must still match.
+        assert!(reg.match_intent("Made note.", &notepad).is_none());
+        assert!(reg.match_intent("Made notes on the call.", &notepad).is_none());
+
+        // Does not require a payload: whole utterance only, as before, on both keys.
+        assert_eq!(
+            reg.match_intent("Fixed list.", &notepad).map(|p| p.action_id),
+            Some("fix_list".to_string())
+        );
+        assert!(reg.match_intent("Fixed list of open bugs.", &notepad).is_none());
+        assert!(reg.match_command("Fixed list of open bugs.", &notepad).is_none());
     }
 
     #[test]

@@ -947,6 +947,7 @@ impl PluginRegistry {
         let mut here: Vec<(i32, SpokenCommand)> = Vec::new();
         let mut anywhere: Vec<(i32, SpokenCommand)> = Vec::new();
         let eligible = self.eligible_actions(ctx);
+        let probes = ListProbes::of(&eligible);
         for (plugin, action) in &eligible {
             // The first trigger that the matcher itself runs this action for.
             let command = action
@@ -955,7 +956,7 @@ impl PluginRegistry {
                 .filter(|t| !t.trim().is_empty())
                 .filter_map(|t| parse_trigger(t).ok())
                 .filter(|parts| !parts.is_empty() && trigger_can_run(action, parts))
-                .find_map(|parts| self.row_that_runs(ctx, plugin, action, &parts));
+                .find_map(|parts| self.row_that_runs(ctx, plugin, action, &parts, &probes));
             let Some(command) = command else {
                 continue;
             };
@@ -990,19 +991,21 @@ impl PluginRegistry {
     /// sent, the case of a word) decides what is listed, by the same code.
     ///
     /// - A choice is shown with the words that run this action; the others are left out.
-    /// - A number is shown only if both ends of its range run this action. (With no upper
-    ///   limit, only the lowest number is tried.)
+    /// - A number is shown only if both ends of its range run this action, and so does
+    ///   every number in it that another trigger here names. (With no upper limit, the
+    ///   lowest number stands for the far end.)
     /// - Slots are tried together, up to [`Self::MOST_TRIED`] combinations, to find values
     ///   that work; a trigger with none among those is not shown.
     /// - Every combination of what the row shows is then said. If one runs something else,
     ///   each choice is cut down to the word that was found to work.
-    /// - Words after a trigger are tried as three different sets.
+    /// - Words after a trigger are tried as a word no trigger here has.
     fn row_that_runs(
         &self,
         ctx: &TargetContext,
         plugin: &PluginSpec,
         action: &PluginAction,
         parts: &[TriggerPart],
+        probes: &ListProbes,
     ) -> Option<SpokenCommand> {
         let runs = |values: &[String]| -> bool {
             let mut values = values.iter();
@@ -1020,11 +1023,9 @@ impl PluginRegistry {
             if !action.require_payload {
                 return is_this(&said.join(" "));
             }
-            // Words after the trigger can be anything, so one set that happens to complete a
-            // longer trigger ("note notes") does not mean the action never runs.
-            ["notes", "milk", "a b c"]
-                .iter()
-                .any(|payload| is_this(&format!("{} {payload}", said.join(" "))))
+            // Words after the trigger can be anything. The one tried is in no trigger here,
+            // so it cannot complete a longer one ("note notes") and hide this action.
+            is_this(&format!("{} {}", said.join(" "), probes.payload))
         };
         let slots: Vec<&Slot> = parts
             .iter()
@@ -1037,11 +1038,15 @@ impl PluginRegistry {
             .iter()
             .map(|slot| match &slot.kind {
                 SlotKind::Number { min, max } => {
-                    // No upper limit: there is no far end to try.
+                    // No upper limit: there is no far end to try. Inside the range, another
+                    // trigger can only take over at a number it names, so those are tried
+                    // too: `tab <number 1-8>` is not all this action's if `tab 3` is not.
                     let top = if *max == u64::MAX { *min } else { *max };
-                    let mut ends = vec![min.to_string(), top.to_string()];
-                    ends.dedup();
-                    ends
+                    let mut tried = vec![*min, top];
+                    tried.extend(probes.numbers.iter().copied().filter(|n| (*min..=*max).contains(n)));
+                    tried.sort_unstable();
+                    tried.dedup();
+                    tried.iter().map(u64::to_string).collect()
                 }
                 SlotKind::Choice(words) => words.clone(),
             })
@@ -1901,6 +1906,54 @@ fn trigger_can_run(action: &PluginAction, parts: &[TriggerPart]) -> bool {
             .collect();
         resolve_slots(&action.steps, &filled).is_some()
     })
+}
+
+
+/// What the list says to the matcher in the places a trigger leaves open, worked out from
+/// every trigger that could match in the window.
+struct ListProbes {
+    /// Words to follow a trigger that takes some: a word that is in no trigger.
+    payload: String,
+    /// The numbers the triggers name, as the ends of a range or as a word ("tab 3"). Which
+    /// action a number runs can only change at one of these.
+    numbers: Vec<u64>,
+}
+
+impl ListProbes {
+    fn of(eligible: &[(&PluginSpec, &PluginAction)]) -> Self {
+        let mut words: Vec<String> = Vec::new();
+        let mut numbers: Vec<u64> = Vec::new();
+        let triggers = eligible
+            .iter()
+            .flat_map(|(_, action)| &action.triggers)
+            .filter_map(|t| parse_trigger(t).ok());
+        for part in triggers.flatten() {
+            match part {
+                TriggerPart::Word(w) => {
+                    numbers.extend(w.parse::<u64>().ok());
+                    words.push(w.to_lowercase());
+                }
+                TriggerPart::Slot(slot) => match slot.kind {
+                    SlotKind::Number { min, max } => {
+                        numbers.push(min);
+                        if max != u64::MAX {
+                            numbers.push(max);
+                        }
+                    }
+                    SlotKind::Choice(options) => {
+                        words.extend(options.iter().map(|o| o.to_lowercase()));
+                    }
+                },
+            }
+        }
+        numbers.sort_unstable();
+        numbers.dedup();
+        let payload = (0u32..)
+            .map(|i| format!("zq{i}"))
+            .find(|w| !words.contains(w))
+            .unwrap_or_default();
+        Self { payload, numbers }
+    }
 }
 
 /// Where a trigger stands among the matcher's candidates: longest first (most words, then
@@ -4330,7 +4383,8 @@ steps = [{ kind = "send_keys", keys = "{{a}}" }, { kind = "send_keys", keys = "{
 
     #[test]
     fn words_that_complete_a_longer_trigger_do_not_hide_an_action() {
-        // "note notes" is `a`; "note milk" is `b`, which keeps its row.
+        // `a` takes several things that could be said after "note"; "note zebra" is still
+        // `b`, which keeps its row.
         let spec: PluginSpec = toml::from_str(
             r#"
 id = "p"
@@ -4339,7 +4393,7 @@ label = "P"
 [[actions]]
 id = "a"
 label = "a"
-triggers = ["note notes"]
+triggers = ["note notes", "note milk", "note a b c", "note zq0"]
 allow_in_editable = true
 require_payload = false
 steps = [{ kind = "send_keys", keys = "F6" }]
@@ -4360,7 +4414,23 @@ steps = [{ kind = "paste_payload" }]
             said(&reg.commands_for(&ctx, "Notepad").anywhere),
             ["note notes", "note <text>"]
         );
-        assert_eq!(reg.match_command("note milk", &ctx).map(|p| p.action_id), Some("b".into()));
+        assert_eq!(reg.match_command("note zebra", &ctx).map(|p| p.action_id), Some("b".into()));
+    }
+
+    #[test]
+    fn a_range_is_not_shown_whole_if_a_number_inside_it_runs_something_else() {
+        // "tab 3" and "tab 4" run `a`, so `b`'s row would mislead; its ends alone do not
+        // show that. The same goes for a number named as a word.
+        let reg = pack_of(&[
+            ("a", &["tab {n:number:3-4}"], "Ctrl+{{n}}"),
+            ("b", &["tab {n:number:1-8}"], "Alt+{{n}}"),
+        ]);
+        assert_eq!(every_row_runs_its_action(&reg), ["tab <number 3-4>"]);
+        let reg = pack_of(&[
+            ("a", &["tab 5"], "F5"),
+            ("b", &["tab {n:number:1-8}"], "Alt+{{n}}"),
+        ]);
+        assert_eq!(every_row_runs_its_action(&reg), ["tab 5"]);
     }
 
     #[test]

@@ -237,9 +237,9 @@ impl SilentHold {
     pub const SPEECH_RMS: f32 = 0.012;
 
     /// With the list up and the start sound on, a release whose recording holds less sound
-    /// than this is a silent one. Sound is counted in 30 ms frames: the 64 ms start sound
-    /// fills at most three (90 ms), and the shortest word worth calling a command, four
-    /// (120 ms). Untuned on real microphones, where a room's echo may lengthen the sound.
+    /// than this is a silent one. Sound is counted in 10 ms frames: the 64 ms start sound
+    /// touches at most eight (80 ms), and a 120 ms word, about the shortest there is, at
+    /// least eleven. Untuned on real microphones, where a room's echo may lengthen the sound.
     pub const SPOKEN_MS: u64 = 100;
 
     /// Feeds one level, `at_ms` after recording started.

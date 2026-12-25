@@ -65,12 +65,13 @@ pub fn trim_silence(samples: &[f32], sample_rate: u32, rms_threshold: f32) -> Ve
     samples[start..end].to_vec()
 }
 
-/// How much of a recording is not silence, in ms: its 30 ms frames at or above
-/// `rms_threshold`, the same frames [`trim_silence`] calls active. Unlike the trimmed length,
-/// this does not count the quiet between two sounds or the padding kept around them, so a
-/// single short sound (the start cue, picked up by the microphone) stays short.
+/// How much of a recording is not silence, in ms: its 10 ms frames at or above
+/// `rms_threshold`. Unlike the trimmed length, this does not count the quiet between two
+/// sounds or the padding kept around them, so a single short sound (the start cue, picked up
+/// by the microphone) stays short. The frames are a third of [`trim_silence`]'s so that a
+/// sound is over-counted by under 20 ms wherever it falls across them.
 pub fn active_ms(samples: &[f32], sample_rate: u32, rms_threshold: f32) -> u64 {
-    let frame_len = (sample_rate as usize / 100).max(1) * 3;
+    let frame_len = (sample_rate as usize / 100).max(1);
     let active: usize = samples
         .chunks(frame_len)
         .filter(|chunk| {
@@ -125,31 +126,28 @@ mod tests {
 
     #[test]
     fn a_short_burst_is_little_sound_however_long_the_trimmed_recording() {
+        use crate::command_list::SilentHold;
         let rate = TARGET_SAMPLE_RATE;
         let ms = |n: u32| (rate * n / 1000) as usize;
-        // Two seconds of silence with a 60 ms burst in it, as a start cue picked up by the
-        // microphone would be.
-        let mut hold = vec![0.0f32; ms(2000)];
-        for s in &mut hold[ms(300)..ms(360)] {
-            *s = 0.2;
+        // A sound of `len` ms, `at` ms into `total` ms of silence.
+        let hold = |total: u32, at: u32, len: u32, level: f32| {
+            let mut pcm = vec![0.0f32; ms(total)];
+            for s in &mut pcm[ms(at)..ms(at + len)] {
+                *s = level;
+            }
+            pcm
+        };
+        // The 64 ms start cue, picked up by the microphone. Trimming pads it past the 1/6 s
+        // that counts as "something recorded"...
+        assert!(trim_silence(&hold(2000, 300, 64, 0.2), rate, 0.002).len() >= rate as usize / 6);
+        // ...but wherever it falls across the frames, it is less sound than a word, and a
+        // short quiet word at the start of a hold is more.
+        for offset in 0..30 {
+            let cue = active_ms(&hold(2000, 300 + offset, 64, 0.2), rate, 0.002);
+            assert!(cue < SilentHold::SPOKEN_MS, "cue at +{offset} ms counted as {cue} ms");
+            let word = active_ms(&hold(600, 30 + offset, 120, 0.006), rate, 0.002);
+            assert!(word >= SilentHold::SPOKEN_MS, "word at +{offset} ms counted as {word} ms");
         }
-        assert!(crate::command_list::SilentHold::SPOKEN_MS > 90);
-        assert!(crate::command_list::SilentHold::SPOKEN_MS <= 120);
-        // Trimming pads it past the 1/6 s that counts as "something recorded"...
-        assert!(trim_silence(&hold, rate, 0.002).len() >= rate as usize / 6);
-        // ...but there is under 100 ms of sound in it, wherever its frames fall.
-        assert!(active_ms(&hold, rate, 0.002) <= 90);
-        // A short, quiet word at the very start of a hold is more than that.
-        let mut early = vec![0.0f32; ms(600)];
-        for s in &mut early[ms(30)..ms(150)] {
-            *s = 0.006;
-        }
-        assert!(active_ms(&early, rate, 0.002) >= 100);
-        // A word is more.
-        for s in &mut hold[ms(900)..ms(1300)] {
-            *s = 0.01;
-        }
-        assert!(active_ms(&hold, rate, 0.002) >= 400);
         assert_eq!(active_ms(&[], rate, 0.002), 0);
     }
 

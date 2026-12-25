@@ -23,7 +23,7 @@ All notable changes to **vaak** are documented here.
 
 ### Fixed
 - **A voice sample can no longer replace a dictation in progress.** Recording a Dictionary voice sample or test sentence while you were dictating swapped the dictation's audio for the sample's. Settings now says vaak is recording a dictation and asks you to try again.
-- **A voice sample that takes a while no longer undoes dictionary edits made meanwhile.** The sample is added to the dictionary as it is when the sample ends, and the mishearing controls wait while one is recording.
+- **A voice sample that takes a while no longer undoes dictionary edits made meanwhile.** The sample is added to the dictionary as it is when the sample ends, and removing a word or a mishearing waits until the sample is done.
 - **Settings waits long enough for slow speech requests.** "Restart speech" was reported as failed after 3 seconds though the restart then succeeded, and a voice sample taken with the models unloaded timed out at 20 seconds. Settings now waits 60 and 75 seconds, and the daemon's own wait for the speech engine keeps to its limit.
 - **Tray "Replay Last Dictation" works after the models have unloaded,** and uses your cloud speech-to-text provider when one is set. Before, it did nothing once vaak had gone idle, and always used the local engine.
 - **Windows:** pressing `Esc` while holding `Right Alt` no longer lets the held key start a new recording, and the cancelled press no longer counts towards a double-tap.

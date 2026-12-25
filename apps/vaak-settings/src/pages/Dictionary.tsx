@@ -385,7 +385,7 @@ export function Dictionary() {
                         {isRecording ? "Listening…" : "Teach"}
                       </Button>
                       <Confirm
-                        trigger={<button type="button" className="icon-btn" aria-label={`Remove ${entry.word}`} />}
+                        trigger={<button type="button" className="icon-btn" disabled={busy} aria-label={`Remove ${entry.word}`} />}
                         action="Remove" title={`Remove “${entry.word}”?`}
                         body="vaak stops priming speech to text with it, and its fixes are deleted. This can't be undone."
                         onConfirm={() => removeWord(entry)}

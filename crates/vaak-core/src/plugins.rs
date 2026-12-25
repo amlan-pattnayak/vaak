@@ -768,8 +768,12 @@ impl PluginRegistry {
                 })
                 .collect(),
         );
+        // Every guard lifted, to find what the words would have been: an ordinary app (its
+        // name blanked, since a shell's own name is a guard too) with the cursor out of a
+        // text field. The reasons below are judged against `ctx` as it really is.
         let anywhere = TargetContext {
             kind: TargetKind::WindowsNative,
+            process_name: String::new(),
             focus_editable: false,
             ..ctx.clone()
         };
@@ -2631,6 +2635,21 @@ mod tests {
         }
         // An ordinary app is not caught by the name check.
         assert!(reg.match_intent("Fix grammar.", &notepad_ctx(false)).is_some());
+
+        // Trying it in Settings gives the terminal reason, not "no command matches".
+        let window = TryWindow {
+            process: "powershell.exe".to_string(),
+            title: String::new(),
+            text_field: false,
+            terminal: false,
+        };
+        let tried = reg.try_words("fix grammar", &window).command_key;
+        assert!(tried.plan.is_none());
+        assert!(
+            tried.why_not.iter().any(|w| w.contains("do not run in a terminal")),
+            "{:?}",
+            tried.why_not
+        );
     }
 
     #[test]

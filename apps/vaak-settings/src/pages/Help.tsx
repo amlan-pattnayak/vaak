@@ -51,7 +51,7 @@ const FAQ_ITEMS: FaqItem[] = [
     icon: Keyboard,
     question: "How do I see which voice commands work in the app I’m in?",
     answer: [
-      "Hold Ctrl, then Right Alt, and say nothing. After about half a second a short list appears above the pill with up to six commands for the app in front. Say one, or let go to close it. Say “more” and let go for the full list, which stays up until your next command.",
+      "Hold Ctrl, then Right Alt, and say nothing. After about half a second a short list appears above the pill with up to six commands for the app in front. Say one, or let go to close it. Say “more” and let go for the full list, which stays up until your next command, or for 20 seconds.",
       "Every command listed would run at that moment: packs you have switched off, and commands that stand down while the cursor is in a text box, are left out.",
     ],
   },

@@ -58,7 +58,9 @@ export function Home({ go }: { go: (p: PageId, sub?: string) => void }) {
   // This PC needs either the bundled model's file or a local server (e.g. Ollama).
   const localProviders = (privacy?.providers ?? []).filter((p) => p.enabled && !p.leavesPc);
   const cloudProviders = (privacy?.providers ?? []).filter((p) => p.enabled && p.leavesPc);
-  const cloudReady = cloudProviders.length > 0 || Boolean(privacy?.groq.keySaved);
+  // A saved key is not enough: a provider that is switched off resolves to no clean-up at all. An old-style Groq
+  // key that is in use is already in `providers`.
+  const cloudReady = cloudProviders.length > 0;
   const localReady = models?.cleanup.local.state === "ready" || localProviders.length > 0;
   const activeExt = (privacy?.providers ?? []).find((p) => p.id === models?.cleanup.provider);
   const cleanupBucket: "none" | "local" | "cloud" =
@@ -182,7 +184,8 @@ export function Home({ go }: { go: (p: PageId, sub?: string) => void }) {
                   const target = models.cleanup.local.state === "ready" ? "local" : (localProviders[0]?.id ?? "local");
                   saveModels({ ...models, cleanup: { ...models.cleanup, provider: target, model: undefined } });
                 } else {
-                  const target = cloudProviders[0]?.id ?? "groq";
+                  const target = cloudProviders[0]?.id;
+                  if (!target) return;
                   saveModels({ ...models, cleanup: { ...models.cleanup, provider: target, model: undefined } });
                 }
               }} />} />

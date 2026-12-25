@@ -3,7 +3,7 @@
 **Design rules: [`DESIGN.md`](DESIGN.md).** Read it before changing anything visual.
 
 The Tauri v2 + React + vendored Gesso settings window for `vaak` (`vaak-settings.exe` on Windows, `vaak-settings` on Linux; design rules in [`DESIGN.md`](DESIGN.md)).
-Inside Tauri it uses the bridge from `createTauriBridge` (`src/data/tauri.ts`) to read/write the TOML files in `%APPDATA%\vaak\` (Windows) or `~/.config/vaak/` (Linux), store cloud provider keys in Windows Credential Manager or the Linux Secret Service, and talk to the daemon over `\\.\pipe\vaak-ipc` (Windows) or the `vaak-ipc.sock` Unix socket (Linux). In a plain browser (`pnpm dev`) it automatically falls back to `createMockBridge` (`src/data/mock.ts`) for rapid visual iteration.
+Inside Tauri it uses the bridge from `createTauriBridge` (`src/data/tauri.ts`) to read/write the TOML files in `%APPDATA%\vaak\` (Windows) or `~/.config/vaak/` (Linux; `$XDG_CONFIG_HOME/vaak/` when that is set), store cloud provider keys in Windows Credential Manager or the Linux Secret Service, and talk to the daemon over `\\.\pipe\vaak-ipc` (Windows) or the Unix socket `$XDG_RUNTIME_DIR/vaak-ipc.sock` (Linux; `vaak-ipc-<user>.sock` in the temp folder when that variable is unset). In a plain browser (`pnpm dev`) it automatically falls back to `createMockBridge` (`src/data/mock.ts`) for rapid visual iteration.
 
 ## Run it
 

@@ -40,8 +40,8 @@ that were turned down are in `../../../docs/05-ui-stack-and-design-research.md` 
     (decision at the time of build, 2026-12-10).
 - **Home** starts with the stage. The stage is one centred column, read top to bottom:
   - what to do, with the hotkey as a key chip that fills while the key is held;
-  - a text line with a blinking cursor, which is where your words land and also the "try it" control (hold it with
-    the mouse);
+  - a text box where your words land when you dictate into it, with a "Try saying: …" prompt and "Another" beneath
+    (the mock-up's hold-with-the-mouse control did not ship);
   - the pill, at the stage's bottom edge.
 
   After a try, the sample sentence appears whole, because vaak pastes and does not type. Nothing on the stage is
@@ -50,11 +50,11 @@ that were turned down are in `../../../docs/05-ui-stack-and-design-research.md` 
   the daily things, each said once.
   - **Setup**, a group of rows with their switches on the right:
     - Microphone: a list.
-    - Speech to text: a list of the Whisper models on disk, plus "Get more models…", which opens Models. Choosing one
+    - Speech to text: a list of the local speech models that are ready on disk (Whisper, Parakeet and the others), plus "Get more models…", which opens Models. Choosing one
       saves it, and vaak reloads Whisper. The line says where it runs and how fast, or that it's paused or loading.
     - Clean-up: Off / This PC / Cloud. "Cloud", not "Groq": any cloud provider fits behind it (decision at the time of build, 2026-12-09).
-      A choice that isn't set up shows but can't be picked, and its tooltip says why: Cloud needs a key (Privacy &
-      cloud), This PC needs the clean-up model's file (decision at the time of build, 2026-12-09). If the current choice stops being set up it
+      A choice that isn't set up shows but can't be picked, and its tooltip says why: Cloud needs an enabled cloud provider (Privacy &
+      cloud), This PC needs the clean-up model's file or a local provider such as Ollama (decision at the time of build, 2026-12-09). If the current choice stops being set up it
       stays marked, and the others still move off it. Cloud's line names the provider, in amber.
     - Memory in use (also on Models, under the Active stack): two meters.
       - Graphics card: vaak's share (vaak and its model servers, by process id) shaded apart from other apps, like
@@ -89,7 +89,7 @@ that were turned down are in `../../../docs/05-ui-stack-and-design-research.md` 
   |---|---|---|
   | Red | `--vaak-live` | live: the pill's lamp while listening; the wordmark's dot is that same tally lamp |
   | Green | `--vaak-level` | the microphone level, a check that passed, and the pill's "done" check |
-  | Amber | `--vaak-cloud` | something leaves this PC (Groq). Every cloud choice, route step and badge uses it. Nothing else does. |
+  | Amber | `--vaak-cloud` | something leaves this PC (any cloud provider; Groq was the first). Every cloud choice, route step and badge uses it. Nothing else does. |
 
 - **Warnings and problems are ink**, with a TriangleAlert icon and a heavier title, never red or amber. Red already
   means live and amber means cloud.
@@ -107,7 +107,7 @@ that were turned down are in `../../../docs/05-ui-stack-and-design-research.md` 
     graphite tile with a paper letter. In one strand of Indian thought on speech (*vāk*), speech begins as a bindu,
     a point; vaak's tally lamp can be that point. The dot stays red and means "live". Sizes up to 32 px use a small
     master, with a bigger glyph and dot, so it still reads at 16 px. Files come from
-    `docs/brand/src/export_assets.py`: `icon.ico` and `icon.png` here, the web favicon, and Rune's `tray-32.rgba`.
+    the brand export script (kept outside this repository; `docs/brand/` holds its output): `icon.ico` and `icon.png` here, the web favicon, and Rune's `tray-32.rgba`.
   - **Tray:** the same tile, and its dot follows vaak's state (decision at the time of build, 2026-12-08), mirroring the pill's
     lamp: green when ready, grey while warming or writing, red while listening, ink (light, on the dark tile) for a
     warning, and a hollow grey ring while dictation is paused. Rune paints the dot in code (`TrayLamp` in
@@ -133,8 +133,8 @@ that were turned down are in `../../../docs/05-ui-stack-and-design-research.md` 
   - After pasting, vaak restores copied text, but a copied image or file is lost
     (`crates/vaak-win32/src/clipboard.rs`).
   - Dictations are kept out of Win+V history and cloud clipboard sync (same file).
-  - The hotkeys are fixed: hold Right Alt to dictate, hold either Shift as Right Alt goes down for structured, and Esc
-    cancels while listening. Only the double-tap window comes from settings (`crates/vaak-win32/src/hotkey.rs`).
+  - The hotkeys are fixed: hold Right Alt to dictate, hold either Shift as Right Alt goes down for structured, hold Ctrl as it
+    goes down for a voice command, and Esc cancels while listening. Only the double-tap window comes from settings (`crates/vaak-win32/src/hotkey.rs`, `crates/vaak-linux/src/hotkey.rs`).
 - **Numbers are measured or absent.** Where nothing has been measured, write "Not measured yet". Model sizes come
   from Hugging Face. Never estimate a speed.
 - **Process notes stay out of the product.** Internal review and decision notes belong in this document, never in the
@@ -181,7 +181,7 @@ that were turned down are in `../../../docs/05-ui-stack-and-design-research.md` 
   "Show all N words".
 - **Cards in one row or grid** share one width and height.
 - **Approved panel/tile exceptions** (decision at the time of build, 2026-12-13):
-  - **About → Updates (`.update-panel`):** a bordered update status panel inside the Updates group holds multi-step download progress, release summary, and the primary Download / Install action so release notes and progress stay visually grouped.
+  - **About → Software update (`.update-panel`):** a bordered update status panel inside the Software update group holds multi-step download progress, release summary, and the primary Download / Install action so release notes and progress stay visually grouped.
   - **Help & guide (`.ref-tile` grid):** a two-column grid of equal-height quick-reference tiles for core shortcuts and triggers, sharing one width and height across the grid.
 
 ## 6. Controls
@@ -228,7 +228,7 @@ that were turned down are in `../../../docs/05-ui-stack-and-design-research.md` 
   *"What you say → What vaak writes"* example) and creates or edits custom modes alongside built-ins; **Voice actions**
   holds the plugin toggles. Each action shows how it is said: what the user supplies is in angle
   brackets, never in the pack's own syntax (`go to line <number>`, `scroll <up|down>`, and `<text>` for a free
-  payload). Chosen from four layouts in `docs/prototypes/modes-ia.html`.
+  payload). Chosen from four layouts in a prototype that is no longer in the repository.
 - **Voice actions, for someone writing a pack** (owner chose "in place" over "gathered at the top" from a prototype,
   2026-12-24):
   - **vaak says how an action is said**, not the page: the first way that runs, then the others after "also:". A way
@@ -256,7 +256,7 @@ that were turned down are in `../../../docs/05-ui-stack-and-design-research.md` 
     A file saved in an editor shows here without a click, and the mistakes are known while vaak is not running.
 - **Dictionary page (shipped — unified single list):** Merges terms, 1–3 spoken voice calibration samples (smart VAD
   auto-stop), and auto-learned or manual mishearings into a single expandable **Your words** list (one row per word,
-  A–Z, in pages; see Long lists; the options are in `docs/prototypes/lists-ia.html`), with a top **Add / Add & teach** bar and live **Test sentence** before/after verification (`Whisper heard → vaak wrote ✓`).
+  A–Z, in pages; see Long lists; the options were in a prototype that is no longer in the repository), with a top **Add / Add & teach** bar and live **Test sentence** before/after verification (`Whisper heard → vaak wrote ✓`).
 
 ## 7. Motion
 
@@ -284,7 +284,7 @@ that were turned down are in `../../../docs/05-ui-stack-and-design-research.md` 
 ## 8. Unhappy states
 
 - **One source:** `issuesOf(status, packs)` (`src/lib/issues.ts`) feeds Home's "Needs a look" and "Needs a decision", the
-  sidebar status line, the warning the pill shows, and the problem lines on Input. Diagnostics reads the same status.
+  sidebar status line, and the warning the pill shows. (Input's microphone line reads the status directly.) Diagnostics reads the same status.
   A problem never appears in one place and goes missing in another.
 - **Each issue has two flags:**
   - `blocking`: whether you can still dictate. It changes Home's headline and makes the pill show the reason when you

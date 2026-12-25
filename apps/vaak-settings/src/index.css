@@ -253,7 +253,8 @@
 .outcome { display: inline-block; width: 8px; height: 8px; flex: none; border-radius: 50%; box-sizing: border-box; }
 .outcome[data-outcome=pasted] { background: var(--gesso-success); }
 .outcome[data-outcome=clipboard] { border: 1.5px solid var(--gesso-text-2); }
-.outcome[data-outcome=failed] { border: 1.5px solid var(--gesso-danger); background: color-mix(in srgb, var(--gesso-danger) 25%, transparent); }
+/* A problem is ink, never red (DESIGN.md §3): a solid ink dot beside the hollow one for "left on the clipboard". */
+.outcome[data-outcome=failed] { background: var(--gesso-text-1); }
 .drow { transition: background-color 120ms; padding: 0 12px; }
 .drow:hover { background: var(--gesso-fill); }
 .drow-open, .drow-open:hover { background: var(--vaak-select); }

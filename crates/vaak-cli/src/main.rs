@@ -815,8 +815,15 @@ async fn run_daemon(
     // What the packs folder looked like when it was last read, to notice a pack saved by hand.
     // Taken before the read, here and wherever the packs are read again: a file saved while
     // they are being read then differs from this at the next key press, and is read then.
-    let mut packs_seen = vaak_core::plugins::packs_fingerprint(&root.join("plugins"));
-    let mut plugins = PluginRegistry::load_dir(&root.join("plugins")).unwrap_or_default();
+    let packs_at_start = vaak_core::plugins::packs_fingerprint(&root.join("plugins"));
+    // A read that fails leaves no packs and nothing seen, so the next key press reads again.
+    let (mut plugins, mut packs_seen) = match PluginRegistry::load_dir(&root.join("plugins")) {
+        Ok(plugins) => (plugins, packs_at_start),
+        Err(e) => {
+            println!("[Plugin] WARN  could not read the packs: {e}");
+            (PluginRegistry::default(), Vec::new())
+        }
+    };
     // A broken pack file is skipped (the others still load); say which one.
     for e in plugins.load_errors() {
         println!("[Plugin] skipped: {e}");

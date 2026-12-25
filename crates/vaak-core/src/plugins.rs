@@ -550,8 +550,25 @@ impl PluginRegistry {
             };
             // Only regular files are opened. A pipe or a device named `x.toml` would hold the
             // reader until something wrote to it, and this is read at a key press.
-            if path.extension().and_then(|e| e.to_str()) != Some("toml") || !path.is_file() {
+            if path.extension().and_then(|e| e.to_str()) != Some("toml") {
                 continue;
+            }
+            match fs::metadata(&path) {
+                Ok(meta) if !meta.is_file() => continue,
+                Ok(_) => {}
+                // A link to nothing, or a file that may not be looked at: said, not skipped.
+                Err(e) => {
+                    let why = format!("cannot read this file: {e}");
+                    load_errors.push(format!("{why} (in {})", path.display()));
+                    unread.push(PackProblem {
+                        file: file_name_of(&path),
+                        pack_id: None,
+                        action_id: None,
+                        trigger: None,
+                        why,
+                    });
+                    continue;
+                }
             }
             match load_plugin_file(&path) {
                 Ok(spec) => {
@@ -811,10 +828,20 @@ impl PluginRegistry {
             .is_some_and(|a| a.safety == ActionSafety::Mutating);
         // Enter is sent only where a step asks for it, and only when the action submits
         // (the executors skip the step otherwise), so the same holds for what is shown.
+        //
+        // A plan that rewrites the selection runs only the copy and the rewrite: the daemon
+        // takes that path and never reaches the executor, so its other steps are not sent.
+        let rewrites = plan.llm_transform_step().is_some();
         let steps: Vec<String> = plan
             .steps
             .iter()
-            .filter(|step| plan.effective_auto_submit || !matches!(step, ActionStep::PressEnter))
+            .filter(|step| {
+                if rewrites {
+                    matches!(step, ActionStep::ReadSelection | ActionStep::LlmTransform { .. })
+                } else {
+                    plan.effective_auto_submit || !matches!(step, ActionStep::PressEnter)
+                }
+            })
             .map(|step| step_in_words(step, &plan.payload))
             .collect();
         TryPlan {
@@ -4703,6 +4730,39 @@ steps = [{ kind = "paste_payload" }, { kind = "press_enter" }]
         assert_eq!(sent.iter().filter(|s| s.contains("Enter")).count(), 1, "{sent:?}");
         let kept = steps("draft rust");
         assert_eq!(kept.iter().filter(|s| s.contains("Enter")).count(), 0, "{kept:?}");
+    }
+
+    #[test]
+    fn a_rewrite_is_shown_as_the_copy_and_the_rewrite_alone() {
+        let spec: PluginSpec = toml::from_str(
+            r#"
+id = "p"
+label = "P"
+
+[[actions]]
+id = "tidy"
+label = "Tidy"
+triggers = ["tidy this"]
+allow_in_editable = true
+require_payload = false
+steps = [
+  { kind = "read_selection" },
+  { kind = "llm_transform", system_prompt = "Tidy it.", output = "replace" },
+  { kind = "send_keys", keys = "Ctrl+S" },
+]
+"#,
+        )
+        .expect("valid pack");
+        let reg = PluginRegistry::from_specs(vec![spec]);
+        let window = TryWindow {
+            process: "notepad.exe".to_string(),
+            title: String::new(),
+            text_field: false,
+            terminal: false,
+        };
+        let steps = reg.try_words("tidy this", &window).command_key.plan.expect("runs").steps;
+        assert_eq!(steps.len(), 2, "{steps:?}");
+        assert!(!steps.iter().any(|s| s.contains("Ctrl+S")), "{steps:?}");
     }
 
     #[test]

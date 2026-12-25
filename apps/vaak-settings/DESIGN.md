@@ -226,9 +226,34 @@ that were turned down are in `../../../docs/05-ui-stack-and-design-research.md` 
   that open sub-pages (Your modes, Apps and terminals, Inside terminal panes, Voice actions; each shows its count), and
   the fallback mode. **Your modes** makes each mode understandable at a glance (plain-English purpose + concrete
   *"What you say → What vaak writes"* example) and creates or edits custom modes alongside built-ins; **Voice actions**
-  holds the plugin toggles. Each action shows its first trigger as it is said: what the user supplies is in angle
+  holds the plugin toggles. Each action shows how it is said: what the user supplies is in angle
   brackets, never in the pack's own syntax (`go to line <number>`, `scroll <up|down>`, and `<text>` for a free
   payload). Chosen from four layouts in `docs/prototypes/modes-ia.html`.
+- **Voice actions, for someone writing a pack** (owner chose "in place" over "gathered at the top" from a prototype,
+  2026-12-24):
+  - **vaak says how an action is said**, not the page: the first way that runs, then the others after "also:". A way
+    of saying it that is left out is never offered as the way to say it.
+  - **The page is there whenever the folder has a file**, even if none of them is a pack: the reasons are the
+    point.
+  - **A mistake shows where it is.** The pack's row carries a count ("2 mistakes"); opened, the reason sits under the
+    action it is about, with the file's name at the foot. An action that cannot run at all has no way to say it and
+    is tagged "Does not run". A file that is not a pack is a row of its own, tagged "Not a pack yet", with the
+    parser's reason. The Modes overview row adds the count after "N of M on".
+  - **Mistakes are ink** with the TriangleAlert icon, like every other problem (§3). The prototype drew them in
+    amber; amber means cloud, so the page does not.
+  - **Try a command** comes first on the page: a field for the words, the app in front, whether the cursor is in
+    a text field, and whether the app is a terminal (asked apart from the app, since a pack may be made for a
+    terminal). An answer to what was asked a moment ago is dimmed until the new one arrives, so a green check never
+    stands beside words it was not given for. The app is chosen, never detected, because Settings is the window in front while you try. The
+    answer has one column for each key, and a fixed height so the packs below do not move. A command that would run
+    shows a green check (a check that passed, §3) and its steps in order; otherwise "Runs nothing" and why.
+  - **Steps scroll inside the answer** when a command has more than fit, so the last step is never cut off unseen.
+  - **Open file** is at the foot of an opened pack, beside the file's name, and on the row of a file that is not a
+    pack. It opens that one file in the app this PC uses for `.toml`; **Open folder** on the group opens the folder.
+  - **Pack mistakes are an issue like any other** (§8): Home's "Needs a look" has a row naming the files, with
+    "Show" leading here, and the sidebar says "Needs a look". It does not block dictation.
+  - **Settings reads the packs itself, from disk**, when its window comes to the front and every 3 s while in view.
+    A file saved in an editor shows here without a click, and the mistakes are known while vaak is not running.
 - **Dictionary page (shipped — unified single list):** Merges terms, 1–3 spoken voice calibration samples (smart VAD
   auto-stop), and auto-learned or manual mishearings into a single expandable **Your words** list (one row per word,
   A–Z, in pages; see Long lists; the options are in `docs/prototypes/lists-ia.html`), with a top **Add / Add & teach** bar and live **Test sentence** before/after verification (`Whisper heard → vaak wrote ✓`).
@@ -258,7 +283,7 @@ that were turned down are in `../../../docs/05-ui-stack-and-design-research.md` 
 
 ## 8. Unhappy states
 
-- **One source:** `issuesOf(status)` (`src/lib/issues.ts`) feeds Home's "Needs a look" and "Needs a decision", the
+- **One source:** `issuesOf(status, packs)` (`src/lib/issues.ts`) feeds Home's "Needs a look" and "Needs a decision", the
   sidebar status line, the warning the pill shows, and the problem lines on Input. Diagnostics reads the same status.
   A problem never appears in one place and goes missing in another.
 - **Each issue has two flags:**
@@ -276,7 +301,7 @@ that were turned down are in `../../../docs/05-ui-stack-and-design-research.md` 
 - **Empty states** use the real pill as their picture, never a hand-drawn illustration. "No history yet" and
   "history is off" are different states.
 - **Scenarios** (`?s=`): `ok`, `first-run`, `downloading`, `no-gpu`, `speech-stopped`, `mic-missing`, `vaak-off`,
-  `history-off`, `long`, `wsl-off`, `full` (History at its cap of 50, a 149-word Dictionary), `models-loading`, `sleeping`. A new state gets a scenario, and every page has to read right in it.
+  `history-off`, `long`, `wsl-off`, `full` (History at its cap of 50, a 149-word Dictionary), `models-loading`, `sleeping`, `pack-problems` (a pack with a way of saying a command left out and a command that cannot run, and a file that is not a pack). A new state gets a scenario, and every page has to read right in it.
 
 ## 9. The pill
 

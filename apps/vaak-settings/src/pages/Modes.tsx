@@ -1,7 +1,7 @@
 // Modes: an overview (how vaak picks a mode, a row for each list, and the fallback mode) that fits one window, and a
 // sub-page per list: your modes (examples, instructions, custom modes), app rules, terminal-command rules, voice
 // actions. A sub-page's title carries "Modes /" as the way back; its address is #/modes/<sub>.
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Confirm } from "@/components/confirm";
 import {
   AppWindow,
@@ -9,7 +9,9 @@ import {
   Bot,
   ChevronDown,
   Code2,
+  Check,
   FileText,
+  FolderOpen,
   Globe,
   Lock,
   Mail,
@@ -23,6 +25,7 @@ import {
   SquareTerminal,
   Terminal,
   Trash2,
+  TriangleAlert,
   WandSparkles,
   X,
   Zap,
@@ -37,8 +40,13 @@ import {
   type ModeRule,
   type ModesSettings,
   type PluginInfo,
+  type TryKey,
+  type TryOutcome,
+  type TryWindow,
 } from "@/data";
 import { useLoad } from "@/lib/use";
+import { leftOut, packMistakes } from "@/lib/issues";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import { Group, PageHeader, Row } from "@/components/rows";
 import type { PageId } from "@/components/shell";
 import { PageSkeleton } from "@/components/skeleton";
@@ -106,7 +114,9 @@ const count = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
 export function Modes({ sub: subRoute, go }: { sub?: string; go: (p: PageId, sub?: string) => void }) {
   const b = useBridge();
   const [s, setS] = useLoad((x) => x.modes());
-  const [plugins, setPlugins] = useLoad((x) => x.plugins());
+  const [report, setReport] = useLoad((x) => x.packs());
+  const [about] = useLoad((x) => x.about());
+  const plugins = report?.packs;
   const [status] = useLoad((x) => x.status());
   const [input] = useLoad((x) => x.input());
   const [open, setOpen] = useState<ModeId | null>(null);
@@ -156,8 +166,11 @@ export function Modes({ sub: subRoute, go }: { sub?: string; go: (p: PageId, sub
   const apps = s.rules.filter((r) => r.kind === "app");
   const bridgeReady = status.wsl === "connected";
 
-  const sub = (subRoute && subRoute in SUBS && (subRoute !== "voice" || (plugins?.length ?? 0) > 0) ? subRoute : null) as ModesSub | null;
+  // A folder holding only files that are not packs still has something to show: why they are not.
+  const hasPackFiles = (report?.packs.length ?? 0) + (report?.unread.length ?? 0) > 0;
+  const sub = (subRoute && subRoute in SUBS && (subRoute !== "voice" || hasPackFiles) ? subRoute : null) as ModesSub | null;
   const pluginsOn = plugins?.filter((p) => p.enabled).length ?? 0;
+  const packProblems = report ? packMistakes(report) : 0;
 
   if (sub)
     return (
@@ -260,21 +273,42 @@ export function Modes({ sub: subRoute, go }: { sub?: string; go: (p: PageId, sub
           <AddPane modeItems={modeItems} disabled={!bridgeReady} onAdd={addRule} />
           </Group>
         )}
-        {sub === "voice" && plugins && (
-          <Group note="Declarative packs loaded from %APPDATA%\vaak\plugins\. App-specific packs match first; Global works from any app. Editing focus stays safe.">
+        {sub === "voice" && report && plugins && (
+          <>
+          <TryCommand packs={plugins} />
+          <Group
+            label="Packs"
+            action={about && (
+              <Button variant="ghost" size="sm" className="group-action" onClick={() => b.openFolder(packsFolder(about.configDir))}>
+                <FolderOpen weight="bold" />Open folder
+              </Button>
+            )}
+            note="Each pack is a file in the plugins folder. A file you save takes effect at your next key press. A pack made for an app is tried before the ones for every app."
+          >
           {plugins.map((p) => (
             <PluginRow
               key={p.id}
               p={p}
               open={openPlugin === p.id}
               onToggleOpen={() => setOpenPlugin(openPlugin === p.id ? null : p.id)}
+              onOpenFile={() => b.openPackFile(p.file).catch(() => {})}
               onToggleEnabled={(enabled) => {
-                setPlugins(plugins.map((x) => (x.id === p.id ? { ...x, enabled } : x)));
+                setReport({ ...report, packs: plugins.map((x) => (x.id === p.id ? { ...x, enabled } : x)) });
                 b.setPluginEnabled(p.id, enabled);
               }}
             />
           ))}
+          {report.unread.map((f) => (
+            <Row
+              key={f.file}
+              icon={TriangleAlert}
+              title={<>{f.file}<span className="row-tag">Not a pack yet</span></>}
+              sub={<>None of its commands are loaded. {f.why}</>}
+              control={<Button variant="ghost" size="sm" onClick={() => b.openPackFile(f.file).catch(() => {})}>Open file</Button>}
+            />
+          ))}
           </Group>
+          </>
         )}
       </>
     );
@@ -319,9 +353,9 @@ export function Modes({ sub: subRoute, go }: { sub?: string; go: (p: PageId, sub
           value={count(apps.length, "rule")} onOpen={() => go("modes", "apps")} />
         <Row icon={SquareTerminal} title="Inside terminal panes" sub="Which mode claude, nvim or another program in a terminal uses."
           value={bridgeReady ? count(panes.length, "rule") : "Needs the WSL bridge"} onOpen={() => go("modes", "panes")} />
-        {plugins && plugins.length > 0 && (
+        {plugins && hasPackFiles && (
           <Row icon={Zap} title="Voice actions" sub="Spoken commands, such as “search …” in YouTube."
-            value={`${pluginsOn} of ${plugins.length} on`} onOpen={() => go("modes", "voice")} />
+            value={`${pluginsOn} of ${plugins.length} on${packProblems ? ` · ${count(packProblems, "mistake")}` : ""}`} onOpen={() => go("modes", "voice")} />
         )}
       </Group>
 
@@ -344,15 +378,115 @@ export function Modes({ sub: subRoute, go }: { sub?: string; go: (p: PageId, sub
   );
 }
 
+/** The plugins folder inside vaak's settings folder, with the separator that folder already uses. */
+const packsFolder = (configDir: string) => `${configDir}${configDir.includes("\\") ? "\\" : "/"}plugins`;
+
+/** A reason from vaak, as a sentence. */
+const sentence = (why: string) => {
+  const t = why.trim();
+  return t.charAt(0).toUpperCase() + t.slice(1) + (/[.!?]$/.test(t) ? "" : ".");
+};
+
+/** The apps a command can be tried in: one for each pack made for an app, and another app. Whether it is a terminal is asked apart, since a pack may be made for one. */
+function tryWindows(packs: PluginInfo[]): { value: string; label: string; window: Pick<TryWindow, "process" | "title"> }[] {
+  const apps = packs
+    .filter((p) => p.processes.length > 0 || p.windowTitles.length > 0)
+    .map((p) => ({
+      value: p.id,
+      label: `In ${p.label}`,
+      window: { process: p.processes[0] ?? "", title: p.windowTitles[0] ?? "" },
+    }));
+  return [...apps, { value: "-other", label: "In another app", window: { process: "another-app.exe", title: "" } }];
+}
+
+/** What one key would do with the words. */
+function TryResult({ name, keys, result }: { name: string; keys: ReactNode; result?: TryKey }) {
+  return (
+    <ScrollArea className="h-full min-w-0">
+    <div className="flex min-w-0 flex-col gap-1.5 pr-3">
+      <div className="flex items-center gap-2 text-[12.5px] font-semibold text-muted-foreground">{keys}<span>{name}</span></div>
+      {result?.plan ? (
+        <>
+          <div className="flex items-center gap-1.5 text-[13.5px] font-medium">
+            <Check className="size-3.5 shrink-0 text-level" weight="bold" aria-hidden />
+            <span className="truncate">{result.plan.pack} · {result.plan.action}</span>
+            {result.plan.reviewFirst && <span className="row-tag ml-0">Review first</span>}
+          </div>
+          <ol className="list-decimal pl-5 text-[12.5px] text-muted-foreground">
+            {result.plan.steps.map((step, i) => <li key={i} className="break-words">{step}</li>)}
+          </ol>
+        </>
+      ) : result ? (
+        <>
+          <div className="text-[13.5px] font-medium">Runs nothing</div>
+          <p className="text-[12.5px] text-muted-foreground">{result.whyNot.join(" ")}</p>
+        </>
+      ) : null}
+    </div>
+    </ScrollArea>
+  );
+}
+
 /**
- * A trigger as the user says it. A pack writes a slot as `{name:type}`; here it reads like the
- * `<text>` placeholder next to it: `go to line {n:number}` becomes `go to line <number>`, and
- * `scroll {way:up|down}` becomes `scroll <up|down>`.
+ * Type what you would say and see what each key would do with it, in a window you choose. vaak reads the packs
+ * from disk and matches the words as it does when you speak; nothing is sent to any app.
  */
-function spokenForm(trigger: string): string {
-  return trigger.replace(/\{[A-Za-z0-9_]+:([^{}\s]+)\}/g, (_, type: string) =>
-    // `number` or `number:1-9`. A choice may start with the same letters (`numbered|bulleted`).
-    type === "number" || type.startsWith("number:") ? "<number>" : `<${type}>`,
+function TryCommand({ packs }: { packs: PluginInfo[] }) {
+  const b = useBridge();
+  const windows = useMemo(() => tryWindows(packs), [packs]);
+  const [words, setWords] = useState("");
+  const [where, setWhere] = useState(windows[0].value);
+  const [textField, setTextField] = useState(false);
+  const [terminal, setTerminal] = useState(false);
+  // The answer, with what it is the answer to: while that differs from what is on screen now, it is shown dimmed.
+  const [answer, setAnswer] = useState<{ asked: string; outcome: TryOutcome }>();
+  const chosen = windows.find((w) => w.value === where) ?? windows[0];
+  const asking = JSON.stringify([words.trim(), chosen.value, textField, terminal]);
+  const outcome = words.trim() ? answer?.outcome : undefined;
+  const stale = answer?.asked !== asking;
+
+  useEffect(() => {
+    if (!words.trim()) { setAnswer(undefined); return; }
+    let live = true;
+    // Wait for a pause in typing; `packs` is a dependency so a saved pack is tried again at once.
+    const t = setTimeout(() => {
+      b.tryCommand(words, { ...chosen.window, textField, terminal })
+        .then((o) => live && setAnswer({ asked: asking, outcome: o }), () => live && setAnswer(undefined));
+    }, 180);
+    return () => { live = false; clearTimeout(t); };
+  }, [b, asking, packs]); // eslint-disable-line
+
+  return (
+    <Group label="Try a command" note="Nothing is sent to any app. vaak reads the packs as they are on disk now, so save your file and the answer follows.">
+      <div className="flex flex-col gap-3 px-3 py-3.5">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <Input className="min-w-[220px] flex-1 font-mono text-[13px]" value={words} onChange={(e) => setWords(e.target.value)}
+            placeholder="Type what you would say, such as: go to line 240" aria-label="Words to try" spellCheck={false} />
+          <Choice value={chosen.value} items={windows} onChange={setWhere} label="The app in front" width={210} />
+          <label className="flex items-center gap-2 text-[12.5px] text-muted-foreground">
+            <Switch checked={textField} onCheckedChange={setTextField} aria-label="The cursor is in a text field" />
+            Cursor in a text field
+          </label>
+          <label className="flex items-center gap-2 text-[12.5px] text-muted-foreground">
+            <Switch checked={terminal} onCheckedChange={setTerminal} aria-label="The app is a terminal" />
+            A terminal
+          </label>
+        </div>
+        {/* A fixed height, so the page below does not move as the answer changes; a long list of steps scrolls inside it. */}
+        <div className={cn("grid h-[150px] grid-cols-2 grid-rows-[minmax(0,1fr)] gap-5 border-t border-[var(--gesso-line)] pt-3 transition-opacity", outcome && stale && "opacity-40")} aria-busy={Boolean(outcome && stale)}>
+          {outcome ? (
+            <>
+              <TryResult name="Command key" keys={<KeyChips keys={HOTKEYS.command.keys} />} result={outcome.commandKey} />
+              <TryResult name="Dictation key" keys={<KeyChips keys={HOTKEYS.dictate.keys} />} result={outcome.dictationKey} />
+            </>
+          ) : (
+            <p className="col-span-2 text-[12.5px] text-muted-foreground">
+              What each key would do with the words appears here: the command, and its steps in order. If nothing would run, it says why.
+            </p>
+          )}
+        </div>
+      </div>
+    </Group>
   );
 }
 
@@ -371,11 +505,13 @@ function PluginRow({
   p,
   open,
   onToggleOpen,
+  onOpenFile,
   onToggleEnabled,
 }: {
   p: PluginInfo;
   open: boolean;
   onToggleOpen: () => void;
+  onOpenFile: () => void;
   onToggleEnabled: (enabled: boolean) => void;
 }) {
   const Icon = pluginIcon(p);
@@ -392,9 +528,9 @@ function PluginRow({
         <button type="button" className="flex min-w-0 flex-1 items-center gap-3.5 text-left" onClick={onToggleOpen} aria-expanded={open}>
           <Icon className="row-icon" aria-hidden />
           <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <span className="row-title">{p.label}</span>
+            <span className="row-title">{p.label}{leftOut(p) > 0 && <span className="row-tag">{count(leftOut(p), "mistake")}</span>}</span>
             <span className="row-sub">
-              {scope} · {p.actions.length} {p.actions.length === 1 ? "action" : "actions"}
+              {scope} · {count(p.actions.length, "action")}
             </span>
           </span>
           <ChevronDown className="row-chevron" aria-hidden />
@@ -405,15 +541,31 @@ function PluginRow({
         <div className="drow-body plugin-body">
           <div className="flex flex-col gap-1.5">
             {p.actions.map((a) => (
-              <div key={a.id} className="flex flex-wrap items-center gap-2 text-[12.5px]">
-                <span className="font-mono text-[12px] text-foreground">
-                  “{spokenForm(a.triggers[0] ?? "")}{a.requirePayload ? " <text>" : ""}”
-                </span>
-                <ArrowRight className="size-3 text-subtle-foreground" aria-hidden weight="bold" />
-                <span className="text-muted-foreground">{a.label}</span>
-                {a.safety === "mutating" && <span className="row-tag ml-0">Review first</span>}
+              <div key={a.id} className="flex flex-col gap-1">
+                <div className="flex flex-wrap items-center gap-2 text-[12.5px]">
+                  {a.say && (
+                    <>
+                      <span className="font-mono text-[12px] text-foreground">“{a.say}”</span>
+                      <ArrowRight className="size-3 text-subtle-foreground" aria-hidden weight="bold" />
+                    </>
+                  )}
+                  <span className="text-muted-foreground">{a.label}</span>
+                  {!a.say && <span className="row-tag ml-0">Does not run</span>}
+                  {a.say && a.reviewFirst && <span className="row-tag ml-0">Review first</span>}
+                  {a.also.length > 0 && <span className="font-mono text-[11.5px] text-subtle-foreground">also: {a.also.join(" · ")}</span>}
+                </div>
+                {a.problems.map((why) => (
+                  <p key={why} className="flex items-start gap-1.5 text-[12.5px] text-foreground" role="note">
+                    <TriangleAlert className="mt-[3px] size-3.5 shrink-0" weight="bold" aria-hidden />
+                    <span>{sentence(why)}</span>
+                  </p>
+                ))}
               </div>
             ))}
+            <div className="flex items-center gap-2 text-[12px] text-subtle-foreground">
+              <span className="font-mono">{p.file}</span>
+              <Button variant="ghost" size="sm" onClick={onOpenFile}>Open file</Button>
+            </div>
           </div>
         </div>
       </Collapse>

@@ -516,20 +516,37 @@ export type Check = {
 export type PluginActionInfo = {
   id: string;
   label: string;
-  triggers: string[];
-  safety: "read_only" | "mutating";
-  requirePayload: boolean;
-  autoSubmit: boolean;
+  /** How to say it, as `go to line <number>`: the first way that runs. `null` when none does. */
+  say: string | null;
+  /** The other ways to say it that run. */
+  also: string[];
+  /** Some way of saying it has two words or more, so the dictation key runs it too. */
+  onDictationKey: boolean;
+  reviewFirst: boolean;
+  /** What is left out of this action and why, in vaak's words. Empty when nothing is. */
+  problems: string[];
 };
 
 export type PluginInfo = {
   id: string;
   label: string;
   enabled: boolean;
+  /** The pack's file name, such as `vscode.toml`. */
+  file: string;
   processes: string[];
   windowTitles: string[];
   actions: PluginActionInfo[];
 };
+
+/** The packs, and the files in the packs folder that could not be read as packs. */
+export type PackReport = { packs: PluginInfo[]; unread: { file: string; why: string }[] };
+
+/** The window a command is tried in. It is chosen, never detected: Settings is in front while you try. */
+export type TryWindow = { process: string; title: string; textField: boolean; terminal: boolean };
+export type TryPlan = { pack: string; action: string; payload: string; steps: string[]; reviewFirst: boolean };
+/** What one key would do with the words: a command, or the reasons nothing runs. */
+export type TryKey = { plan: TryPlan | null; whyNot: string[] };
+export type TryOutcome = { commandKey: TryKey; dictationKey: TryKey };
 
 export type About = { version: string; build: string; configDir: string; logDir: string };
 
@@ -592,7 +609,9 @@ export interface Bridge {
 
   modes(): Promise<ModesSettings>;
   setModes(v: ModesSettings): Promise<void>;
-  plugins(): Promise<PluginInfo[]>;
+  packs(): Promise<PackReport>;
+  /** What the words would do in that window on each key. A dry run: nothing is sent to any app. */
+  tryCommand(words: string, window: TryWindow): Promise<TryOutcome>;
   setPluginEnabled(id: string, enabled: boolean): Promise<void>;
   /** Windows apps open right now, to pick from when adding a rule. */
   runningApps(): Promise<{ exe: string; name: string }[]>;
@@ -623,6 +642,8 @@ export interface Bridge {
   logTail(lines?: number): Promise<string[]>;
   /** Opens a vaak folder (logs or config) in Windows File Explorer. */
   openFolder(path: string): Promise<void>;
+  /** Opens one file of the packs folder, by its name, in the app this PC uses for it. */
+  openPackFile(file: string): Promise<void>;
   /** Opens an HTTPS URL in the default browser. */
   openExternalUrl(url: string): Promise<void>;
   /** Plays a short preview of the listening-start cue when enabling Sounds. */

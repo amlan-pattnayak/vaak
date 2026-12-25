@@ -118,7 +118,7 @@ Highlight text in Notepad, Chrome, VS Code, Slack, Word, or any regular app, hol
 
 ## 6. Contextual Voice Actions (Plugin Packs)
 
-vaak ships with **8 declarative TOML plugin packs** in `%APPDATA%\vaak\plugins\` (Windows) or `~/.config/vaak/plugins/` (Linux). Toggle any pack live under **Settings → Modes → Voice actions**, or customize the `.toml` files directly.
+vaak ships with **9 declarative TOML plugin packs** in `%APPDATA%\vaak\plugins\` (Windows) or `~/.config/vaak/plugins/` (Linux). Toggle any pack live under **Settings → Modes → Voice actions**, or customize the `.toml` files directly. A pack you save by hand takes effect the next time you press a vaak key: there is nothing to restart.
 
 > **The command key (`Ctrl + Right Alt`):** Hold `Ctrl` first, then `Right Alt`, and say the command. This key accepts every form of a command, one word or more, in the app the command belongs to (a YouTube command still needs YouTube in front; the global ones work anywhere). If no command matches, nothing is typed or copied; the words are kept in History (if History is on). A command that matches may still type its own text (a search command types the search words), and if you switch windows before it runs, that text is copied to the clipboard instead, as with dictation. The exception is a command that only opens a web page (*"search google …"*, *"search youtube …"*): it does not depend on the window, so it still opens the page after you switch, and nothing is copied. vaak waits for you to let go of `Ctrl` before it sends any keys, and gives up if it is still held after about a second. If you press `Ctrl` or `Shift` again while a command with several steps is running, it stops before its next keystroke and the pill says *"Ctrl or Shift held — command stopped"*; the earlier steps may already have run. If a step of a command cannot be carried out (the browser cannot be opened, or on Linux no key tool is available), the command stops there, the pill says so and History records it as failed; earlier steps may already have run. To cancel a command, press `Esc` while still holding `Right Alt`; letting go of `Right Alt` ends the recording and runs the command. On Linux, `Ctrl + Right Alt` also reaches the app in front, and `Esc` with both held may trigger a desktop shortcut (`Ctrl + Alt + Esc`), so let go of `Ctrl` first, then press `Esc`.
 >
@@ -129,6 +129,17 @@ vaak ships with **8 declarative TOML plugin packs** in `%APPDATA%\vaak\plugins\`
 > **Focus safety:** Single-key shortcuts (like YouTube's `k` or `/`) automatically stand down whenever your cursor is inside a text box (such as a comment or search field), so normal dictation always works safely.
 >
 > On Linux this relies on the desktop's accessibility service (AT-SPI), and only works when vaak can identify the active window and the app publishes accessibility information. Many apps publish it only when accessibility is switched on for the desktop or for that app (Chrome, other Chromium browsers and Electron apps such as VS Code, Slack and Discord usually need this). Where it is missing, vaak cannot tell that you are in a text box and single-key shortcuts still fire.
+
+### Writing and checking your own commands
+
+**Settings → Modes → Voice actions** is where you check a pack you have written or changed.
+
+- **Try a command.** Type what you would say, choose the app that would be in front, and say whether the cursor would be in a text field and whether the app is a terminal. vaak shows what the command key and the dictation key would each do: the command and its steps in order, with your words and numbers filled in. If nothing would run, it says why: the pack is switched off, a different app needs to be in front, the command stands down in a text field, it is a terminal, or the command needs words after it. Nothing is sent to any app.
+- **Mistakes show on the pack.** A pack with a mistake has a count on its row. Open it and the reason is under the command it belongs to. A command that cannot run at all is marked "Does not run"; the others keep working. A file that vaak cannot read as a pack is listed at the end with the reason, such as the line of a missing quote.
+- **Each command shows how to say it**, and the other ways after "also:". Only ways that work are shown.
+- **Save and try again.** There is nothing to restart: save the file, and within a few seconds both the list and the try box follow.
+- **Open file** on an opened pack opens that pack in the app your PC uses for `.toml` files. **Open folder** shows them all.
+- **Home tells you too.** While a pack has a mistake, Home lists it under "Needs a look" with the file's name.
 
 ### Seeing what you can say
 

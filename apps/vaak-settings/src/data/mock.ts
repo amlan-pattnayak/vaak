@@ -2,7 +2,7 @@
 // "ok" follows the real defaults (defaults/config.toml) and the reference setup: clean-up off, Whisper large-v3 turbo on
 // the RTX 4050, 10 dictations kept and audio for the last 5.
 import { HOTKEYS } from "./bridge";
-import type { About, Bridge, Check, Device, Dictation, DictionarySettings, InputSettings, ModelSettings, ModesSettings, PillSettings, PrivacySettings, Status } from "./bridge";
+import type { About, Bridge, Check, Device, Dictation, DictionarySettings, InputSettings, ModelSettings, ModesSettings, PackReport, PillSettings, PluginActionInfo, PluginInfo, PrivacySettings, Status, TryOutcome, TryWindow } from "./bridge";
 
 export const SCENARIOS = {
   ok: "Everything working",
@@ -18,6 +18,7 @@ export const SCENARIOS = {
   full: "Long history and dictionary",
   "models-loading": "Models loading",
   sleeping: "Models asleep (idle)",
+  "pack-problems": "A voice-action pack with mistakes",
 } as const;
 export type Scenario = keyof typeof SCENARIOS;
 
@@ -283,6 +284,75 @@ function scenarioData(s: Scenario) {
   return { status, input, history, models, privacy, modes, dictionary, pill: { ...PILL } };
 }
 
+/** The packs of the mock. With `problems`, one more pack that has a command and a way of saying one left out, and a file that is not a pack. */
+function packReport(problems: boolean): PackReport {
+  const act = (id: string, label: string, say: string | null, also: string[] = [], more: Partial<PluginActionInfo> = {}): PluginActionInfo =>
+    ({ id, label, say, also, onDictationKey: true, reviewFirst: false, problems: [], ...more });
+  const packs: PluginInfo[] = [
+    {
+      id: "vscode", label: "VS Code & Cursor", enabled: true, file: "vscode.toml", processes: ["Code.exe", "Cursor.exe"], windowTitles: [],
+      actions: [
+        act("open_file", "Open File", "open file <text>", ["go to file <text>"]),
+        act("run_command", "Command Palette", "run command <text>"),
+        act("goto_line", "Go to Line", "go to line <number>"),
+      ],
+    },
+    {
+      id: "youtube", label: "YouTube", enabled: true, file: "youtube.toml", processes: ["chrome.exe", "msedge.exe"], windowTitles: ["YouTube"],
+      actions: [
+        act("search", "Search", "search <text>", ["search for <text>"]),
+        act("play_pause", "Play / Pause", "pause", ["pause video"]),
+      ],
+    },
+    {
+      id: "zz-global", label: "Global Launcher & Media", enabled: true, file: "zz-global.toml", processes: [], windowTitles: [],
+      actions: [
+        act("open_google", "Google Search", "google <text>", ["search google <text>"]),
+        act("snippet_todo", "Insert TODO", "insert todo <text>", [], { reviewFirst: true }),
+      ],
+    },
+  ];
+  if (!problems) return { packs, unread: [] };
+  packs.splice(1, 0, {
+    id: "my-editor", label: "My editor commands", enabled: true, file: "my-pack.toml", processes: ["Code.exe"], windowTitles: [],
+    actions: [
+      act("jump", "Jump", "line <number>", ["to line <number>"], { problems: ['"hop" is left out: the steps use `{{n}}`, which this trigger has no slot for'] }),
+      act("typed", "Typed after open", null, [], { onDictationKey: false, problems: ["step 2 sends input after `open_url` without saying where: put a `wait_for_window` step before it"] }),
+    ],
+  });
+  return { packs, unread: [{ file: "notes.toml", why: "TOML parse error at line 2, column 9: invalid string, expected `\"`, `'`" }] };
+}
+
+/** A stand-in for vaak's dry run, enough to look at the page: the first words must be a way of saying a command. */
+function tryInMock(report: PackReport, words: string, window: TryWindow): TryOutcome {
+  const said = words.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const none = (why: string): TryOutcome => ({ commandKey: { plan: null, whyNot: [why] }, dictationKey: { plan: null, whyNot: [why] } });
+  let best: { pack: PluginInfo; action: PluginActionInfo; lead: string[] } | undefined;
+  for (const pack of report.packs) {
+    for (const action of pack.actions) {
+      for (const way of [action.say, ...action.also]) {
+        const lead = (way ?? "").split(" ").filter((w) => w && !w.startsWith("<"));
+        if (lead.length && lead.every((w, i) => said[i] === w) && lead.length > (best?.lead.length ?? 0)) best = { pack, action, lead };
+      }
+    }
+  }
+  if (!best) return none("No command matches these words.");
+  const { pack, action, lead } = best;
+  const inApp = (!pack.processes.length || pack.processes.some((p) => p.toLowerCase() === window.process.toLowerCase()))
+    && (!pack.windowTitles.length || pack.windowTitles.some((t) => window.title.includes(t)));
+  if (!inApp) return none(`"${action.label}" belongs to ${pack.label}, which needs ${pack.windowTitles[0] ? `a window titled ${pack.windowTitles[0]}` : pack.processes.map((p) => p.replace(/\.exe$/i, "")).join(" or ")} in front.`);
+  if (window.textField && pack.id !== "vscode" && pack.id !== "my-editor" && action.id !== "snippet_todo") return none(`"${action.label}" stands down while the cursor is in a text field.`);
+  const payload = said.slice(lead.length).join(" ");
+  if (action.say?.endsWith("<text>") && !payload) return none(`"${action.label}" needs words after it.`);
+  const plan = { pack: pack.label, action: action.label, payload, steps: payload ? [`Paste "${payload}"`, "Press Enter"] : ["Press k"], reviewFirst: action.reviewFirst };
+  return {
+    commandKey: { plan, whyNot: [] },
+    dictationKey: lead.length >= 2
+      ? { plan, whyNot: [] }
+      : { plan: null, whyNot: ["On the dictation key alone, only commands of two or more words run. This one needs the command key."] },
+  };
+}
+
 /** A mock vaak in the given scenario. */
 export function createMockBridge(s: Scenario): Bridge {
   const d = scenarioData(s);
@@ -481,33 +551,11 @@ export function createMockBridge(s: Scenario): Bridge {
     setPill: async (v) => { d.pill = { ...v }; changed(); },
     checks: () => wait(checksOf(d.status, d.models, d.dictionary, d.modes, d.input, devices)),
     about: () => wait(ABOUT),
-    plugins: () => wait([
-      {
-        id: "youtube",
-        label: "YouTube",
-        enabled: true,
-        processes: ["chrome.exe", "msedge.exe"],
-        windowTitles: ["YouTube"],
-        actions: [
-          { id: "search", label: "Search", triggers: ["search", "search for"], safety: "read_only", requirePayload: true, autoSubmit: true },
-          { id: "play_pause", label: "Play / Pause", triggers: ["pause", "play"], safety: "read_only", requirePayload: false, autoSubmit: false },
-        ],
-      },
-      {
-        id: "zz-global",
-        label: "Global Launcher & Media",
-        enabled: true,
-        processes: [],
-        windowTitles: [],
-        actions: [
-          { id: "open_youtube", label: "YouTube Search", triggers: ["youtube"], safety: "read_only", requirePayload: true, autoSubmit: true },
-          { id: "open_google", label: "Google Search", triggers: ["google"], safety: "read_only", requirePayload: true, autoSubmit: true },
-          { id: "snippet_todo", label: "Insert TODO", triggers: ["insert todo"], safety: "mutating", requirePayload: true, autoSubmit: false },
-        ],
-      },
-    ]),
+    packs: () => wait(packReport(s === "pack-problems")),
+    tryCommand: (words, window) => wait(tryInMock(packReport(s === "pack-problems"), words, window)),
     setPluginEnabled: async () => { changed(); },
     openFolder: async () => {},
+    openPackFile: async () => {},
     openExternalUrl: async (url) => { window.open(url, "_blank", "noopener,noreferrer"); },
     playSoundPreview: async () => {},
     checkUpdates: async () => ({

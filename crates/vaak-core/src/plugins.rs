@@ -3888,7 +3888,8 @@ steps = [{ kind = "send_keys", keys = "{{a}}" }, { kind = "send_keys", keys = "{
 
     #[test]
     fn words_that_complete_a_longer_trigger_do_not_hide_an_action() {
-        // "note notes" is `a`; "note milk" is `b`, which keeps its row.
+        // `a` takes several things that could be said after "note"; "note zebra" is still
+        // `b`, which keeps its row.
         let spec: PluginSpec = toml::from_str(
             r#"
 id = "p"
@@ -3918,7 +3919,7 @@ steps = [{ kind = "paste_payload" }]
             said(&reg.commands_for(&ctx, "Notepad").anywhere),
             ["note notes", "note <text>"]
         );
-        assert_eq!(reg.match_command("note milk", &ctx).map(|p| p.action_id), Some("b".into()));
+        assert_eq!(reg.match_command("note zebra", &ctx).map(|p| p.action_id), Some("b".into()));
     }
 
     #[test]

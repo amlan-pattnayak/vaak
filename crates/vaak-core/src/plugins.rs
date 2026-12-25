@@ -9,9 +9,18 @@ use crate::ports::{TargetContext, TargetKind};
 
 /// True unless the focused window is known to be an ordinary (non-terminal) app.
 /// Unidentified windows count too: an elevated terminal hides its process name.
+///
+/// A console window that belongs to a shell itself (`powershell.exe` in the classic console
+/// host, not in a terminal emulator) is an ordinary app by `kind`, which also decides the
+/// paste chord and mode routing. It is still a terminal for this purpose: Ctrl+C there
+/// interrupts whatever is running.
 fn may_be_terminal(ctx: &TargetContext) -> bool {
     ctx.kind != TargetKind::WindowsNative
+        || CONSOLE_SHELLS.contains(&crate::ports::normalize_process_name(&ctx.process_name).as_str())
 }
+
+/// Shells that own a console window when run outside a terminal emulator.
+const CONSOLE_SHELLS: &[&str] = &["powershell", "pwsh", "cmd"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
@@ -2605,6 +2614,23 @@ mod tests {
             hwnd: 7,
             pid: 0,
         }
+    }
+
+    #[test]
+    fn selection_actions_never_match_in_a_shell_window_of_its_own() {
+        let reg = default_registry();
+        for process in ["powershell.exe", "pwsh.exe", "cmd.exe", "PowerShell.exe"] {
+            // The classic console host: an ordinary app by kind, a terminal for Ctrl+C.
+            let mut shell = notepad_ctx(false);
+            shell.process_name = process.into();
+            shell.window_title = "Windows PowerShell".into();
+            assert!(reg.match_intent("Fix grammar.", &shell).is_none(), "{process}");
+            assert!(reg.match_command("Fix grammar.", &shell).is_none(), "{process}");
+            // Commands that do not read the selection still run there.
+            assert!(reg.match_command("google rust traits", &shell).is_some(), "{process}");
+        }
+        // An ordinary app is not caught by the name check.
+        assert!(reg.match_intent("Fix grammar.", &notepad_ctx(false)).is_some());
     }
 
     #[test]

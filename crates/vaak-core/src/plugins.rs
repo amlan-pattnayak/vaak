@@ -994,6 +994,9 @@ impl PluginRegistry {
     ///   limit, only the lowest number is tried.)
     /// - Slots are tried together, up to [`Self::MOST_TRIED`] combinations, to find values
     ///   that work; a trigger with none among those is not shown.
+    /// - Every combination of what the row shows is then said. If one runs something else,
+    ///   each choice is cut down to the word that was found to work.
+    /// - Words after a trigger are tried as three different sets.
     fn row_that_runs(
         &self,
         ctx: &TargetContext,
@@ -1003,18 +1006,25 @@ impl PluginRegistry {
     ) -> Option<SpokenCommand> {
         let runs = |values: &[String]| -> bool {
             let mut values = values.iter();
-            let mut said: Vec<String> = parts
+            let said: Vec<String> = parts
                 .iter()
                 .map(|p| match p {
                     TriggerPart::Word(w) => w.clone(),
                     TriggerPart::Slot(_) => values.next().cloned().unwrap_or_default(),
                 })
                 .collect();
-            if action.require_payload {
-                said.push("notes".to_string());
+            let is_this = |said: &str| {
+                self.match_command(said, ctx)
+                    .is_some_and(|plan| plan.plugin_id == plugin.id && plan.action_id == action.id)
+            };
+            if !action.require_payload {
+                return is_this(&said.join(" "));
             }
-            self.match_command(&said.join(" "), ctx)
-                .is_some_and(|plan| plan.plugin_id == plugin.id && plan.action_id == action.id)
+            // Words after the trigger can be anything, so one set that happens to complete a
+            // longer trigger ("note notes") does not mean the action never runs.
+            ["notes", "milk", "a b c"]
+                .iter()
+                .any(|payload| is_this(&format!("{} {payload}", said.join(" "))))
         };
         let slots: Vec<&Slot> = parts
             .iter()
@@ -1072,6 +1082,47 @@ impl PluginRegistry {
                 SlotKind::Choice(words) => {
                     kept.push(SlotKind::Choice(words.iter().filter(|w| works(w)).cloned().collect()));
                 }
+            }
+        }
+        // A row offers every combination of what it shows, so every one must run this
+        // action: "down right" may belong to a literal trigger though "down" and "right"
+        // each work beside the first values. If one does not, the row keeps to the values
+        // that were found to work together.
+        let all_run = |kept: &[SlotKind]| -> bool {
+            let lists: Vec<Vec<String>> = kept
+                .iter()
+                .zip(&options)
+                .map(|(kind, ends)| match kind {
+                    SlotKind::Number { .. } => ends.clone(),
+                    SlotKind::Choice(words) => words.clone(),
+                })
+                .collect();
+            let count = lists
+                .iter()
+                .try_fold(1usize, |n, l| n.checked_mul(l.len()))
+                .unwrap_or(usize::MAX);
+            count > 0
+                && count <= Self::MOST_TRIED
+                && (0..count).all(|mut n| {
+                    let values: Vec<String> = lists
+                        .iter()
+                        .map(|l| {
+                            let value = l[n % l.len()].clone();
+                            n /= l.len();
+                            value
+                        })
+                        .collect();
+                    runs(&values)
+                })
+        };
+        if !all_run(&kept) {
+            for (i, kind) in kept.iter_mut().enumerate() {
+                if let SlotKind::Choice(words) = kind {
+                    *words = vec![base[i].clone()];
+                }
+            }
+            if !all_run(&kept) {
+                return None;
             }
         }
         let mut kept = kept.into_iter();
@@ -4258,6 +4309,58 @@ steps = [{ kind = "send_keys", keys = "{{a}}" }, { kind = "send_keys", keys = "{
         let many: String = (0..70).map(|i| format!(" {{s{i}:foo|bar}}")).collect();
         let reg = pack_of(&[("a", &[&format!("choose{many}")], "{{s0}}")]);
         assert!(every_row_runs_its_action(&reg).is_empty());
+    }
+
+    #[test]
+    fn a_row_offers_only_values_that_run_it_in_every_combination() {
+        // "choose down right" is `a`'s, word for word, though "down" and "right" each run
+        // `b` beside another word.
+        let reg = pack_of(&[
+            ("a", &["choose down right"], "F5"),
+            ("b", &["choose {x:up|down} {y:left|right}"], "F6"),
+        ]);
+        let rows = every_row_runs_its_action(&reg);
+        assert_eq!(rows, ["choose down right", "choose <up> <left>"]);
+        let ctx = notepad_ctx(false);
+        assert_eq!(
+            reg.match_command("choose down right", &ctx).map(|p| p.action_id),
+            Some("a".into())
+        );
+    }
+
+    #[test]
+    fn words_that_complete_a_longer_trigger_do_not_hide_an_action() {
+        // "note notes" is `a`; "note milk" is `b`, which keeps its row.
+        let spec: PluginSpec = toml::from_str(
+            r#"
+id = "p"
+label = "P"
+
+[[actions]]
+id = "a"
+label = "a"
+triggers = ["note notes"]
+allow_in_editable = true
+require_payload = false
+steps = [{ kind = "send_keys", keys = "F6" }]
+
+[[actions]]
+id = "b"
+label = "b"
+triggers = ["note"]
+allow_in_editable = true
+require_payload = true
+steps = [{ kind = "paste_payload" }]
+"#,
+        )
+        .expect("valid pack");
+        let reg = PluginRegistry::from_specs(vec![spec]);
+        let ctx = notepad_ctx(false);
+        assert_eq!(
+            said(&reg.commands_for(&ctx, "Notepad").anywhere),
+            ["note notes", "note <text>"]
+        );
+        assert_eq!(reg.match_command("note milk", &ctx).map(|p| p.action_id), Some("b".into()));
     }
 
     #[test]

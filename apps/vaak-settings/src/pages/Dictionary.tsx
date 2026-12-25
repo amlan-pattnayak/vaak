@@ -1,6 +1,6 @@
 // Dictionary: one unified list of your custom words. Each word row holds its Whisper priming entry,
 // 1–3 voice calibration samples, and auto-learned or manual mishearings — all in one place.
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Confirm } from "@/components/confirm";
 import { ArrowRight, Check, ChevronDown, Mic, Play, Plus, Search, X } from "@/components/icons";
 import { useBridge, type DictionarySettings } from "@/data";
@@ -29,6 +29,10 @@ export function Dictionary() {
   const b = useBridge();
   const [d, setD] = useLoad((x) => x.dictionary());
   const [status] = useLoad((x) => x.status());
+  // The dictionary as it is now, for a save made after a wait: a voice sample can take over a
+  // minute, and must be added to what is there when it ends, not to what was there at the start.
+  const latest = useRef(d);
+  latest.current = d;
 
   const [newWord, setNewWord] = useState("");
   const [filter, setFilter] = useState("");
@@ -129,15 +133,18 @@ export function Dictionary() {
       setSampleCounts((prev) => ({ ...prev, [key]: Math.min(MAX_SAMPLES, prevCount + 1) }));
       setLastHeard((prev) => ({ ...prev, [key]: { heard: cleanHeard, matched } }));
 
-      let nextTerms = baseDict.terms;
-      if (!baseDict.terms.some((t) => t.toLowerCase() === key)) {
-        nextTerms = [target, ...baseDict.terms];
+      // `baseDict` is what was saved just before the sample began (a word added and taught in
+      // one go); anything saved since then is in `latest`, and wins.
+      const now = latest.current ?? baseDict;
+      let nextTerms = now.terms;
+      if (!now.terms.some((t) => t.toLowerCase() === key)) {
+        nextTerms = [target, ...now.terms];
       }
-      let nextCorrections = baseDict.corrections;
+      let nextCorrections = now.corrections;
       if (!matched && heardKey) {
         nextCorrections = [
           { heard: heardKey, written: target },
-          ...baseDict.corrections.filter((c) => c.heard !== heardKey),
+          ...now.corrections.filter((c) => c.heard !== heardKey),
         ];
       }
       save({ terms: nextTerms, corrections: nextCorrections });
@@ -474,6 +481,7 @@ export function Dictionary() {
                               type="button"
                               className="cal-chip-x"
                               aria-label={`Remove mishearing ${v}`}
+                              disabled={busy}
                               onClick={() => removeVariant(v)}
                             >
                               <X className="size-3" weight="bold" />
@@ -488,6 +496,7 @@ export function Dictionary() {
                           }}
                         >
                           <input
+                            disabled={busy}
                             value={manualHeard}
                             onChange={(e) => setManualHeard(e.target.value)}
                             placeholder="+ Add mishearing and press Enter"

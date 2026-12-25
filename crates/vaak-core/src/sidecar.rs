@@ -704,13 +704,19 @@ impl SidecarManager {
         }
     }
 
+    /// Waits for the engines to answer, for at most `timeout`. Each probe is cut off at what
+    /// is left of it: the client's own limit is 30 s a request, so a server that accepted a
+    /// connection and then said nothing could otherwise hold this well past `timeout`, and
+    /// Settings budgets its own waits on that figure.
     pub async fn wait_ready(&self, timeout: Duration) -> Result<()> {
         let deadline = Instant::now() + timeout;
+        let left = || deadline.saturating_duration_since(Instant::now());
 
         if self.whisper.is_some() {
             let url = format!("http://127.0.0.1:{}/", self.whisper_port);
             loop {
-                if self.client.get(&url).send().await.is_ok() {
+                let probe = tokio::time::timeout(left(), self.client.get(&url).send()).await;
+                if matches!(probe, Ok(Ok(_))) {
                     break;
                 }
                 if Instant::now() >= deadline {
@@ -723,7 +729,8 @@ impl SidecarManager {
         if self.llama.is_some() {
             let url = format!("http://127.0.0.1:{}/health", self.llama_port);
             loop {
-                if let Ok(resp) = self.client.get(&url).send().await {
+                let probe = tokio::time::timeout(left(), self.client.get(&url).send()).await;
+                if let Ok(Ok(resp)) = probe {
                     if resp.status().is_success() {
                         break;
                     }

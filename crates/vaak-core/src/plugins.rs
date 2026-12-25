@@ -1941,6 +1941,8 @@ impl ListProbes {
                         }
                     }
                     SlotKind::Choice(options) => {
+                        // A choice may be of numbers: `{n:3|4}`.
+                        numbers.extend(options.iter().filter_map(|o| o.parse::<u64>().ok()));
                         words.extend(options.iter().map(|o| o.to_lowercase()));
                     }
                 },
@@ -4431,6 +4433,12 @@ steps = [{ kind = "paste_payload" }]
             ("b", &["tab {n:number:1-8}"], "Alt+{{n}}"),
         ]);
         assert_eq!(every_row_runs_its_action(&reg), ["tab 5"]);
+        // ...and for numbers given as a choice.
+        let reg = pack_of(&[
+            ("a", &["tab {n:3|4}"], "Ctrl+{{n}}"),
+            ("b", &["tab {n:number:1-8}"], "Alt+{{n}}"),
+        ]);
+        assert_eq!(every_row_runs_its_action(&reg), ["tab <3|4>"]);
     }
 
     #[test]

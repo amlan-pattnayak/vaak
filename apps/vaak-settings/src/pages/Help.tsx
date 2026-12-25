@@ -46,6 +46,35 @@ const FAQ_ITEMS: FaqItem[] = [
     ],
   },
   {
+    id: "what-can-i-say",
+    cat: "power",
+    icon: Keyboard,
+    question: "How do I see which voice commands work in the app I’m in?",
+    answer: [
+      "Hold Ctrl, then Right Alt, and say nothing. After about half a second a short list appears above the pill with up to six commands for the app in front. Say one, or let go to close it. Say “more” and let go for the full list, which stays up until your next command.",
+      "Every command listed would run at that moment: packs you have switched off, and commands that stand down while the cursor is in a text box, are left out.",
+    ],
+  },
+  {
+    id: "own-commands",
+    cat: "power",
+    icon: WandSparkles,
+    question: "How do I write my own voice commands and check them?",
+    answer: [
+      "Each pack is a text file in the plugins folder: open Modes → Voice actions and choose Open folder, or Open file on a pack. A file you save takes effect at your next key press.",
+      "On the same page, Try a command shows what the words you type would do on each key in the app you choose, step by step, or why nothing would run. Nothing is sent to any app. A mistake in a pack is shown under the command it belongs to, and on Home under Needs a look.",
+    ],
+  },
+  {
+    id: "meetings",
+    cat: "power",
+    icon: Sparkles,
+    question: "Can I mute a Teams or Zoom call while I’m in another app?",
+    answer: [
+      "Yes. Say “mute teams”, “teams camera”, “mute zoom” or “zoom camera” from any app. vaak brings the meeting forward, presses the app’s own shortcut, and returns you to where you were. The meeting must already be open, and the command must be all you say. On Linux this needs X11; under Wayland it is refused.",
+    ],
+  },
+  {
     id: "dictionary-calib",
     cat: "power",
     icon: BookA,

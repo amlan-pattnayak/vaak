@@ -92,7 +92,8 @@ that were turned down are in `../../../docs/05-ui-stack-and-design-research.md` 
   | Amber | `--vaak-cloud` | something leaves this PC (any cloud provider; Groq was the first). Every cloud choice, route step and badge uses it. Nothing else does. |
 
 - **Warnings and problems are ink**, with a TriangleAlert icon and a heavier title, never red or amber. Red already
-  means live and amber means cloud.
+  means live and amber means cloud. History's outcome dots follow this: green for pasted, a hollow grey ring for left
+  on the clipboard, and a solid ink dot for a dictation that failed.
 - **Destructive actions** ask once, through `Confirm` (`src/components/confirm.tsx`), and the dialog's confirm button
   is ink. Gesso's `danger` red is never used. That covers Clear history and Reset settings (outline buttons), deleting
   one dictation, removing a dictionary word, deleting a custom mode, and removing an app or terminal-command rule
@@ -182,6 +183,7 @@ that were turned down are in `../../../docs/05-ui-stack-and-design-research.md` 
 - **Cards in one row or grid** share one width and height.
 - **Approved panel/tile exceptions** (decision at the time of build, 2026-12-13):
   - **About → Software update (`.update-panel`):** a bordered update status panel inside the Software update group holds multi-step download progress, release summary, and the primary Download / Install action so release notes and progress stay visually grouped.
+  - **Help & guide** answers what the manual answers, in fewer words; when a feature gains a section in `docs/HELP.md` it gains a question here (the command list, checking a pack, and the meetings commands were added 2026-12-26).
   - **Help & guide (`.ref-tile` grid):** a two-column grid of equal-height quick-reference tiles for core shortcuts and triggers, sharing one width and height across the grid.
 
 ## 6. Controls

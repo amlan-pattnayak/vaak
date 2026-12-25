@@ -22,6 +22,8 @@ All notable changes to **vaak** are documented here.
 - **A hint when a one-word command is typed.** If a short utterance (four words or fewer) is typed by plain `Right Alt` but would have run on the command key, the pill says "Typed — hold Ctrl for a command" and History notes it.
 
 ### Fixed
+- **Windows:** a selection command (*"fix grammar"*, *"explain this"*) no longer runs in a PowerShell or Command Prompt window of its own. Reading the selection sends `Ctrl+C`, which interrupts the shell; these windows were treated as ordinary apps unless they ran inside a terminal such as Windows Terminal.
+- **History:** a dictation that failed is marked with an ink dot, not a red one. Red means only "listening" in vaak.
 - **A voice sample can no longer replace a dictation in progress.** Recording a Dictionary voice sample or test sentence while you were dictating swapped the dictation's audio for the sample's. Settings now says vaak is recording a dictation and asks you to try again.
 - **A voice sample that takes a while no longer undoes dictionary edits made meanwhile.** The sample is added to the dictionary as it is when the sample ends, and removing a word or a mishearing waits until the sample is done.
 - **Settings waits long enough for slow speech requests.** "Restart speech" was reported as failed after 3 seconds though the restart then succeeded, and a voice sample taken with the models unloaded timed out at 20 seconds. Settings now waits 60 and 75 seconds, and the daemon's own wait for the speech engine keeps to its limit.

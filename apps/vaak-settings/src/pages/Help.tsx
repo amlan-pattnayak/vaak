@@ -51,7 +51,7 @@ const FAQ_ITEMS: FaqItem[] = [
     icon: BookA,
     question: "How do I teach vaak names, Indian cities, or technical jargon?",
     answer: [
-      "Open Dictionary, type the word (like Koramangala or herdr), and click Add & teach. Speak it once for 2 seconds so vaak hears how speech recognition mishears it and saves an automatic correction that runs before clean-up.",
+      "Open Dictionary, type the word (like Koramangala or herdr), and click Add & teach. Say it once (vaak stops listening when you stop) so it hears how speech recognition mishears it and saves an automatic correction that runs before clean-up.",
     ],
   },
   {
@@ -60,7 +60,7 @@ const FAQ_ITEMS: FaqItem[] = [
     icon: Sparkles,
     question: "How does voice editing (“make this concise”, “explain this”) work?",
     answer: [
-      "Highlight any text in any app, hold Right Alt, and say a command like “fix grammar”, “make this concise”, or “explain this”. Rewrites replace your selection in place; explanations open a floating answer card you can dismiss with Esc. Enable an AI model on Models (either locally on this PC or via your own API key).",
+      "Highlight text in any regular app (not a terminal, where copying the selection would interrupt what is running), hold Right Alt, and say a command like “fix grammar”, “make this concise”, or “explain this”. Rewrites replace your selection in place; explanations open a floating answer card you can dismiss with Esc. Enable an AI model on Models (either locally on this PC or via your own API key).",
     ],
   },
   {
@@ -69,16 +69,16 @@ const FAQ_ITEMS: FaqItem[] = [
     icon: ShieldCheck,
     question: "Does my audio or text leave this PC?",
     answer: [
-      "Not by default. Local speech models and local clean-up run entirely on your PC, and dictations are excluded from Windows Clipboard History (Win+V) and cloud clipboard sync. Anything that sends data to a cloud provider is always marked in amber, and API keys are stored in Windows Credential Manager rather than plain text files.",
+      "Not by default. Local speech models and local clean-up run entirely on your PC, and dictations are excluded from Windows Clipboard History (Win+V) and cloud clipboard sync. Anything that sends data to a cloud provider is always marked in amber, and API keys are stored in Windows Credential Manager (the Secret Service keyring on Linux) rather than plain text files.",
     ],
   },
   {
     id: "admin-windows",
     cat: "troubleshoot",
     icon: Keyboard,
-    question: "Why doesn’t Right Alt work inside an Administrator window?",
+    question: "Why isn’t my dictation pasted into an Administrator window?",
     answer: [
-      "Windows blocks normal apps from sending keyboard events into elevated (Run as Administrator) windows for security. To dictate inside an elevated terminal or app, run vaak as administrator or use a standard user window.",
+      "Windows blocks normal apps from sending keystrokes into elevated (Run as Administrator) windows for security. vaak still hears you: it leaves the text on the clipboard and the pill says so, and you press Ctrl+V yourself.",
     ],
   },
   {

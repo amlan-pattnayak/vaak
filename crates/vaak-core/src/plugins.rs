@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
+use crate::command_list::{CommandList, SpokenCommand, SpokenPart};
 use crate::ports::{TargetContext, TargetKind};
 
 /// True unless the focused window is known to be an ordinary (non-terminal) app.
@@ -126,6 +127,12 @@ pub struct PluginSpec {
     pub label: String,
     #[serde(default = "default_true")]
     pub enabled: bool,
+    /// Where this pack's commands come in the "what can I say" list: lower numbers first.
+    /// Unset means [`list_order`]'s default. It never affects which command an utterance
+    /// runs; that is decided by trigger length and then pack order (see `match_pass`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    // Before `matcher`: TOML wants plain values ahead of tables when a pack is saved.
+    pub order: Option<i32>,
     #[serde(default, rename = "match")]
     pub matcher: PluginMatch,
     #[serde(default)]
@@ -134,6 +141,25 @@ pub struct PluginSpec {
     /// not `<id>.toml`. Never read from or written to TOML; `None` for a brand-new pack.
     #[serde(skip)]
     pub source_path: Option<PathBuf>,
+}
+
+/// Where a pack with no `order` of its own comes in the list.
+pub const DEFAULT_LIST_ORDER: i32 = 50;
+
+/// A pack's place in the "what can I say" list: its `order`, or a default.
+///
+/// The built-in packs for every app have their defaults here and not in their files, because
+/// a pack file already on disk is never rewritten: an `order` added to the shipped files
+/// would reach new installs only. The launcher (web searches, media, snippets) leads, since
+/// it works in the most places; meetings follow; selection editing comes last, since it
+/// only does something with text selected. Everything else sits between, in pack order.
+fn list_order(spec: &PluginSpec) -> i32 {
+    spec.order.unwrap_or(match spec.id.as_str() {
+        "zz-global" => 10,
+        "zz-meetings" => 20,
+        "zz-edit" => 90,
+        _ => DEFAULT_LIST_ORDER,
+    })
 }
 
 /// Concrete, OS-agnostic execution plan emitted by `PluginRegistry::match_intent`.
@@ -617,18 +643,17 @@ impl PluginRegistry {
             && self.match_command(trimmed, ctx).is_some()
     }
 
-    fn match_pass(
-        &self,
-        trimmed: &str,
+    /// Every action that may run in this window, with its pack, in pack order: from enabled
+    /// packs that match the window, less the actions the guards rule out.
+    ///
+    /// Matching and the "what can I say" list both start here, so the list cannot offer a
+    /// command the matcher would refuse for the window.
+    fn eligible_actions<'a>(
+        &'a self,
         ctx: &TargetContext,
-        allow_alias: bool,
-        explicit_command: bool,
-    ) -> Option<ExecutionPlan> {
+    ) -> Vec<(&'a PluginSpec, &'a PluginAction)> {
         let terminal = may_be_terminal(ctx);
-
-        // Every eligible (pack, action, trigger) for this window, from every pack that
-        // matches it.
-        let mut candidates: Vec<(&PluginSpec, &PluginAction, Vec<TriggerPart>)> = Vec::new();
+        let mut eligible = Vec::new();
         for plugin in &self.plugins {
             if !plugin.enabled || !context_matches(&plugin.matcher, ctx) {
                 continue;
@@ -649,25 +674,257 @@ impl PluginRegistry {
                 {
                     continue;
                 }
-                for trigger in action
-                    .triggers
-                    .iter()
-                    .map(String::as_str)
-                    .filter(|t| !t.trim().is_empty())
-                {
-                    // A trigger whose slots are malformed never matches; `load_dir` reports it.
-                    let Ok(parts) = parse_trigger(trigger) else {
-                        continue;
-                    };
-                    // One-word triggers are for the command key only (see `match_intent`).
-                    // Words are counted the way triggers are matched, so "pause-video" is
-                    // two words and "pause !" is one. Slots are not words: "tab {n:number}"
-                    // is a one-word trigger.
-                    if !explicit_command && literal_words(&parts) < 2 {
-                        continue;
-                    }
-                    candidates.push((plugin, action, parts));
+                eligible.push((plugin, action));
+            }
+        }
+        eligible
+    }
+
+    /// The commands the command key would run in this window, for the "what can I say" list:
+    /// one line per action, split into the app's own and those that work anywhere.
+    ///
+    /// Each action is shown by its first trigger that can run: a trigger with a slot mistake,
+    /// or one that lacks a slot the steps use, never matches and so is passed over. An action
+    /// with no such trigger is left out. `app` is the name to head the app's group with.
+    ///
+    /// Two actions with the same spoken form show once, as the first in pack order, which is
+    /// the one the matcher runs (equal triggers keep pack order).
+    ///
+    /// Each group is in the packs' list order ([`list_order`]), which changes what is shown
+    /// first and nothing about what runs.
+    pub fn commands_for(&self, ctx: &TargetContext, app: &str) -> CommandList {
+        let mut here: Vec<(i32, SpokenCommand)> = Vec::new();
+        let mut anywhere: Vec<(i32, SpokenCommand)> = Vec::new();
+        let eligible = self.eligible_actions(ctx);
+        let probes = ListProbes::of(&eligible);
+        for (plugin, action) in &eligible {
+            // The first trigger that the matcher itself runs this action for.
+            let command = action
+                .triggers
+                .iter()
+                .filter(|t| !t.trim().is_empty())
+                .filter_map(|t| parse_trigger(t).ok())
+                .filter(|parts| !parts.is_empty() && trigger_can_run(action, parts))
+                .find_map(|parts| self.row_that_runs(ctx, plugin, action, &parts, &probes));
+            let Some(command) = command else {
+                continue;
+            };
+            // Blank entries ask nothing (see `ports::window_matches`), so they name no app.
+            let for_every_app = !crate::ports::names_an_app(
+                &plugin.matcher.processes,
+                &plugin.matcher.window_title_contains,
+            );
+            if for_every_app {
+                anywhere.push((list_order(plugin), command));
+            } else {
+                here.push((list_order(plugin), command));
+            }
+        }
+        // Duplicates were dropped above in the matcher's order, so the row kept is the
+        // command that runs. Only then is the list put in display order; the sort is
+        // stable, so packs of equal order stay in pack order, and actions in theirs.
+        here.sort_by_key(|(order, _)| *order);
+        anywhere.sort_by_key(|(order, _)| *order);
+        CommandList {
+            app: app.to_string(),
+            here: here.into_iter().map(|(_, c)| c).collect(),
+            anywhere: anywhere.into_iter().map(|(_, c)| c).collect(),
+        }
+    }
+
+    /// How a trigger is shown in the list, or `None` if saying it does not run its action.
+    ///
+    /// The matcher is asked, not reasoned about: the trigger is said with values in its slots
+    /// and `match_command` must answer with this action. So whatever decides what runs
+    /// (which trigger is tried first, a payload that is wanted, a keystroke that cannot be
+    /// sent, the case of a word) decides what is listed, by the same code.
+    ///
+    /// - A choice is shown with the words that run this action; the others are left out.
+    /// - A number is shown only if both ends of its range run this action, and so does
+    ///   every number in it that another trigger here names. (With no upper limit, the
+    ///   lowest number stands for the far end.)
+    /// - Slots are tried together, up to [`Self::MOST_TRIED`] combinations, to find values
+    ///   that work; a trigger with none among those is not shown.
+    /// - Every combination of what the row shows is then said. If one runs something else,
+    ///   each choice is cut down to the word that was found to work.
+    /// - Words after a trigger are tried as a word no trigger here has.
+    fn row_that_runs(
+        &self,
+        ctx: &TargetContext,
+        plugin: &PluginSpec,
+        action: &PluginAction,
+        parts: &[TriggerPart],
+        probes: &ListProbes,
+    ) -> Option<SpokenCommand> {
+        let runs = |values: &[String]| -> bool {
+            let mut values = values.iter();
+            let said: Vec<String> = parts
+                .iter()
+                .map(|p| match p {
+                    TriggerPart::Word(w) => w.clone(),
+                    TriggerPart::Slot(_) => values.next().cloned().unwrap_or_default(),
+                })
+                .collect();
+            let is_this = |said: &str| {
+                self.match_command(said, ctx)
+                    .is_some_and(|plan| plan.plugin_id == plugin.id && plan.action_id == action.id)
+            };
+            if !action.require_payload {
+                return is_this(&said.join(" "));
+            }
+            // Words after the trigger can be anything. The one tried is in no trigger here,
+            // so it cannot complete a longer one ("note notes") and hide this action.
+            is_this(&format!("{} {}", said.join(" "), probes.payload))
+        };
+        let slots: Vec<&Slot> = parts
+            .iter()
+            .filter_map(|p| match p {
+                TriggerPart::Slot(slot) => Some(slot),
+                TriggerPart::Word(_) => None,
+            })
+            .collect();
+        let options: Vec<Vec<String>> = slots
+            .iter()
+            .map(|slot| match &slot.kind {
+                SlotKind::Number { min, max } => {
+                    // No upper limit: there is no far end to try. Inside the range, another
+                    // trigger can only take over at a number it names, so those are tried
+                    // too: `tab <number 1-8>` is not all this action's if `tab 3` is not.
+                    let top = if *max == u64::MAX { *min } else { *max };
+                    let mut tried = vec![*min, top];
+                    tried.extend(probes.numbers.iter().copied().filter(|n| (*min..=*max).contains(n)));
+                    tried.sort_unstable();
+                    tried.dedup();
+                    tried.iter().map(u64::to_string).collect()
                 }
+                SlotKind::Choice(words) => words.clone(),
+            })
+            .collect();
+        // Values that work together: the first combination that runs this action.
+        let combinations = options
+            .iter()
+            .try_fold(1usize, |n, o| n.checked_mul(o.len()))
+            .unwrap_or(usize::MAX)
+            .min(Self::MOST_TRIED);
+        let base = (0..combinations)
+            .map(|mut n| {
+                options
+                    .iter()
+                    .map(|o| {
+                        let value = o[n % o.len()].clone();
+                        n /= o.len();
+                        value
+                    })
+                    .collect::<Vec<String>>()
+            })
+            .find(|values| runs(values))?;
+        // Then each slot on its own, the others held at those values.
+        let mut kept: Vec<SlotKind> = Vec::with_capacity(slots.len());
+        for (i, slot) in slots.iter().enumerate() {
+            let works = |value: &String| {
+                let mut values = base.clone();
+                values[i] = value.clone();
+                runs(&values)
+            };
+            match &slot.kind {
+                SlotKind::Number { .. } => {
+                    if !options[i].iter().all(works) {
+                        return None;
+                    }
+                    kept.push(slot.kind.clone());
+                }
+                SlotKind::Choice(words) => {
+                    kept.push(SlotKind::Choice(words.iter().filter(|w| works(w)).cloned().collect()));
+                }
+            }
+        }
+        // A row offers every combination of what it shows, so every one must run this
+        // action: "down right" may belong to a literal trigger though "down" and "right"
+        // each work beside the first values. If one does not, the row keeps to the values
+        // that were found to work together.
+        let all_run = |kept: &[SlotKind]| -> bool {
+            let lists: Vec<Vec<String>> = kept
+                .iter()
+                .zip(&options)
+                .map(|(kind, ends)| match kind {
+                    SlotKind::Number { .. } => ends.clone(),
+                    SlotKind::Choice(words) => words.clone(),
+                })
+                .collect();
+            let count = lists
+                .iter()
+                .try_fold(1usize, |n, l| n.checked_mul(l.len()))
+                .unwrap_or(usize::MAX);
+            count > 0
+                && count <= Self::MOST_TRIED
+                && (0..count).all(|mut n| {
+                    let values: Vec<String> = lists
+                        .iter()
+                        .map(|l| {
+                            let value = l[n % l.len()].clone();
+                            n /= l.len();
+                            value
+                        })
+                        .collect();
+                    runs(&values)
+                })
+        };
+        if !all_run(&kept) {
+            for (i, kind) in kept.iter_mut().enumerate() {
+                if let SlotKind::Choice(words) = kind {
+                    *words = vec![base[i].clone()];
+                }
+            }
+            if !all_run(&kept) {
+                return None;
+            }
+        }
+        let mut kept = kept.into_iter();
+        let shown: Vec<TriggerPart> = parts
+            .iter()
+            .map(|p| match p {
+                TriggerPart::Word(w) => TriggerPart::Word(w.clone()),
+                TriggerPart::Slot(slot) => TriggerPart::Slot(Slot {
+                    name: slot.name.clone(),
+                    kind: kept.next().unwrap_or_else(|| slot.kind.clone()),
+                }),
+            })
+            .collect();
+        Some(spoken_command(action, &shown))
+    }
+
+    /// The most combinations of slot values tried for one trigger.
+    const MOST_TRIED: usize = 256;
+
+    fn match_pass(
+        &self,
+        trimmed: &str,
+        ctx: &TargetContext,
+        allow_alias: bool,
+        explicit_command: bool,
+    ) -> Option<ExecutionPlan> {
+        // Every eligible (pack, action, trigger) for this window, from every pack that
+        // matches it.
+        let mut candidates: Vec<(&PluginSpec, &PluginAction, Vec<TriggerPart>)> = Vec::new();
+        for (plugin, action) in self.eligible_actions(ctx) {
+            for trigger in action
+                .triggers
+                .iter()
+                .map(String::as_str)
+                .filter(|t| !t.trim().is_empty())
+            {
+                // A trigger whose slots are malformed never matches; `load_dir` reports it.
+                let Ok(parts) = parse_trigger(trigger) else {
+                    continue;
+                };
+                // One-word triggers are for the command key only (see `match_intent`).
+                // Words are counted the way triggers are matched, so "pause-video" is
+                // two words and "pause !" is one. Slots are not words: "tab {n:number}"
+                // is a one-word trigger.
+                if !explicit_command && literal_words(&parts) < 2 {
+                    continue;
+                }
+                candidates.push((plugin, action, parts));
             }
         }
 
@@ -681,16 +938,7 @@ impl PluginRegistry {
         // dictation key. It also keeps GitHub's "find file" ahead of its own "find".
         // A slot counts as one word and no letters, so "go to line {n:number}" outranks
         // "go to", and a fully literal trigger outranks a slotted one of the same length.
-        candidates.sort_by_cached_key(|(_, _, parts)| {
-            let letters: usize = parts
-                .iter()
-                .map(|p| match p {
-                    TriggerPart::Word(w) => w.len(),
-                    TriggerPart::Slot(_) => 0,
-                })
-                .sum();
-            std::cmp::Reverse((parts.len(), letters))
-        });
+        candidates.sort_by_cached_key(|(_, _, parts)| trigger_rank(parts));
 
         for (plugin, action, parts) in &candidates {
             if let Some(found) = match_trigger(trimmed, parts, allow_alias) {
@@ -1095,6 +1343,162 @@ fn trigger_problems(spec: &PluginSpec) -> Vec<String> {
         }
     }
     problems
+}
+
+/// True if a trigger (already parsed) gives the action's steps every slot they use: the
+/// condition [`trigger_problems`] reports the lack of, asked before anything is said.
+fn supplies_every_slot(action: &PluginAction, parts: &[TriggerPart]) -> bool {
+    if !action_uses_slots(action) {
+        return true;
+    }
+    let supplied = slot_names(parts);
+    action
+        .steps
+        .iter()
+        .filter_map(step_template)
+        .flat_map(placeholder_names)
+        .filter(|n| !RESERVED_SLOT_NAMES.contains(n))
+        .all(|n| supplied.contains(&n))
+}
+
+/// True if a trigger can run its action: it supplies every slot the steps use, and some value
+/// its slots accept gives steps that can be sent. A choice whose every word makes a keystroke
+/// `parse_chord` refuses (`{key:foo|bar}` in `send_keys`) matches nothing when said.
+fn trigger_can_run(action: &PluginAction, parts: &[TriggerPart]) -> bool {
+    if !supplies_every_slot(action, parts) {
+        return false;
+    }
+    let slots: Vec<&Slot> = parts
+        .iter()
+        .filter_map(|p| match p {
+            TriggerPart::Slot(slot) => Some(slot),
+            TriggerPart::Word(_) => None,
+        })
+        .collect();
+    if slots.is_empty() {
+        return true;
+    }
+    let values: Vec<Vec<String>> = slots
+        .iter()
+        .map(|slot| match &slot.kind {
+            SlotKind::Number { min, .. } => vec![min.to_string()],
+            SlotKind::Choice(options) => options.clone(),
+        })
+        .collect();
+    // The slots are tried together: `{a:foo|up} {b:bar|down}` runs as "up down", though
+    // neither slot's first word is a key. A trigger with more combinations than are tried is
+    // not searched here; the list asks the matcher about it (`row_that_runs`).
+    // Too many to multiply is more than are tried.
+    let combinations = values
+        .iter()
+        .try_fold(1usize, |n, v| n.checked_mul(v.len()))
+        .unwrap_or(usize::MAX);
+    if combinations == 0 {
+        return false;
+    }
+    if combinations > PluginRegistry::MOST_TRIED {
+        return true;
+    }
+    (0..combinations).any(|mut n| {
+        let filled: Vec<(String, String)> = slots
+            .iter()
+            .zip(&values)
+            .map(|(slot, options)| {
+                let value = options[n % options.len()].clone();
+                n /= options.len();
+                (slot.name.clone(), value)
+            })
+            .collect();
+        resolve_slots(&action.steps, &filled).is_some()
+    })
+}
+
+
+/// What the list says to the matcher in the places a trigger leaves open, worked out from
+/// every trigger that could match in the window.
+struct ListProbes {
+    /// Words to follow a trigger that takes some: a word that is in no trigger.
+    payload: String,
+    /// The numbers the triggers name, as the ends of a range or as a word ("tab 3"). Which
+    /// action a number runs can only change at one of these.
+    numbers: Vec<u64>,
+}
+
+impl ListProbes {
+    fn of(eligible: &[(&PluginSpec, &PluginAction)]) -> Self {
+        let mut words: Vec<String> = Vec::new();
+        let mut numbers: Vec<u64> = Vec::new();
+        let triggers = eligible
+            .iter()
+            .flat_map(|(_, action)| &action.triggers)
+            .filter_map(|t| parse_trigger(t).ok());
+        for part in triggers.flatten() {
+            match part {
+                TriggerPart::Word(w) => {
+                    numbers.extend(w.parse::<u64>().ok());
+                    words.push(w.to_lowercase());
+                }
+                TriggerPart::Slot(slot) => match slot.kind {
+                    SlotKind::Number { min, max } => {
+                        numbers.push(min);
+                        if max != u64::MAX {
+                            numbers.push(max);
+                        }
+                    }
+                    SlotKind::Choice(options) => {
+                        // A choice may be of numbers: `{n:3|4}`.
+                        numbers.extend(options.iter().filter_map(|o| o.parse::<u64>().ok()));
+                        words.extend(options.iter().map(|o| o.to_lowercase()));
+                    }
+                },
+            }
+        }
+        numbers.sort_unstable();
+        numbers.dedup();
+        let payload = (0u32..)
+            .map(|i| format!("zq{i}"))
+            .find(|w| !words.contains(w))
+            .unwrap_or_default();
+        Self { payload, numbers }
+    }
+}
+
+/// Where a trigger stands among the matcher's candidates: longest first (most words, then
+/// most letters), a slot counting as one word and no letters. Sorting by it is stable, so
+/// equal triggers keep pack order and then action order.
+fn trigger_rank(parts: &[TriggerPart]) -> std::cmp::Reverse<(usize, usize)> {
+    let letters: usize = parts
+        .iter()
+        .map(|p| match p {
+            TriggerPart::Word(w) => w.len(),
+            TriggerPart::Slot(_) => 0,
+        })
+        .sum();
+    std::cmp::Reverse((parts.len(), letters))
+}
+
+/// How a trigger of `action` is said, for the list: its words, with what the speaker supplies
+/// as values. A number slot with a range says the range, since a number outside it runs
+/// nothing.
+fn spoken_command(action: &PluginAction, parts: &[TriggerPart]) -> SpokenCommand {
+    let mut spoken: Vec<SpokenPart> = parts
+        .iter()
+        .map(|p| match p {
+            TriggerPart::Word(w) => SpokenPart::Word(w.clone()),
+            TriggerPart::Slot(slot) => SpokenPart::Value(match &slot.kind {
+                SlotKind::Number { min: 0, max: u64::MAX } => "number".to_string(),
+                SlotKind::Number { min, max } => format!("number {min}-{max}"),
+                SlotKind::Choice(options) => options.join("|"),
+            }),
+        })
+        .collect();
+    if action.require_payload {
+        spoken.push(SpokenPart::Value("text".to_string()));
+    }
+    SpokenCommand {
+        parts: spoken,
+        does: action.label.clone(),
+    }
 }
 
 /// True if the action uses slots and `steps` (already resolved for one trigger) still hold a
@@ -3091,5 +3495,550 @@ steps = [{ kind = "paste_payload" }]
             .expect("should match search");
         assert_eq!(search.action_id, "search");
         assert_eq!(search.payload, "retry logic");
+    }
+
+    fn said(commands: &[SpokenCommand]) -> Vec<String> {
+        commands.iter().map(SpokenCommand::spoken).collect()
+    }
+
+    /// A listed command, said with a value in each place that takes one.
+    fn sample_utterance(command: &SpokenCommand) -> String {
+        command
+            .parts
+            .iter()
+            .map(|p| match p {
+                SpokenPart::Word(w) => w.clone(),
+                SpokenPart::Value(v) if v == "number" => "12".to_string(),
+                // `number 1-8`: the lowest number the range takes.
+                SpokenPart::Value(v) if v.starts_with("number ") => v["number ".len()..]
+                    .split('-')
+                    .next()
+                    .unwrap_or_default()
+                    .to_string(),
+                SpokenPart::Value(v) if v == "text" => "notes".to_string(),
+                SpokenPart::Value(v) => v.split('|').next().unwrap_or_default().to_string(),
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    #[test]
+    fn the_list_names_the_apps_commands_and_the_ones_for_every_app() {
+        let reg = default_registry();
+        let list = reg.commands_for(&vscode_ctx(), "VS Code");
+        assert_eq!(list.app, "VS Code");
+        assert_eq!(
+            said(&list.here),
+            [
+                "open file <text>",
+                "run command <text>",
+                "search workspace <text>",
+                "go to line <number>",
+            ]
+        );
+        assert_eq!(list.here[3].does, "Go to Line");
+        let anywhere = said(&list.anywhere);
+        assert!(anywhere.contains(&"rewrite this".to_string()), "{anywhere:?}");
+        assert!(anywhere.contains(&"mute teams".to_string()), "{anywhere:?}");
+        // The editor has focus, and the web searches do not run in a text field. A list
+        // that offered them would be offering commands that do nothing.
+        assert!(!anywhere.iter().any(|c| c.starts_with("google")), "{anywhere:?}");
+        assert!(reg.match_command("google rust lifetimes", &vscode_ctx()).is_none());
+    }
+
+    #[test]
+    fn every_listed_command_runs_when_said() {
+        let reg = default_registry();
+        let windows = [
+            vscode_ctx(),
+            yt_ctx(false),
+            yt_ctx(true),
+            terminal_ctx(),
+            notepad_ctx(false),
+            notepad_ctx(true),
+            app_ctx("chrome.exe", "Inbox - Gmail - Google Chrome"),
+            app_ctx("chrome.exe", "vaak - GitHub - Google Chrome"),
+            app_ctx("Spotify.exe", "Spotify"),
+        ];
+        for ctx in &windows {
+            let list = reg.commands_for(ctx, "App");
+            assert!(!list.is_empty(), "nothing listed for {:?}", ctx.window_title);
+            for command in list.here.iter().chain(&list.anywhere) {
+                let utterance = sample_utterance(command);
+                let plan = reg.match_command(&utterance, ctx).unwrap_or_else(|| {
+                    panic!("{utterance:?} is listed for {:?} but runs nothing", ctx.window_title)
+                });
+                assert_eq!(
+                    plan.action_label, command.does,
+                    "{utterance:?} in {:?}",
+                    ctx.window_title
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_list_follows_the_window_like_the_matcher_does() {
+        let reg = default_registry();
+
+        // YouTube with the page focused: its six commands, and everything global.
+        let youtube = reg.commands_for(&yt_ctx(false), "YouTube");
+        assert_eq!(
+            said(&youtube.here),
+            ["search <text>", "pause", "mute", "fullscreen", "captions", "theater"]
+        );
+        assert!(said(&youtube.anywhere).contains(&"google <text>".to_string()));
+
+        // With its search box focused, the page shortcuts would type letters: none listed.
+        assert!(reg.commands_for(&yt_ctx(true), "YouTube").here.is_empty());
+
+        // A terminal: no app pack, and no selection commands (the copy there is Ctrl+C).
+        let terminal = reg.commands_for(&terminal_ctx(), "Terminal");
+        assert!(terminal.here.is_empty());
+        let anywhere = said(&terminal.anywhere);
+        assert!(anywhere.contains(&"google <text>".to_string()), "{anywhere:?}");
+        assert!(!anywhere.contains(&"rewrite this".to_string()), "{anywhere:?}");
+
+        // A switched-off pack is not listed.
+        let mut specs = reg.plugins().to_vec();
+        for spec in &mut specs {
+            if spec.id == "vscode" {
+                spec.enabled = false;
+            }
+        }
+        let off = PluginRegistry::from_specs(specs);
+        assert!(off.commands_for(&vscode_ctx(), "VS Code").here.is_empty());
+    }
+
+    #[test]
+    fn the_list_shows_a_trigger_that_runs_and_each_spoken_form_once() {
+        let app: PluginSpec = toml::from_str(
+            r#"
+id = "a-app"
+label = "App"
+
+[match]
+processes = ["Code.exe"]
+
+[[actions]]
+id = "jump"
+label = "Jump"
+triggers = ["jump {n:number", "hop", "line {n:number}"]
+allow_in_editable = true
+require_payload = false
+steps = [{ kind = "send_keys", keys = "Ctrl+{{n}}" }]
+
+[[actions]]
+id = "broken"
+label = "Broken"
+triggers = ["broken"]
+allow_in_editable = true
+require_payload = false
+steps = [{ kind = "open_url", template = "https://example.com/" }, { kind = "send_keys", keys = "/" }]
+
+[[actions]]
+id = "scroll"
+label = "Scroll"
+triggers = ["scroll {way:up|down}"]
+allow_in_editable = true
+require_payload = false
+steps = [{ kind = "send_keys", keys = "{{way}}" }]
+
+[[actions]]
+id = "note"
+label = "Note"
+triggers = ["note"]
+allow_in_editable = true
+steps = [{ kind = "paste_payload" }]
+"#,
+        )
+        .expect("valid pack");
+        let global: PluginSpec = toml::from_str(
+            r#"
+id = "zz-all"
+label = "All"
+
+[match]
+processes = [""]
+
+[[actions]]
+id = "note"
+label = "Global note"
+triggers = ["note"]
+allow_in_editable = true
+steps = [{ kind = "paste_payload" }]
+
+[[actions]]
+id = "stamp"
+label = "Stamp"
+triggers = ["  ", "stamp"]
+allow_in_editable = true
+require_payload = false
+steps = [{ kind = "send_keys", keys = "F5" }]
+"#,
+        )
+        .expect("valid pack");
+        let reg = PluginRegistry::from_specs(vec![app, global]);
+        let list = reg.commands_for(&vscode_ctx(), "App");
+
+        // "jump {n:number" is malformed and "hop" has no slot for `{{n}}`: neither runs, so
+        // the action is shown by "line". "broken" types after opening a page, which has no
+        // known recipient, so it is not shown at all.
+        assert_eq!(
+            said(&list.here),
+            ["line <number>", "scroll <up|down>", "note <text>"]
+        );
+        assert!(reg.match_command("hop", &vscode_ctx()).is_none());
+        assert!(reg.match_command("broken", &vscode_ctx()).is_none());
+
+        // The global "note" is said the same way; the app's runs, so only that one shows.
+        // A pack whose matcher is only blank entries is for every app.
+        assert_eq!(said(&list.anywhere), ["stamp"]);
+        assert_eq!(
+            reg.match_command("note buy milk", &vscode_ctx()).map(|p| p.action_label),
+            Some("Note".to_string())
+        );
+    }
+
+    #[test]
+    fn the_anywhere_group_leads_with_what_works_in_most_places() {
+        let reg = default_registry();
+        let anywhere = said(&reg.commands_for(&notepad_ctx(false), "Notepad").anywhere);
+        let at = |c: &str| {
+            anywhere
+                .iter()
+                .position(|a| a == c)
+                .unwrap_or_else(|| panic!("{c:?} not in {anywhere:?}"))
+        };
+        // The launcher first, in its own order; then meetings; selection editing last.
+        assert_eq!(anywhere[0], "youtube <text>");
+        assert_eq!(anywhere[1], "google <text>");
+        assert!(at("insert todo <text>") < at("mute teams"));
+        assert!(at("zoom camera") < at("rewrite this"));
+        assert_eq!(anywhere.last().map(String::as_str), Some("explain this"));
+        // So the short list's example is not a command that needs a selection. With the
+        // editor focused the searches do not run and the launcher's first is the snippet,
+        // which is too long to show whole; the example is the next that fits.
+        let vscode = reg.commands_for(&vscode_ctx(), "VS Code").short();
+        assert_eq!(
+            vscode.example.as_ref().map(SpokenCommand::spoken).as_deref(),
+            Some("mute teams")
+        );
+    }
+
+    /// A pack for every app with one action per `(id, triggers, keys)`.
+    fn pack_of(actions: &[(&str, &[&str], &str)]) -> PluginRegistry {
+        let actions: String = actions
+            .iter()
+            .map(|(id, triggers, keys)| {
+                format!(
+                    r#"
+[[actions]]
+id = "{id}"
+label = "{id}"
+triggers = [{}]
+allow_in_editable = true
+require_payload = false
+steps = [{{ kind = "send_keys", keys = "{keys}" }}]
+"#,
+                    triggers.iter().map(|t| format!("\"{t}\"")).collect::<Vec<_>>().join(", ")
+                )
+            })
+            .collect();
+        let spec: PluginSpec =
+            toml::from_str(&format!("id = \"p\"\nlabel = \"P\"\n{actions}")).expect("valid pack");
+        PluginRegistry::from_specs(vec![spec])
+    }
+
+    /// Every row of the list, said to the matcher, runs the action the row names.
+    fn every_row_runs_its_action(reg: &PluginRegistry) -> Vec<String> {
+        let ctx = notepad_ctx(false);
+        let list = reg.commands_for(&ctx, "Notepad");
+        for command in &list.anywhere {
+            let said = sample_utterance(command);
+            assert_eq!(
+                reg.match_command(&said, &ctx).map(|p| p.action_label),
+                Some(command.does.clone()),
+                "{said:?}"
+            );
+        }
+        said(&list.anywhere)
+    }
+
+    #[test]
+    fn a_row_is_never_a_form_that_an_earlier_action_takes() {
+        // "shared" is the second way to say `a`, and the only way to say `b`. Said, it runs
+        // `a`, so `b` has no row; `c` is shown by the form that is its own.
+        let reg = pack_of(&[
+            ("a", &["alpha", "shared"], "F5"),
+            ("b", &["shared"], "F6"),
+            ("c", &["shared", "gamma"], "F7"),
+        ]);
+        assert_eq!(every_row_runs_its_action(&reg), ["alpha", "gamma"]);
+    }
+
+    #[test]
+    fn a_row_is_a_trigger_whose_values_can_be_sent() {
+        // Neither "foo" nor "bar" is a key, so the first trigger matches nothing when said.
+        let reg = pack_of(&[(
+            "choose",
+            &["choose {key:foo|bar}", "choose {key:up|down}"],
+            "{{key}}",
+        )]);
+        assert_eq!(every_row_runs_its_action(&reg), ["choose <up|down>"]);
+        // With no way of saying it that can be sent, the action has no row.
+        let reg = pack_of(&[("choose", &["choose {key:foo|bar}"], "{{key}}")]);
+        assert!(every_row_runs_its_action(&reg).is_empty());
+    }
+
+    #[test]
+    fn a_row_is_never_a_range_that_an_earlier_action_takes() {
+        // "tab 3" to "tab 8" run `first`, whatever `second` reads as. `second` is shown by
+        // the form that is its own.
+        let reg = pack_of(&[
+            ("first", &["tab {n:number:1-8}"], "Ctrl+{{n}}"),
+            ("second", &["tab {n:number:3-8}", "second {n:number:3-8}"], "Alt+{{n}}"),
+            ("third", &["tab {n:number:3-8}"], "Alt+{{n}}"),
+            // Not taken: 9 runs this one.
+            ("fourth", &["tab {n:number:9-9}"], "Alt+{{n}}"),
+        ]);
+        assert_eq!(
+            every_row_runs_its_action(&reg),
+            ["tab <number 1-8>", "second <number 3-8>", "tab <number 9-9>"]
+        );
+    }
+
+    #[test]
+    fn a_trigger_runs_if_its_slots_have_values_that_work_together() {
+        let spec: PluginSpec = toml::from_str(
+            r#"
+id = "p"
+label = "P"
+
+[[actions]]
+id = "choose"
+label = "choose"
+triggers = ["choose {a:foo|up} {b:bar|down}"]
+allow_in_editable = true
+require_payload = false
+steps = [{ kind = "send_keys", keys = "{{a}}" }, { kind = "send_keys", keys = "{{b}}" }]
+"#,
+        )
+        .expect("valid pack");
+        let reg = PluginRegistry::from_specs(vec![spec]);
+        let ctx = notepad_ctx(false);
+        // Neither "foo" nor "bar" is a key, but "up down" is two that are.
+        assert!(reg.match_command("choose up down", &ctx).is_some());
+        // The row offers the words that run it, and no others.
+        assert_eq!(every_row_runs_its_action(&reg), ["choose <up> <down>"]);
+    }
+
+    #[test]
+    fn the_list_is_what_the_matcher_runs_in_the_awkward_cases() {
+        // A choice partly taken: "up" is a key and runs `a`; "foo" and "bar" are not, so the
+        // matcher passes `a` over and runs `b`.
+        let reg = pack_of(&[
+            ("a", &["choose {key:up|foo|bar}"], "{{key}}"),
+            ("b", &["choose {key:foo|bar}"], "F6"),
+        ]);
+        assert_eq!(every_row_runs_its_action(&reg), ["choose <up>", "choose <foo|bar>"]);
+        let ctx = notepad_ctx(false);
+        assert_eq!(reg.match_command("choose bar", &ctx).map(|p| p.action_id), Some("b".into()));
+
+        // A range taken by two earlier ones between them: `c` never runs.
+        let reg = pack_of(&[
+            ("a", &["tab {n:number:1-4}"], "Ctrl+{{n}}"),
+            ("b", &["tab {n:number:5-8}"], "Ctrl+{{n}}"),
+            ("c", &["tab {n:number:3-6}"], "Alt+{{n}}"),
+            // Partly taken: 9 runs `d`, 3 does not, so the row would mislead.
+            ("d", &["tab {n:number:3-9}"], "Alt+{{n}}"),
+        ]);
+        assert_eq!(
+            every_row_runs_its_action(&reg),
+            ["tab <number 1-4>", "tab <number 5-8>"]
+        );
+
+        // The case of a choice is not what is said.
+        let reg = pack_of(&[
+            ("a", &["choose {w:Up|down}"], "F5"),
+            ("b", &["choose {w:up|down}"], "F6"),
+        ]);
+        assert_eq!(every_row_runs_its_action(&reg), ["choose <Up|down>"]);
+
+        // More slots than can be multiplied, let alone tried: no row, and no overflow.
+        let many: String = (0..70).map(|i| format!(" {{s{i}:foo|bar}}")).collect();
+        let reg = pack_of(&[("a", &[&format!("choose{many}")], "{{s0}}")]);
+        assert!(every_row_runs_its_action(&reg).is_empty());
+    }
+
+    #[test]
+    fn a_row_offers_only_values_that_run_it_in_every_combination() {
+        // "choose down right" is `a`'s, word for word, though "down" and "right" each run
+        // `b` beside another word.
+        let reg = pack_of(&[
+            ("a", &["choose down right"], "F5"),
+            ("b", &["choose {x:up|down} {y:left|right}"], "F6"),
+        ]);
+        let rows = every_row_runs_its_action(&reg);
+        assert_eq!(rows, ["choose down right", "choose <up> <left>"]);
+        let ctx = notepad_ctx(false);
+        assert_eq!(
+            reg.match_command("choose down right", &ctx).map(|p| p.action_id),
+            Some("a".into())
+        );
+    }
+
+    #[test]
+    fn words_that_complete_a_longer_trigger_do_not_hide_an_action() {
+        // `a` takes several things that could be said after "note"; "note zebra" is still
+        // `b`, which keeps its row.
+        let spec: PluginSpec = toml::from_str(
+            r#"
+id = "p"
+label = "P"
+
+[[actions]]
+id = "a"
+label = "a"
+triggers = ["note notes", "note milk", "note a b c", "note zq0"]
+allow_in_editable = true
+require_payload = false
+steps = [{ kind = "send_keys", keys = "F6" }]
+
+[[actions]]
+id = "b"
+label = "b"
+triggers = ["note"]
+allow_in_editable = true
+require_payload = true
+steps = [{ kind = "paste_payload" }]
+"#,
+        )
+        .expect("valid pack");
+        let reg = PluginRegistry::from_specs(vec![spec]);
+        let ctx = notepad_ctx(false);
+        assert_eq!(
+            said(&reg.commands_for(&ctx, "Notepad").anywhere),
+            ["note notes", "note <text>"]
+        );
+        assert_eq!(reg.match_command("note zebra", &ctx).map(|p| p.action_id), Some("b".into()));
+    }
+
+    #[test]
+    fn a_range_is_not_shown_whole_if_a_number_inside_it_runs_something_else() {
+        // "tab 3" and "tab 4" run `a`, so `b`'s row would mislead; its ends alone do not
+        // show that. The same goes for a number named as a word.
+        let reg = pack_of(&[
+            ("a", &["tab {n:number:3-4}"], "Ctrl+{{n}}"),
+            ("b", &["tab {n:number:1-8}"], "Alt+{{n}}"),
+        ]);
+        assert_eq!(every_row_runs_its_action(&reg), ["tab <number 3-4>"]);
+        let reg = pack_of(&[
+            ("a", &["tab 5"], "F5"),
+            ("b", &["tab {n:number:1-8}"], "Alt+{{n}}"),
+        ]);
+        assert_eq!(every_row_runs_its_action(&reg), ["tab 5"]);
+        // ...and for numbers given as a choice.
+        let reg = pack_of(&[
+            ("a", &["tab {n:3|4}"], "Ctrl+{{n}}"),
+            ("b", &["tab {n:number:1-8}"], "Alt+{{n}}"),
+        ]);
+        assert_eq!(every_row_runs_its_action(&reg), ["tab <3|4>"]);
+    }
+
+    #[test]
+    fn an_action_that_wants_words_does_not_take_the_bare_trigger() {
+        // "note" alone runs `b`: `a` wants words after it. Both have a row.
+        let spec: PluginSpec = toml::from_str(
+            r#"
+id = "p"
+label = "P"
+
+[[actions]]
+id = "a"
+label = "a"
+triggers = ["note"]
+allow_in_editable = true
+require_payload = true
+steps = [{ kind = "paste_payload" }]
+
+[[actions]]
+id = "b"
+label = "b"
+triggers = ["note"]
+allow_in_editable = true
+require_payload = false
+steps = [{ kind = "send_keys", keys = "F6" }]
+"#,
+        )
+        .expect("valid pack");
+        let reg = PluginRegistry::from_specs(vec![spec]);
+        assert_eq!(every_row_runs_its_action(&reg), ["note <text>", "note"]);
+    }
+
+    #[test]
+    fn a_number_with_a_range_says_the_range() {
+        let reg = pack_of(&[("tab", &["tab {n:number:3-8}"], "Ctrl+{{n}}")]);
+        assert_eq!(every_row_runs_its_action(&reg), ["tab <number 3-8>"]);
+        let ctx = notepad_ctx(false);
+        assert!(reg.match_command("tab 9", &ctx).is_none());
+    }
+
+    #[test]
+    fn a_pack_can_choose_its_place_in_the_list_without_changing_what_runs() {
+        let pack = |id: &str, order: &str, label: &str| -> PluginSpec {
+            toml::from_str(&format!(
+                r#"
+id = "{id}"
+label = "{label}"
+{order}
+
+[[actions]]
+id = "a"
+label = "{label}"
+triggers = ["shared", "{id} only"]
+allow_in_editable = true
+require_payload = false
+steps = [{{ kind = "send_keys", keys = "F5" }}]
+"#
+            ))
+            .expect("valid pack")
+        };
+        // "b" asks to be listed first; "a" and "c" say nothing.
+        let reg = PluginRegistry::from_specs(vec![
+            pack("a", "", "A"),
+            pack("b", "order = 1", "B"),
+            pack("c", "", "C"),
+        ]);
+        let ctx = notepad_ctx(false);
+        let list = reg.commands_for(&ctx, "Notepad");
+        // All three say "shared"; "a" is first in pack order, so it is the one that runs
+        // and the one shown by it. "b" and "c" are shown by the form that is theirs alone,
+        // and "b" leads because it asked to.
+        assert_eq!(said(&list.anywhere), ["b only", "shared", "c only"]);
+        assert_eq!(list.anywhere[1].does, "A");
+        assert_eq!(
+            reg.match_command("shared", &ctx).map(|p| p.plugin_id),
+            Some("a".to_string())
+        );
+
+        // With distinct commands, the order shows: "b" leads, then pack order.
+        let distinct = |id: &str, order: &str| -> PluginSpec {
+            let mut spec = pack(id, order, id);
+            spec.actions[0].triggers.remove(0);
+            spec
+        };
+        let reg = PluginRegistry::from_specs(vec![
+            distinct("a", ""),
+            distinct("b", "order = 1"),
+            distinct("c", "order = 50"),
+        ]);
+        assert_eq!(
+            said(&reg.commands_for(&ctx, "Notepad").anywhere),
+            ["b only", "a only", "c only"]
+        );
+        // Saving a pack that states no order does not write one.
+        let saved = toml::to_string(&distinct("a", "")).expect("serialises");
+        assert!(!saved.contains("order"), "{saved}");
     }
 }

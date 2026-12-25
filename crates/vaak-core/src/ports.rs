@@ -140,6 +140,15 @@ pub trait TextInjector: Send + Sync {
 
 pub trait HudOverlay: Send + Sync {
     fn set_state(&self, state: HudState);
+
+    /// Shows the "what can I say" list beside the pill, or removes it with `None`. It is
+    /// separate from [`HudState`]: the list comes and goes while the pill keeps listening.
+    ///
+    /// Returns whether the list is now on screen. A pill that cannot draw it does nothing and
+    /// says `false`, which is the default, so the caller never treats an unseen list as shown.
+    fn set_command_panel(&self, _panel: Option<crate::command_list::CommandPanel>) -> bool {
+        false
+    }
 }
 
 /// Result of attempting to capture the currently selected text in the active window.

@@ -41,6 +41,7 @@ You do not need to manually download installers for future updates:
 | **Hands-free dictation** | Double-tap **`Right Alt`** | Starts continuous recording; tap `Right Alt` again to stop and paste. |
 | **Structured Prompt** | Hold **`Right Alt + Shift`** | Turns rambling speech into a clean, structured prompt (`STRUCTURED` mode). |
 | **Voice command** | Hold **`Ctrl`**, then hold **`Right Alt`** | Runs a voice action (see section 6). Nothing is typed unless a command matches: with no match, the pill says so and nothing is pasted. |
+| **See what you can say** | Hold **`Ctrl + Right Alt`** and stay quiet | After about half a second, a list of the commands for the app in front appears above the pill (see section 6). Say one, or let go to close it. |
 | **Cancel recording** | Press **`Esc`** | Discards the current recording immediately without pasting. Pausing vaak while listening does the same. |
 | **Quick Jump (in Settings)** | **`Ctrl + K`** | Opens the search palette inside Settings to jump to any page or option. |
 | **Toggle Sidebar (in Settings)** | **`Ctrl + B`** | Collapses or expands the Settings sidebar into a compact icon rail. |
@@ -128,6 +129,28 @@ vaak ships with **8 declarative TOML plugin packs** in `%APPDATA%\vaak\plugins\`
 > **Focus safety:** Single-key shortcuts (like YouTube's `k` or `/`) automatically stand down whenever your cursor is inside a text box (such as a comment or search field), so normal dictation always works safely.
 >
 > On Linux this relies on the desktop's accessibility service (AT-SPI), and only works when vaak can identify the active window and the app publishes accessibility information. Many apps publish it only when accessibility is switched on for the desktop or for that app (Chrome, other Chromium browsers and Electron apps such as VS Code, Slack and Discord usually need this). Where it is missing, vaak cannot tell that you are in a text box and single-key shortcuts still fire.
+
+### Seeing what you can say
+
+Hold the command key (`Ctrl`, then `Right Alt`) and say nothing. After about half a second a short list appears beside the pill, with up to six commands for the app in front and what each one does.
+
+- **To run one,** keep holding, say it, and let go, as with any command.
+- **To close the list,** let go without speaking. Nothing is typed and nothing is added to History.
+- **To see more of them,** say *"more"* and let go. The larger list stays on screen without the key held: this app's commands first, then the ones that work in every app. If there are more commands than fit, its last line says how many are left out, and all of them are in **Settings → Modes → Voice actions**. Hold the command key and say one. The list closes after that command, after 20 seconds, when you press and release the command key without speaking, or when you start a dictation.
+
+How to read a row: plain words are said as written; a grey word in angle brackets is something you supply. `open file <text>` means *"open file"* followed by any words; `go to line <number>` takes a number.
+
+The list only shows commands that would run right now. A pack you have switched off is not listed, and neither is a command that stands down while your cursor is in a text box (see **Focus safety** above). With the cursor in VS Code's editor, for example, the web searches are not listed, because they do not run there.
+
+**The order of the list.** The commands that work in every app are listed with the launcher first (web searches, media keys, snippets), then meetings, then the selection-editing commands, which only do something with text selected. To move a pack of your own, add `order = <number>` near the top of its file, above `[match]`: lower numbers come first, and a pack with no `order` counts as 50 (the launcher is 10, meetings 20, selection editing 90). The order changes only what the list shows first. It never changes which command your words run.
+
+*"more"* is a command only while the list is showing. At any other time it is an ordinary word.
+
+If the list does not appear, it is one of these:
+
+- **vaak heard something in that first half second.** A noisy room is enough. The daemon log has a line starting `[LIST]` for each hold of the command key that you let go of, with the level it heard. A hold you cancel with `Esc` writes no such line.
+- **Nothing can be said in that window.** With every pack switched off, or none that applies there, there is no list to show.
+- **You use the older pill.** The list is drawn by the default (Rune) pill only. With `backend = "gdi"` under `[hud]` in `config.toml` (Windows), it never appears.
 
 ### Global Launcher, Media & Snippets (`zz-global.toml`)
 - `"youtube <query>"` / `"search youtube <query>"`: Opens YouTube search in your browser.

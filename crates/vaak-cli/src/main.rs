@@ -950,6 +950,9 @@ async fn run_daemon(
     let mut hold_seq: u64 = 0;
     let mut sidecars_sleeping = false;
     let mut rec_started = Instant::now();
+    // Whether the recording under way began with the start sound. The setting can change
+    // while the key is held, and the sound is already in the recording by then.
+    let mut rec_had_cue = false;
     let mut last_activity = Instant::now();
     let mut idle_tick = tokio::time::interval(Duration::from_secs(60));
 
@@ -1810,6 +1813,7 @@ async fn run_daemon(
                         rec_started = Instant::now();
                         is_recording = true;
                         cue_at.store(heard_from.elapsed().as_millis() as u64, Ordering::Relaxed);
+                        rec_had_cue = cfg.general.sounds;
                         if cfg.general.sounds {
                             sys::play_sound(sys::SoundCue::Start);
                         }
@@ -1917,7 +1921,7 @@ async fn run_daemon(
                         // That only applies when the start sound plays: without it, any
                         // sound in the recording is the speaker.
                         let nothing_said = trimmed.len() < (TARGET_SAMPLE_RATE as usize / 6)
-                            || (cfg.general.sounds
+                            || (rec_had_cue
                                 && vaak_core::wav::active_ms(&raw_pcm, TARGET_SAMPLE_RATE, 0.002)
                                     < vaak_core::command_list::SilentHold::SPOKEN_MS);
                         if list_was_up && nothing_said {

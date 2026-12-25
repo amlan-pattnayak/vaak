@@ -2515,11 +2515,36 @@ fn get_plugins() -> Result<Vec<PluginSpec>, String> {
 /// The packs with, for each action, the way to say it that runs and what is left out; and
 /// the files in the packs folder that could not be read as packs.
 #[tauri::command]
-fn get_pack_report() -> Result<vaak_core::plugins::PacksReport, String> {
+fn get_pack_report() -> Result<PackReportNow, String> {
     let root = config_root();
     ensure_default_plugins(&root);
-    let reg = PluginRegistry::load_dir(&root.join("plugins")).map_err(|e| e.to_string())?;
-    Ok(reg.report())
+    let dir = root.join("plugins");
+    // Before the read, so a file saved during it shows as a change next time.
+    let revision = vaak_core::plugins::packs_fingerprint(&dir)
+        .into_iter()
+        .map(|(name, size, modified)| {
+            let at = modified
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(0, |d| d.as_nanos());
+            format!("{name}:{size}:{at}")
+        })
+        .collect::<Vec<_>>()
+        .join("|");
+    let reg = PluginRegistry::load_dir(&dir).map_err(|e| e.to_string())?;
+    Ok(PackReportNow {
+        report: reg.report(),
+        revision,
+    })
+}
+
+/// The pack report, with a mark of the files it was read from. The report says how each
+/// action is said and what is left out, not what its steps are; `revision` changes whenever a
+/// pack file is saved, so the page knows to try its words again after an edit to a step.
+#[derive(serde::Serialize)]
+struct PackReportNow {
+    #[serde(flatten)]
+    report: vaak_core::plugins::PacksReport,
+    revision: String,
 }
 
 /// What `words` would do in the described window on each key. A dry run: the packs are read

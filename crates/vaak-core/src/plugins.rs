@@ -548,7 +548,9 @@ impl PluginRegistry {
                     continue;
                 }
             };
-            if path.extension().and_then(|e| e.to_str()) != Some("toml") {
+            // Only regular files are opened. A pipe or a device named `x.toml` would hold the
+            // reader until something wrote to it, and this is read at a key press.
+            if path.extension().and_then(|e| e.to_str()) != Some("toml") || !path.is_file() {
                 continue;
             }
             match load_plugin_file(&path) {
@@ -636,7 +638,7 @@ impl PluginRegistry {
                         };
                         let mut said: Vec<String> = Vec::new();
                         for parts in &ways {
-                            let form = spoken_command(action, parts).spoken();
+                            let form = spoken_command(action, &sendable_form(action, parts)).spoken();
                             if !said.contains(&form) {
                                 said.push(form);
                             }
@@ -807,14 +809,14 @@ impl PluginRegistry {
             .flat_map(|spec| &spec.actions)
             .find(|a| a.id == plan.action_id)
             .is_some_and(|a| a.safety == ActionSafety::Mutating);
-        let mut steps: Vec<String> = plan
+        // Enter is sent only where a step asks for it, and only when the action submits
+        // (the executors skip the step otherwise), so the same holds for what is shown.
+        let steps: Vec<String> = plan
             .steps
             .iter()
+            .filter(|step| plan.effective_auto_submit || !matches!(step, ActionStep::PressEnter))
             .map(|step| step_in_words(step, &plan.payload))
             .collect();
-        if plan.effective_auto_submit {
-            steps.push("Press Enter to send it".to_string());
-        }
         TryPlan {
             pack_id: plan.plugin_id,
             pack_label: plan.plugin_label,
@@ -1616,6 +1618,86 @@ fn runnable_triggers(action: &PluginAction) -> Vec<Vec<TriggerPart>> {
         .filter(|t| !t.trim().is_empty())
         .filter_map(|t| parse_trigger(t).ok())
         .filter(|parts| !parts.is_empty() && trigger_can_run(action, parts))
+        .collect()
+}
+
+/// A trigger with each choice cut down to the words that can be sent: `pick {key:up|foo}`
+/// with `send_keys = "{{key}}"` is said as `pick <up>`, since "foo" is not a key and "pick
+/// foo" runs nothing. A choice is tried word by word beside values of the other slots that
+/// work. A trigger with nothing to cut, or too many combinations to try, is returned as it is.
+fn sendable_form(action: &PluginAction, parts: &[TriggerPart]) -> Vec<TriggerPart> {
+    let slots: Vec<&Slot> = parts
+        .iter()
+        .filter_map(|p| match p {
+            TriggerPart::Slot(slot) => Some(slot),
+            TriggerPart::Word(_) => None,
+        })
+        .collect();
+    let values: Vec<Vec<String>> = slots
+        .iter()
+        .map(|slot| match &slot.kind {
+            SlotKind::Number { min, .. } => vec![min.to_string()],
+            SlotKind::Choice(options) => options.clone(),
+        })
+        .collect();
+    let combinations = values
+        .iter()
+        .try_fold(1usize, |n, v| n.checked_mul(v.len()))
+        .unwrap_or(usize::MAX);
+    if slots.is_empty() || combinations == 0 || combinations > PluginRegistry::MOST_TRIED {
+        return parts.to_vec();
+    }
+    let sends = |chosen: &[String]| {
+        let filled: Vec<(String, String)> = slots
+            .iter()
+            .zip(chosen)
+            .map(|(slot, value)| (slot.name.clone(), value.clone()))
+            .collect();
+        resolve_slots(&action.steps, &filled).is_some()
+    };
+    let base = (0..combinations)
+        .map(|mut n| {
+            values
+                .iter()
+                .map(|options| {
+                    let value = options[n % options.len()].clone();
+                    n /= options.len();
+                    value
+                })
+                .collect::<Vec<String>>()
+        })
+        .find(|chosen| sends(chosen));
+    let Some(base) = base else {
+        return parts.to_vec();
+    };
+    let mut at = 0;
+    parts
+        .iter()
+        .map(|p| match p {
+            TriggerPart::Word(w) => TriggerPart::Word(w.clone()),
+            TriggerPart::Slot(slot) => {
+                let i = at;
+                at += 1;
+                let kind = match &slot.kind {
+                    SlotKind::Choice(options) => SlotKind::Choice(
+                        options
+                            .iter()
+                            .filter(|option| {
+                                let mut chosen = base.clone();
+                                chosen[i] = (*option).clone();
+                                sends(&chosen)
+                            })
+                            .cloned()
+                            .collect(),
+                    ),
+                    number => number.clone(),
+                };
+                TriggerPart::Slot(Slot {
+                    name: slot.name.clone(),
+                    kind,
+                })
+            }
+        })
         .collect()
 }
 
@@ -4560,6 +4642,79 @@ allow_in_editable = true
 require_payload = false
 steps = [{ kind = "open_url", template = "https://example.com/" }, { kind = "send_keys", keys = "/" }]
 "#;
+
+    #[test]
+    fn settings_shows_only_the_values_that_can_be_sent_and_enter_only_where_it_is() {
+        let spec: PluginSpec = toml::from_str(
+            r#"
+id = "p"
+label = "P"
+
+[[actions]]
+id = "choose"
+label = "Choose"
+triggers = ["choose {key:up|down}", "pick {key:up|foo}"]
+allow_in_editable = true
+require_payload = false
+steps = [{ kind = "send_keys", keys = "{{key}}" }]
+
+[[actions]]
+id = "find"
+label = "Find"
+triggers = ["find"]
+safety = "read_only"
+allow_in_editable = true
+auto_submit = true
+steps = [{ kind = "paste_payload" }, { kind = "press_enter" }]
+
+[[actions]]
+id = "draft"
+label = "Draft"
+triggers = ["draft"]
+allow_in_editable = true
+auto_submit = false
+steps = [{ kind = "paste_payload" }, { kind = "press_enter" }]
+"#,
+        )
+        .expect("valid pack");
+        let reg = PluginRegistry::from_specs(vec![spec]);
+
+        // "pick foo" runs nothing, so it is not offered as a way to say it.
+        let report = reg.report();
+        let choose = &report.packs[0].actions[0];
+        assert_eq!(choose.say.as_deref(), Some("choose <up|down>"));
+        assert_eq!(choose.also, ["pick <up>"]);
+
+        // Enter is listed once where the action sends it, and not at all where it does not.
+        let window = TryWindow {
+            process: "notepad.exe".to_string(),
+            title: String::new(),
+            text_field: false,
+            terminal: false,
+        };
+        let steps = |words: &str| {
+            reg.try_words(words, &window)
+                .command_key
+                .plan
+                .expect("runs")
+                .steps
+        };
+        let sent = steps("find rust");
+        assert_eq!(sent.iter().filter(|s| s.contains("Enter")).count(), 1, "{sent:?}");
+        let kept = steps("draft rust");
+        assert_eq!(kept.iter().filter(|s| s.contains("Enter")).count(), 0, "{kept:?}");
+    }
+
+    #[test]
+    fn a_pack_folder_entry_that_is_not_a_file_is_not_opened() {
+        let dir = TestDir::new("pack_not_a_file");
+        fs::write(dir.path().join("real.toml"), FAULTY_TOML).expect("write pack");
+        // A directory named like a pack: reading it as a file would fail (a pipe would hang).
+        fs::create_dir(dir.path().join("folder.toml")).expect("make dir");
+        let reg = PluginRegistry::load_dir(dir.path()).expect("loads");
+        assert_eq!(reg.report().packs.len(), 1);
+        assert!(reg.report().unread_files.is_empty());
+    }
 
     #[test]
     fn problems_say_which_file_action_and_trigger() {

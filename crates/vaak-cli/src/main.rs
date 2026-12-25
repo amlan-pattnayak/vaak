@@ -812,13 +812,15 @@ async fn run_daemon(
     let mut cfg = VaakConfig::load(&root.join("config.toml"))?;
     let mut dict = DictionaryConfig::load(&root.join("dictionary.toml")).unwrap_or_default();
     let mut modes = load_modes(&root.join("modes"))?;
+    // What the packs folder looked like when it was last read, to notice a pack saved by hand.
+    // Taken before the read, here and wherever the packs are read again: a file saved while
+    // they are being read then differs from this at the next key press, and is read then.
+    let mut packs_seen = vaak_core::plugins::packs_fingerprint(&root.join("plugins"));
     let mut plugins = PluginRegistry::load_dir(&root.join("plugins")).unwrap_or_default();
     // A broken pack file is skipped (the others still load); say which one.
     for e in plugins.load_errors() {
         println!("[Plugin] skipped: {e}");
     }
-    // What the packs folder looked like when it was last read, to notice a pack saved by hand.
-    let mut packs_seen = vaak_core::plugins::packs_fingerprint(&root.join("plugins"));
 
     hud.set_state(HudState::WarmingGpu);
 
@@ -1119,12 +1121,13 @@ async fn run_daemon(
                                 cfg = new_cfg;
                                 dict = new_dict;
                                 modes = new_modes;
+                                let packs_now = vaak_core::plugins::packs_fingerprint(&root.join("plugins"));
                                 if let Ok(new_plugins) = PluginRegistry::load_dir(&root.join("plugins")) {
                                     for e in new_plugins.load_errors() {
                                         println!("[Plugin] skipped: {e}");
                                     }
                                     plugins = new_plugins;
-                                    packs_seen = vaak_core::plugins::packs_fingerprint(&root.join("plugins"));
+                                    packs_seen = packs_now;
                                 }
                                 // Keep local STT sidecar lifecycle aligned with live Settings changes.
                                 if matches!(cfg.resolve_stt(), ResolvedStt::External { .. }) {
@@ -1720,9 +1723,11 @@ async fn run_daemon(
                         // listing; the packs are read again only when a file has changed.
                         let packs_now = vaak_core::plugins::packs_fingerprint(&root.join("plugins"));
                         if packs_now != packs_seen {
-                            packs_seen = packs_now;
                             match PluginRegistry::load_dir(&root.join("plugins")) {
                                 Ok(new_plugins) => {
+                                    // Only a read that worked counts as seen; one that failed
+                                    // is tried again at the next key press.
+                                    packs_seen = packs_now;
                                     println!("[Plugin] packs changed on disk; read again.");
                                     for e in new_plugins.load_errors() {
                                         println!("[Plugin] skipped: {e}");

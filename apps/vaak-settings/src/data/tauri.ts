@@ -149,6 +149,8 @@ type RawPackReport = {
     }[];
   }[];
   unread_files: { file: string; why: string }[];
+  /** Changes whenever a pack file is saved, even when nothing above does (an edit to a step). */
+  revision: string;
 };
 
 export function createTauriBridge(): Bridge {

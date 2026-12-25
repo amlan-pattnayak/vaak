@@ -233,14 +233,18 @@ that were turned down are in `../../../docs/05-ui-stack-and-design-research.md` 
   2026-12-24):
   - **vaak says how an action is said**, not the page: the first way that runs, then the others after "also:". A way
     of saying it that is left out is never offered as the way to say it.
+  - **The page is there whenever the folder has a file**, even if none of them is a pack: the reasons are the
+    point.
   - **A mistake shows where it is.** The pack's row carries a count ("2 mistakes"); opened, the reason sits under the
     action it is about, with the file's name at the foot. An action that cannot run at all has no way to say it and
     is tagged "Does not run". A file that is not a pack is a row of its own, tagged "Not a pack yet", with the
     parser's reason. The Modes overview row adds the count after "N of M on".
   - **Mistakes are ink** with the TriangleAlert icon, like every other problem (§3). The prototype drew them in
     amber; amber means cloud, so the page does not.
-  - **Try a command** comes first on the page: a field for the words, the app in front, and whether the cursor is in
-    a text field. The app is chosen, never detected, because Settings is the window in front while you try. The
+  - **Try a command** comes first on the page: a field for the words, the app in front, whether the cursor is in
+    a text field, and whether the app is a terminal (asked apart from the app, since a pack may be made for a
+    terminal). An answer to what was asked a moment ago is dimmed until the new one arrives, so a green check never
+    stands beside words it was not given for. The app is chosen, never detected, because Settings is the window in front while you try. The
     answer has one column for each key, and a fixed height so the packs below do not move. A command that would run
     shows a green check (a check that passed, §3) and its steps in order; otherwise "Runs nothing" and why.
   - **Steps scroll inside the answer** when a command has more than fit, so the last step is never cut off unseen.

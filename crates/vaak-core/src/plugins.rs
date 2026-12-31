@@ -1076,7 +1076,7 @@ impl PluginRegistry {
                 TriggerPart::Word(_) => None,
             })
             .collect();
-        let slot_probes = probes.numbers_for(&plugin.id, &action.id, parts);
+        let slot_probes = probes.numbers_for(&plugin.id, &action.id, action.require_payload, parts);
         let options: Vec<Vec<String>> = slots
             .iter()
             .enumerate()
@@ -2041,33 +2041,45 @@ fn trigger_can_run(action: &PluginAction, parts: &[TriggerPart]) -> bool {
 }
 
 
+struct ProbeTrigger {
+    plugin_id: String,
+    action_id: String,
+    require_payload: bool,
+    parts: Vec<TriggerPart>,
+}
+
 /// What the list says to the matcher in the places a trigger leaves open, worked out from
 /// every trigger that could match in the window.
 struct ListProbes {
     /// Words to follow a trigger that takes some: a word that is in no trigger.
     payload: String,
-    /// Every parsed trigger that could match in this window, with its owning `(plugin_id,
-    /// action_id)`, used to find numbers named by triggers of other actions that can compete
-    /// with the one being checked.
-    triggers: Vec<(String, String, Vec<TriggerPart>)>,
+    /// Every parsed trigger that could match in this window, with its owning action and
+    /// payload requirement, used to find numbers named by triggers of other actions that can
+    /// compete with the one being checked.
+    triggers: Vec<ProbeTrigger>,
 }
 
 impl ListProbes {
     fn of(eligible: &[(&PluginSpec, &PluginAction)]) -> Self {
         let mut words: Vec<String> = Vec::new();
-        let triggers: Vec<(String, String, Vec<TriggerPart>)> = eligible
+        let triggers: Vec<ProbeTrigger> = eligible
             .iter()
             .flat_map(|(plugin, action)| {
                 action.triggers.iter().filter_map(move |t| {
                     parse_trigger(t)
                         .ok()
                         .filter(|parts| !parts.is_empty())
-                        .map(|parts| (plugin.id.clone(), action.id.clone(), parts))
+                        .map(|parts| ProbeTrigger {
+                            plugin_id: plugin.id.clone(),
+                            action_id: action.id.clone(),
+                            require_payload: action.require_payload,
+                            parts,
+                        })
                 })
             })
             .collect();
-        for (_, _, parts) in &triggers {
-            for part in parts {
+        for trigger in &triggers {
+            for part in &trigger.parts {
                 match part {
                     TriggerPart::Word(w) => words.push(w.to_lowercase()),
                     TriggerPart::Slot(slot) => {
@@ -2091,6 +2103,7 @@ impl ListProbes {
         &self,
         plugin_id: &str,
         action_id: &str,
+        require_payload: bool,
         parts: &[TriggerPart],
     ) -> Vec<Vec<(u64, String)>> {
         let slot_count = parts
@@ -2098,13 +2111,18 @@ impl ListProbes {
             .filter(|p| matches!(p, TriggerPart::Slot(_)))
             .count();
         let mut per_slot: Vec<Vec<(u64, String)>> = vec![Vec::new(); slot_count];
-        for (other_plugin, other_action, other) in &self.triggers {
+        for other in &self.triggers {
             // Another trigger on the same action still runs this action, so it cannot shadow
             // `parts` and must not inflate its probe combinations.
-            if other_plugin == plugin_id && other_action == action_id {
+            if other.plugin_id == plugin_id && other.action_id == action_id {
                 continue;
             }
-            if let Some(found) = competing_number_probes(parts, other) {
+            if let Some(found) = competing_number_probes(
+                parts,
+                require_payload,
+                &other.parts,
+                other.require_payload,
+            ) {
                 for (slot_idx, probe) in found {
                     per_slot[slot_idx].push(probe);
                 }
@@ -2157,7 +2175,9 @@ fn single_word_number(word: &str) -> Option<u64> {
 /// payload word `row_that_runs` appends.
 fn competing_number_probes(
     parts: &[TriggerPart],
+    require_payload: bool,
     other: &[TriggerPart],
+    other_require_payload: bool,
 ) -> Option<Vec<(usize, (u64, String))>> {
     let mut pi = 0;
     let mut oi = 0;
@@ -2271,7 +2291,17 @@ fn competing_number_probes(
         }
     }
 
-    (oi == other.len() && (pi == parts.len() || other.len() >= parts.len())).then_some(found)
+    if oi != other.len() {
+        return None;
+    }
+    // When `other` uses up all of `parts`, trailing words exist for its payload only if the
+    // listed action itself takes a payload.
+    if pi == parts.len() {
+        return (!other_require_payload || require_payload).then_some(found);
+    }
+    // `other` ended inside `parts`, so `parts[pi..]` supplies trailing words; `other` can
+    // only outrank `parts` when it has at least as many parts (`trigger_rank`).
+    (other.len() >= parts.len()).then_some(found)
 }
 
 /// Where a trigger stands among the matcher's candidates: longest first (most words, then
@@ -5005,6 +5035,68 @@ steps = [{ kind = "paste_template", template = "{{n}}:{{m}}" }]
             every_row_runs_its_action(&reg),
             ["color <number 0-255> <number 0-255> <number 0-255>"]
         );
+
+        // A competing trigger that requires a payload cannot match a complete utterance of a
+        // payload-free action, so its choices must not inflate the ranged row past `MOST_TRIED`.
+        let spec: PluginSpec = toml::from_str(
+            r#"
+id = "p"
+label = "P"
+
+[[actions]]
+id = "color"
+label = "Color"
+triggers = ["color {r:number:0-9} {g:number:0-9} {b:number:0-9}"]
+allow_in_editable = true
+require_payload = false
+steps = [{ kind = "send_keys", keys = "F5" }]
+
+[[actions]]
+id = "named"
+label = "Named"
+triggers = ["color {r:one|two|three|four|five} {g:one|two|three|four|five} {b:one|two|three|four|five}"]
+allow_in_editable = true
+require_payload = true
+steps = [{ kind = "send_keys", keys = "F5" }]
+"#,
+        )
+        .expect("valid pack");
+        let reg = PluginRegistry::from_specs(vec![spec]);
+        assert_eq!(
+            every_row_runs_its_action(&reg),
+            [
+                "color <number 0-9> <number 0-9> <number 0-9>",
+                "color <one|two|three|four|five> <one|two|three|four|five> <one|two|three|four|five> <text>",
+            ]
+        );
+
+        // When the ranged action also takes a payload, a payload-requiring competitor still
+        // shadows the overlap.
+        let spec: PluginSpec = toml::from_str(
+            r#"
+id = "p"
+label = "P"
+
+[[actions]]
+id = "a"
+label = "a"
+triggers = ["tab {n:five|six}"]
+allow_in_editable = true
+require_payload = true
+steps = [{ kind = "paste_payload" }]
+
+[[actions]]
+id = "b"
+label = "b"
+triggers = ["tab {n:number:1-8}"]
+allow_in_editable = true
+require_payload = true
+steps = [{ kind = "paste_payload" }]
+"#,
+        )
+        .expect("valid pack");
+        let reg = PluginRegistry::from_specs(vec![spec]);
+        assert_eq!(every_row_runs_its_action(&reg), ["tab <five|six> <text>"]);
     }
 
     #[test]

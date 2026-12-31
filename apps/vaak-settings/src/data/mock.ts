@@ -323,6 +323,50 @@ function packReport(problems: boolean): PackReport {
   return { packs, unread: [{ file: "notes.toml", why: "TOML parse error at line 2, column 9: invalid string, expected `\"`, `'`" }] };
 }
 
+const MOCK_HALLUCINATIONS = new Set([
+  "thank you.",
+  "thank you",
+  "thanks for watching.",
+  "thanks for watching!",
+  "subtitles by",
+  "you",
+]);
+
+function normalizePhoneticKey(s: string): string {
+  return s.trim().toLowerCase().replace(/[\s-]+/g, " ");
+}
+
+/** Browser preview equivalent of `vaak_core::tier0::run_tier0` (hallucinations, fillers, single-pass dictionary). */
+function mockTier0(raw: string, corrections: { heard: string; written: string }[]): string {
+  const trimmed = raw.trim();
+  if (!trimmed || MOCK_HALLUCINATIONS.has(trimmed.toLowerCase())) return "";
+  let cleaned = trimmed.replace(/\b(um+|uh+|er+|hmm+)\b[,\s]*/gi, " ");
+
+  const lookup = new Map<string, string>();
+  const keys: string[] = [];
+  for (const { heard, written } of corrections) {
+    const norm = normalizePhoneticKey(heard);
+    if (!norm) continue;
+    if (!lookup.has(norm)) keys.push(norm);
+    lookup.set(norm, written);
+  }
+  if (keys.length) {
+    keys.sort((a, b) => b.length - a.length || a.localeCompare(b));
+    const fragments = keys.map((norm) => {
+      const body = norm
+        .split(" ")
+        .map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+        .join("[\\s-]+");
+      const prefix = /^[\p{L}\p{N}]/u.test(norm) ? "\\b" : "";
+      const suffix = /[\p{L}\p{N}]$/u.test(norm) ? "\\b" : "";
+      return `${prefix}${body}${suffix}`;
+    });
+    const combined = new RegExp(`(?:${fragments.join("|")})`, "giu");
+    cleaned = cleaned.replace(combined, (matched) => lookup.get(normalizePhoneticKey(matched)) ?? matched);
+  }
+  return cleaned.trim().replace(/\s{2,}/g, " ");
+}
+
 /** A stand-in for vaak's dry run, enough to look at the page: applies Tier 0 fillers/dictionary, then matches. */
 function tryInMock(
   report: PackReport,
@@ -330,13 +374,7 @@ function tryInMock(
   window: TryWindow,
   corrections: { heard: string; written: string }[],
 ): TryOutcome {
-  let cleaned = words.trim().replace(/\b(um+|uh+|er+|hmm+)\b[,\s]*/gi, " ");
-  const sorted = [...corrections].sort((a, b) => b.heard.length - a.heard.length);
-  for (const { heard, written } of sorted) {
-    const escaped = heard.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/[\s-]+/g, "[\\s-]+");
-    if (escaped) cleaned = cleaned.replace(new RegExp(`\\b${escaped}\\b`, "gi"), written);
-  }
-  cleaned = cleaned.replace(/\s{2,}/g, " ").trim();
+  const cleaned = mockTier0(words, corrections);
   const none = (why: string): TryOutcome => ({
     matchedWords: cleaned,
     commandKey: { plan: null, whyNot: [why] },

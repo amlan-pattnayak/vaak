@@ -2564,7 +2564,18 @@ fn try_voice_command_in(
     let cfg = load_cfg(root)?;
     ensure_default_plugins(root);
     let reg = PluginRegistry::load_dir(&root.join("plugins")).map_err(|e| e.to_string())?;
-    let dict = DictionaryConfig::load(&root.join("dictionary.toml")).unwrap_or_default();
+    let dict_path = root.join("dictionary.toml");
+    let dict = match DictionaryConfig::load(&dict_path) {
+        Ok(d) => d,
+        Err(e)
+            if e.root_cause()
+                .downcast_ref::<std::io::Error>()
+                .is_some_and(|io| io.kind() == std::io::ErrorKind::NotFound) =>
+        {
+            DictionaryConfig::default()
+        }
+        Err(e) => return Err(e.to_string()),
+    };
     let modes = load_modes(&root.join("modes")).unwrap_or_default();
     Ok(reg.try_words_with_tier0(words, window, &cfg, &dict, &modes))
 }
@@ -2768,6 +2779,14 @@ mod tests {
             corrected.command_key.plan.as_ref().map(|p| p.action_label.as_str()),
             Some("Play / Pause")
         );
+
+        // A missing dictionary falls back to an empty one, while invalid TOML surfaces an error.
+        std::fs::remove_file(dir.join("dictionary.toml")).unwrap();
+        let no_dict = try_voice_command_in(&dir, "um pause video", &youtube).unwrap();
+        assert_eq!(no_dict.matched_words, "pause video");
+
+        std::fs::write(dir.join("dictionary.toml"), "[phonetic_map\nnot valid toml").unwrap();
+        assert!(try_voice_command_in(&dir, "paws video", &youtube).is_err());
 
         let _ = std::fs::remove_dir_all(&dir);
     }

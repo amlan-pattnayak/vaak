@@ -1076,19 +1076,22 @@ impl PluginRegistry {
                 TriggerPart::Word(_) => None,
             })
             .collect();
+        let slot_probes = probes.numbers_for(&plugin.id, &action.id, action.require_payload, parts);
         let options: Vec<Vec<String>> = slots
             .iter()
-            .map(|slot| match &slot.kind {
+            .enumerate()
+            .map(|(i, slot)| match &slot.kind {
                 SlotKind::Number { min, max } => {
                     // No upper limit: there is no far end to try. Inside the range, another
-                    // trigger can only take over at a number it names, so those are tried
-                    // too: `tab <number 1-8>` is not all this action's if `tab 3` is not.
+                    // trigger can only take over at a number a competing trigger names, so
+                    // those are tried too (in the form that trigger spells them): `tab
+                    // <number 1-8>` is not all this action's if `tab 3` or `tab five` is not.
                     let top = if *max == u64::MAX { *min } else { *max };
-                    let mut tried = vec![*min, top];
-                    tried.extend(probes.numbers.iter().copied().filter(|n| (*min..=*max).contains(n)));
-                    tried.sort_unstable();
+                    let mut tried = vec![(*min, min.to_string()), (top, top.to_string())];
+                    tried.extend(slot_probes[i].iter().cloned());
+                    tried.sort();
                     tried.dedup();
-                    tried.iter().map(u64::to_string).collect()
+                    tried.into_iter().map(|(_, spoken)| spoken).collect()
                 }
                 SlotKind::Choice(words) => words.clone(),
             })
@@ -2038,53 +2041,267 @@ fn trigger_can_run(action: &PluginAction, parts: &[TriggerPart]) -> bool {
 }
 
 
+struct ProbeTrigger {
+    plugin_id: String,
+    action_id: String,
+    require_payload: bool,
+    parts: Vec<TriggerPart>,
+}
+
 /// What the list says to the matcher in the places a trigger leaves open, worked out from
 /// every trigger that could match in the window.
 struct ListProbes {
     /// Words to follow a trigger that takes some: a word that is in no trigger.
     payload: String,
-    /// The numbers the triggers name, as the ends of a range or as a word ("tab 3"). Which
-    /// action a number runs can only change at one of these.
-    numbers: Vec<u64>,
+    /// Every parsed trigger that could match in this window, with its owning action and
+    /// payload requirement, used to find numbers named by triggers of other actions that can
+    /// compete with the one being checked.
+    triggers: Vec<ProbeTrigger>,
 }
 
 impl ListProbes {
     fn of(eligible: &[(&PluginSpec, &PluginAction)]) -> Self {
         let mut words: Vec<String> = Vec::new();
-        let mut numbers: Vec<u64> = Vec::new();
-        let triggers = eligible
+        let triggers: Vec<ProbeTrigger> = eligible
             .iter()
-            .flat_map(|(_, action)| &action.triggers)
-            .filter_map(|t| parse_trigger(t).ok());
-        for part in triggers.flatten() {
-            match part {
-                TriggerPart::Word(w) => {
-                    numbers.extend(w.parse::<u64>().ok());
-                    words.push(w.to_lowercase());
-                }
-                TriggerPart::Slot(slot) => match slot.kind {
-                    SlotKind::Number { min, max } => {
-                        numbers.push(min);
-                        if max != u64::MAX {
-                            numbers.push(max);
+            .flat_map(|(plugin, action)| {
+                action.triggers.iter().filter_map(move |t| {
+                    parse_trigger(t)
+                        .ok()
+                        .filter(|parts| !parts.is_empty())
+                        .map(|parts| ProbeTrigger {
+                            plugin_id: plugin.id.clone(),
+                            action_id: action.id.clone(),
+                            require_payload: action.require_payload,
+                            parts,
+                        })
+                })
+            })
+            .collect();
+        for trigger in &triggers {
+            for part in &trigger.parts {
+                match part {
+                    TriggerPart::Word(w) => words.push(w.to_lowercase()),
+                    TriggerPart::Slot(slot) => {
+                        if let SlotKind::Choice(options) = &slot.kind {
+                            words.extend(options.iter().map(|o| o.to_lowercase()));
                         }
                     }
-                    SlotKind::Choice(options) => {
-                        // A choice may be of numbers: `{n:3|4}`.
-                        numbers.extend(options.iter().filter_map(|o| o.parse::<u64>().ok()));
-                        words.extend(options.iter().map(|o| o.to_lowercase()));
-                    }
-                },
+                }
             }
         }
-        numbers.sort_unstable();
-        numbers.dedup();
         let payload = (0u32..)
             .map(|i| format!("zq{i}"))
             .find(|w| !words.contains(w))
             .unwrap_or_default();
-        Self { payload, numbers }
+        Self { payload, triggers }
     }
+
+    /// For each slot of `parts`, the numeric probes `(value, spoken)` named by eligible
+    /// triggers of other actions that can compete with `parts`.
+    fn numbers_for(
+        &self,
+        plugin_id: &str,
+        action_id: &str,
+        require_payload: bool,
+        parts: &[TriggerPart],
+    ) -> Vec<Vec<(u64, String)>> {
+        let slot_count = parts
+            .iter()
+            .filter(|p| matches!(p, TriggerPart::Slot(_)))
+            .count();
+        let mut per_slot: Vec<Vec<(u64, String)>> = vec![Vec::new(); slot_count];
+        for other in &self.triggers {
+            // Another trigger on the same action still runs this action, so it cannot shadow
+            // `parts` and must not inflate its probe combinations.
+            if other.plugin_id == plugin_id && other.action_id == action_id {
+                continue;
+            }
+            if let Some(found) = competing_number_probes(
+                parts,
+                require_payload,
+                &other.parts,
+                other.require_payload,
+            ) {
+                for (slot_idx, probe) in found {
+                    per_slot[slot_idx].push(probe);
+                }
+            }
+        }
+        per_slot
+    }
+}
+
+/// Parses a non-empty ASCII-digit token as `u64`, matching [`spoken_number`] (which rejects
+/// signed forms such as `"+5"`).
+fn ascii_digits_u64(word: &str) -> Option<u64> {
+    (!word.is_empty() && word.bytes().all(|b| b.is_ascii_digit()))
+        .then(|| word.parse::<u64>().ok())
+        .flatten()
+}
+
+/// Reads a whole number from a run of literal trigger words at the start of `parts`: either
+/// digits (`"25"`) or English words (`"five"`, `"twenty five"`), as the matcher does. Returns
+/// `(value, words_used, spoken_text)`.
+fn leading_literal_number(parts: &[TriggerPart]) -> Option<(u64, usize, String)> {
+    let TriggerPart::Word(first) = parts.first()? else {
+        return None;
+    };
+    if let Some(v) = ascii_digits_u64(first) {
+        return Some((v, 1, first.clone()));
+    }
+    let run: Vec<&str> = parts
+        .iter()
+        .map_while(|p| match p {
+            TriggerPart::Word(w) => Some(w.as_str()),
+            TriggerPart::Slot(_) => None,
+        })
+        .collect();
+    let (v, used) = number_from_words(run.iter().copied())?;
+    Some((v, used, run[..used].join(" ")))
+}
+
+fn single_word_number(word: &str) -> Option<u64> {
+    ascii_digits_u64(word)
+        .or_else(|| number_from_words(std::iter::once(word)).map(|(v, _)| v))
+}
+
+/// If `other` can match an utterance generated from `parts`, returns the numeric probes
+/// `(slot_index, (value, spoken))` that `other` contributes to `parts`'s number slots.
+///
+/// `other` must use up all of its parts. It may end inside `parts`, where it matches the
+/// start of the utterance and takes the remaining words, so it competes only when it has at
+/// least as many parts (see [`trigger_rank`]). A longer trigger cannot match the unused
+/// payload word `row_that_runs` appends.
+fn competing_number_probes(
+    parts: &[TriggerPart],
+    require_payload: bool,
+    other: &[TriggerPart],
+    other_require_payload: bool,
+) -> Option<Vec<(usize, (u64, String))>> {
+    let mut pi = 0;
+    let mut oi = 0;
+    let mut slot_idx = 0;
+    let mut found: Vec<(usize, (u64, String))> = Vec::new();
+
+    while pi < parts.len() && oi < other.len() {
+        match (&parts[pi], &other[oi]) {
+            (TriggerPart::Word(w), TriggerPart::Word(ow)) => {
+                if w != ow {
+                    return None;
+                }
+                pi += 1;
+                oi += 1;
+            }
+            (TriggerPart::Word(w), TriggerPart::Slot(oslot)) => match &oslot.kind {
+                SlotKind::Choice(opts) => {
+                    if !opts.iter().any(|o| o.to_lowercase() == *w) {
+                        return None;
+                    }
+                    pi += 1;
+                    oi += 1;
+                }
+                SlotKind::Number { min, max } => {
+                    let (val, used, _) = leading_literal_number(&parts[pi..])?;
+                    if !(*min..=*max).contains(&val) {
+                        return None;
+                    }
+                    pi += used;
+                    oi += 1;
+                }
+            },
+            (TriggerPart::Slot(slot), other_part) => {
+                match (&slot.kind, other_part) {
+                    (SlotKind::Choice(opts), TriggerPart::Word(ow)) => {
+                        if !opts.iter().any(|o| o.to_lowercase() == *ow) {
+                            return None;
+                        }
+                        pi += 1;
+                        oi += 1;
+                    }
+                    (SlotKind::Choice(opts), TriggerPart::Slot(oslot)) => match &oslot.kind {
+                        SlotKind::Choice(oopts) => {
+                            if !opts
+                                .iter()
+                                .any(|o| oopts.iter().any(|oo| o.to_lowercase() == oo.to_lowercase()))
+                            {
+                                return None;
+                            }
+                            pi += 1;
+                            oi += 1;
+                        }
+                        SlotKind::Number { min, max } => {
+                            let overlaps = opts.iter().any(|o| {
+                                single_word_number(o)
+                                    .is_some_and(|v| (*min..=*max).contains(&v))
+                            });
+                            if !overlaps {
+                                return None;
+                            }
+                            pi += 1;
+                            oi += 1;
+                        }
+                    },
+                    (SlotKind::Number { min, max }, TriggerPart::Word(_)) => {
+                        let (val, used, spoken) = leading_literal_number(&other[oi..])?;
+                        if !(*min..=*max).contains(&val) {
+                            return None;
+                        }
+                        found.push((slot_idx, (val, spoken)));
+                        pi += 1;
+                        oi += used;
+                    }
+                    (SlotKind::Number { min, max }, TriggerPart::Slot(oslot)) => match &oslot.kind {
+                        SlotKind::Number {
+                            min: omin,
+                            max: omax,
+                        } => {
+                            if *min > *omax || *omin > *max {
+                                return None;
+                            }
+                            if (*min..=*max).contains(omin) {
+                                found.push((slot_idx, (*omin, omin.to_string())));
+                            }
+                            if *omax != u64::MAX && (*min..=*max).contains(omax) {
+                                found.push((slot_idx, (*omax, omax.to_string())));
+                            }
+                            pi += 1;
+                            oi += 1;
+                        }
+                        SlotKind::Choice(oopts) => {
+                            let mut any = false;
+                            for o in oopts {
+                                if let Some(val) = single_word_number(o) {
+                                    if (*min..=*max).contains(&val) {
+                                        found.push((slot_idx, (val, o.to_lowercase())));
+                                        any = true;
+                                    }
+                                }
+                            }
+                            if !any {
+                                return None;
+                            }
+                            pi += 1;
+                            oi += 1;
+                        }
+                    },
+                }
+                slot_idx += 1;
+            }
+        }
+    }
+
+    if oi != other.len() {
+        return None;
+    }
+    // When `other` uses up all of `parts`, trailing words exist for its payload only if the
+    // listed action itself takes a payload.
+    if pi == parts.len() {
+        return (!other_require_payload || require_payload).then_some(found);
+    }
+    // `other` ended inside `parts`, so `parts[pi..]` supplies trailing words; `other` can
+    // only outrank `parts` when it has at least as many parts (`trigger_rank`).
+    (other.len() >= parts.len()).then_some(found)
 }
 
 /// Where a trigger stands among the matcher's candidates: longest first (most words, then
@@ -4653,6 +4870,233 @@ steps = [{ kind = "paste_payload" }]
             ("b", &["tab {n:number:1-8}"], "Alt+{{n}}"),
         ]);
         assert_eq!(every_row_runs_its_action(&reg), ["tab <3|4>"]);
+    }
+
+    #[test]
+    fn unrelated_numeric_triggers_do_not_crowd_out_a_ranged_row() {
+        // `preset 1`..`preset 5` cannot match `color ...`, so their numbers must not inflate
+        // `color`'s three ranged slots past `MOST_TRIED` (7^3 = 343 > 256).
+        let spec: PluginSpec = toml::from_str(
+            r#"
+id = "p"
+label = "P"
+
+[[actions]]
+id = "color"
+label = "Color"
+triggers = ["color {r:number:0-255} {g:number:0-255} {b:number:0-255}"]
+allow_in_editable = true
+require_payload = false
+steps = [{ kind = "paste_template", template = "rgb({{r}},{{g}},{{b}})" }]
+
+[[actions]]
+id = "preset"
+label = "Preset"
+triggers = ["preset 1", "preset 2", "preset 3", "preset 4", "preset 5"]
+allow_in_editable = true
+require_payload = false
+steps = [{ kind = "send_keys", keys = "F5" }]
+"#,
+        )
+        .expect("valid pack");
+        let reg = PluginRegistry::from_specs(vec![spec]);
+        assert_eq!(
+            every_row_runs_its_action(&reg),
+            ["color <number 0-255> <number 0-255> <number 0-255>", "preset 1"]
+        );
+
+        // A trigger that really does compete with `color` still removes its ranged row.
+        let conflict: PluginSpec = toml::from_str(
+            r#"
+id = "p"
+label = "P"
+
+[[actions]]
+id = "special"
+label = "Special"
+triggers = ["color 10 20 30"]
+allow_in_editable = true
+require_payload = false
+steps = [{ kind = "send_keys", keys = "F6" }]
+
+[[actions]]
+id = "color"
+label = "Color"
+triggers = ["color {r:number:0-255} {g:number:0-255} {b:number:0-255}"]
+allow_in_editable = true
+require_payload = false
+steps = [{ kind = "paste_template", template = "rgb({{r}},{{g}},{{b}})" }]
+"#,
+        )
+        .expect("valid pack");
+        let reg = PluginRegistry::from_specs(vec![conflict]);
+        assert_eq!(every_row_runs_its_action(&reg), ["color 10 20 30"]);
+    }
+
+    #[test]
+    fn spelled_out_numbers_in_literal_triggers_probe_ranged_slots() {
+        // Single-word spelled-out number: "tab five" claims 5 from `tab {n:number:1-8}`.
+        let reg = pack_of(&[
+            ("a", &["tab five"], "F5"),
+            ("b", &["tab {n:number:1-8}"], "Alt+{{n}}"),
+        ]);
+        assert_eq!(every_row_runs_its_action(&reg), ["tab five"]);
+
+        // Multi-word spelled-out number: "tab twenty five" claims 25 from `tab {n:number:1-30}`.
+        let spec: PluginSpec = toml::from_str(
+            r#"
+id = "p"
+label = "P"
+
+[[actions]]
+id = "a"
+label = "a"
+triggers = ["tab twenty five"]
+allow_in_editable = true
+require_payload = false
+steps = [{ kind = "send_keys", keys = "F5" }]
+
+[[actions]]
+id = "b"
+label = "b"
+triggers = ["tab {n:number:1-30}"]
+allow_in_editable = true
+require_payload = false
+steps = [{ kind = "paste_template", template = "{{n}}" }]
+"#,
+        )
+        .expect("valid pack");
+        let reg = PluginRegistry::from_specs(vec![spec]);
+        assert_eq!(every_row_runs_its_action(&reg), ["tab twenty five"]);
+
+        // Spelled-out number in a choice slot also probes the overlapping range.
+        let reg = pack_of(&[
+            ("a", &["tab {n:five|six}"], "F5"),
+            ("b", &["tab {n:number:1-8}"], "Alt+{{n}}"),
+        ]);
+        assert_eq!(every_row_runs_its_action(&reg), ["tab <five|six>"]);
+
+        // A multi-word spelled-out literal trigger that ends inside a multi-slot trigger
+        // still overrides it when it has at least as many parts and accepts trailing words.
+        let spec: PluginSpec = toml::from_str(
+            r#"
+id = "p"
+label = "P"
+
+[[actions]]
+id = "a"
+label = "a"
+triggers = ["tab twenty five"]
+allow_in_editable = true
+require_payload = false
+steps = [{ kind = "send_keys", keys = "F5" }]
+
+[[actions]]
+id = "b"
+label = "b"
+triggers = ["tab {n:number:1-30} {m:number:1-8}"]
+allow_in_editable = true
+require_payload = false
+steps = [{ kind = "paste_template", template = "{{n}}:{{m}}" }]
+"#,
+        )
+        .expect("valid pack");
+        let reg = PluginRegistry::from_specs(vec![spec]);
+        assert_eq!(every_row_runs_its_action(&reg), ["tab twenty five"]);
+
+        // Signed numeric tokens like `+5` are rejected by `spoken_number`, so they do not
+        // shadow a numeric range (either as a literal word or inside a choice slot).
+        let reg = pack_of(&[
+            ("a", &["tab +5"], "F5"),
+            ("b", &["tab {n:number:1-8}"], "Alt+{{n}}"),
+        ]);
+        assert_eq!(every_row_runs_its_action(&reg), ["tab +5", "tab <number 1-8>"]);
+        let reg = pack_of(&[
+            ("a", &["tab {x:+5|+6}"], "F5"),
+            ("b", &["tab {n:number:1-8}"], "Alt+{{n}}"),
+        ]);
+        assert_eq!(every_row_runs_its_action(&reg), ["tab <+5|+6>", "tab <number 1-8>"]);
+
+        // Same-action aliases cannot run a different action, so they do not inflate a ranged
+        // trigger's probe count past `MOST_TRIED`.
+        let reg = pack_of(&[(
+            "color",
+            &[
+                "color {r:number:0-255} {g:number:0-255} {b:number:0-255}",
+                "color one one one",
+                "color two two two",
+                "color three three three",
+                "color four four four",
+                "color five five five",
+            ],
+            "F5",
+        )]);
+        assert_eq!(
+            every_row_runs_its_action(&reg),
+            ["color <number 0-255> <number 0-255> <number 0-255>"]
+        );
+
+        // A competing trigger that requires a payload cannot match a complete utterance of a
+        // payload-free action, so its choices must not inflate the ranged row past `MOST_TRIED`.
+        let spec: PluginSpec = toml::from_str(
+            r#"
+id = "p"
+label = "P"
+
+[[actions]]
+id = "color"
+label = "Color"
+triggers = ["color {r:number:0-9} {g:number:0-9} {b:number:0-9}"]
+allow_in_editable = true
+require_payload = false
+steps = [{ kind = "send_keys", keys = "F5" }]
+
+[[actions]]
+id = "named"
+label = "Named"
+triggers = ["color {r:one|two|three|four|five} {g:one|two|three|four|five} {b:one|two|three|four|five}"]
+allow_in_editable = true
+require_payload = true
+steps = [{ kind = "send_keys", keys = "F5" }]
+"#,
+        )
+        .expect("valid pack");
+        let reg = PluginRegistry::from_specs(vec![spec]);
+        assert_eq!(
+            every_row_runs_its_action(&reg),
+            [
+                "color <number 0-9> <number 0-9> <number 0-9>",
+                "color <one|two|three|four|five> <one|two|three|four|five> <one|two|three|four|five> <text>",
+            ]
+        );
+
+        // When the ranged action also takes a payload, a payload-requiring competitor still
+        // shadows the overlap.
+        let spec: PluginSpec = toml::from_str(
+            r#"
+id = "p"
+label = "P"
+
+[[actions]]
+id = "a"
+label = "a"
+triggers = ["tab {n:five|six}"]
+allow_in_editable = true
+require_payload = true
+steps = [{ kind = "paste_payload" }]
+
+[[actions]]
+id = "b"
+label = "b"
+triggers = ["tab {n:number:1-8}"]
+allow_in_editable = true
+require_payload = true
+steps = [{ kind = "paste_payload" }]
+"#,
+        )
+        .expect("valid pack");
+        let reg = PluginRegistry::from_specs(vec![spec]);
+        assert_eq!(every_row_runs_its_action(&reg), ["tab <five|six> <text>"]);
     }
 
     #[test]

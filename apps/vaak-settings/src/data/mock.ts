@@ -323,10 +323,27 @@ function packReport(problems: boolean): PackReport {
   return { packs, unread: [{ file: "notes.toml", why: "TOML parse error at line 2, column 9: invalid string, expected `\"`, `'`" }] };
 }
 
-/** A stand-in for vaak's dry run, enough to look at the page: the first words must be a way of saying a command. */
-function tryInMock(report: PackReport, words: string, window: TryWindow): TryOutcome {
-  const said = words.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  const none = (why: string): TryOutcome => ({ commandKey: { plan: null, whyNot: [why] }, dictationKey: { plan: null, whyNot: [why] } });
+/** A stand-in for vaak's dry run, enough to look at the page: applies Tier 0 fillers/dictionary, then matches. */
+function tryInMock(
+  report: PackReport,
+  words: string,
+  window: TryWindow,
+  corrections: { heard: string; written: string }[],
+): TryOutcome {
+  let cleaned = words.trim().replace(/\b(um+|uh+|er+|hmm+)\b[,\s]*/gi, " ");
+  const sorted = [...corrections].sort((a, b) => b.heard.length - a.heard.length);
+  for (const { heard, written } of sorted) {
+    const escaped = heard.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/[\s-]+/g, "[\\s-]+");
+    if (escaped) cleaned = cleaned.replace(new RegExp(`\\b${escaped}\\b`, "gi"), written);
+  }
+  cleaned = cleaned.replace(/\s{2,}/g, " ").trim();
+  const none = (why: string): TryOutcome => ({
+    matchedWords: cleaned,
+    commandKey: { plan: null, whyNot: [why] },
+    dictationKey: { plan: null, whyNot: [why] },
+  });
+  if (words.trim() && !cleaned) return none("Nothing was left after clean-up.");
+  const said = cleaned.toLowerCase().split(/\s+/).filter(Boolean);
   let best: { pack: PluginInfo; action: PluginActionInfo; lead: string[] } | undefined;
   for (const pack of report.packs) {
     for (const action of pack.actions) {
@@ -346,6 +363,7 @@ function tryInMock(report: PackReport, words: string, window: TryWindow): TryOut
   if (action.say?.endsWith("<text>") && !payload) return none(`"${action.label}" needs words after it.`);
   const plan = { pack: pack.label, action: action.label, payload, steps: payload ? [`Paste "${payload}"`, "Press Enter"] : ["Press k"], reviewFirst: action.reviewFirst };
   return {
+    matchedWords: cleaned,
     commandKey: { plan, whyNot: [] },
     dictationKey: lead.length >= 2
       ? { plan, whyNot: [] }
@@ -552,7 +570,7 @@ export function createMockBridge(s: Scenario): Bridge {
     checks: () => wait(checksOf(d.status, d.models, d.dictionary, d.modes, d.input, devices)),
     about: () => wait(ABOUT),
     packs: () => wait(packReport(s === "pack-problems")),
-    tryCommand: (words, window) => wait(tryInMock(packReport(s === "pack-problems"), words, window)),
+    tryCommand: (words, window) => wait(tryInMock(packReport(s === "pack-problems"), words, window, d.dictionary.corrections)),
     setPluginEnabled: async () => { changed(); },
     openFolder: async () => {},
     openPackFile: async () => {},

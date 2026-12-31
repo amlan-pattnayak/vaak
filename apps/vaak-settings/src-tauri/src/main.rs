@@ -2556,18 +2556,28 @@ struct PackReportNow {
     revision: String,
 }
 
-/// What `words` would do in the described window on each key. A dry run: the packs are read
-/// from disk as they are now (so a pack just saved by hand is tried as saved), matched the
-/// way the daemon matches, and nothing is sent to any window.
+fn try_voice_command_in(
+    root: &Path,
+    words: &str,
+    window: &vaak_core::plugins::TryWindow,
+) -> Result<vaak_core::plugins::TryOutcome, String> {
+    let cfg = load_cfg(root)?;
+    ensure_default_plugins(root);
+    let reg = PluginRegistry::load_dir(&root.join("plugins")).map_err(|e| e.to_string())?;
+    let dict = DictionaryConfig::load(&root.join("dictionary.toml")).unwrap_or_default();
+    let modes = load_modes(&root.join("modes")).unwrap_or_default();
+    Ok(reg.try_words_with_tier0(words, window, &cfg, &dict, &modes))
+}
+
+/// What `words` would do in the described window on each key. A dry run: the packs, config,
+/// dictionary and modes are read from disk as they are now, Tier 0 clean-up runs first
+/// (deterministic only, no model), and nothing is sent to any window.
 #[tauri::command]
 fn try_voice_command(
     words: String,
     window: vaak_core::plugins::TryWindow,
 ) -> Result<vaak_core::plugins::TryOutcome, String> {
-    let root = config_root();
-    ensure_default_plugins(&root);
-    let reg = PluginRegistry::load_dir(&root.join("plugins")).map_err(|e| e.to_string())?;
-    Ok(reg.try_words(&words, &window))
+    try_voice_command_in(&config_root(), &words, &window)
 }
 
 #[tauri::command]
@@ -2723,6 +2733,41 @@ mod tests {
         // A file that has gone is refused, and nothing is made in its place.
         assert!(pack_file_path(&dir, "gone.toml").is_err());
         assert!(!dir.join("gone.toml").exists());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn try_voice_command_applies_tier0_and_dictionary_from_disk() {
+        let dir = std::env::temp_dir().join(format!("vaak-try-tier0-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let youtube = vaak_core::plugins::TryWindow {
+            process: "chrome.exe".into(),
+            title: "Rust Async - YouTube - Google Chrome".into(),
+            text_field: false,
+            terminal: false,
+        };
+
+        let filler = try_voice_command_in(&dir, "um pause video", &youtube).unwrap();
+        assert_eq!(filler.matched_words, "pause video");
+        assert_eq!(
+            filler.command_key.plan.as_ref().map(|p| p.action_label.as_str()),
+            Some("Play / Pause")
+        );
+        assert_eq!(filler.dictation_key.plan, filler.command_key.plan);
+
+        let mut dict = DictionaryConfig::load(&dir.join("dictionary.toml")).unwrap_or_default();
+        dict.phonetic_map.insert("paws".into(), "pause".into());
+        dict.save(&dir.join("dictionary.toml")).unwrap();
+
+        let corrected = try_voice_command_in(&dir, "paws video", &youtube).unwrap();
+        assert_eq!(corrected.matched_words, "pause video");
+        assert_eq!(
+            corrected.command_key.plan.as_ref().map(|p| p.action_label.as_str()),
+            Some("Play / Pause")
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }

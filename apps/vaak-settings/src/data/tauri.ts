@@ -512,7 +512,7 @@ export function createTauriBridge(): Bridge {
     async tryCommand(words: string, window: TryWindow): Promise<TryOutcome> {
       type RawPlan = { pack_label: string; action_label: string; payload: string; steps: string[]; review_first: boolean };
       type RawKey = { plan: RawPlan | null; why_not: string[] };
-      const raw = await invoke<{ command_key: RawKey; dictation_key: RawKey }>("try_voice_command", {
+      const raw = await invoke<{ matched_words: string; command_key: RawKey; dictation_key: RawKey }>("try_voice_command", {
         words,
         // The fields of a struct keep the names Rust gives them.
         window: { process: window.process, title: window.title, text_field: window.textField, terminal: window.terminal },
@@ -521,7 +521,7 @@ export function createTauriBridge(): Bridge {
         plan: k.plan && { pack: k.plan.pack_label, action: k.plan.action_label, payload: k.plan.payload, steps: k.plan.steps, reviewFirst: k.plan.review_first },
         whyNot: k.why_not,
       });
-      return { commandKey: key(raw.command_key), dictationKey: key(raw.dictation_key) };
+      return { matchedWords: raw.matched_words, commandKey: key(raw.command_key), dictationKey: key(raw.dictation_key) };
     },
 
     async setPluginEnabled(id: string, enabled: boolean) {

@@ -546,7 +546,12 @@ export type TryWindow = { process: string; title: string; textField: boolean; te
 export type TryPlan = { pack: string; action: string; payload: string; steps: string[]; reviewFirst: boolean };
 /** What one key would do with the words: a command, or the reasons nothing runs. */
 export type TryKey = { plan: TryPlan | null; whyNot: string[] };
-export type TryOutcome = { commandKey: TryKey; dictationKey: TryKey };
+export type TryOutcome = {
+  /** The words as matched after Tier 0 clean-up (filler words removed, dictionary applied). */
+  matchedWords: string;
+  commandKey: TryKey;
+  dictationKey: TryKey;
+};
 
 export type About = { version: string; build: string; configDir: string; logDir: string };
 

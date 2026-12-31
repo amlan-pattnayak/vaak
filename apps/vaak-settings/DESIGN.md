@@ -245,7 +245,9 @@ that were turned down are in `../../../docs/05-ui-stack-and-design-research.md` 
     amber; amber means cloud, so the page does not.
   - **Try a command** comes first on the page: a field for the words, the app in front, whether the cursor is in
     a text field, and whether the app is a terminal (asked apart from the app, since a pack may be made for a
-    terminal). An answer to what was asked a moment ago is dimmed until the new one arrives, so a green check never
+    terminal). The words pass through Tier 0 clean-up (filler words removed, dictionary corrections applied) before
+    matching, as in dictation; when that changes what was typed, the matched words appear above the two columns
+    inside the same fixed-height box. An answer to what was asked a moment ago is dimmed until the new one arrives, so a green check never
     stands beside words it was not given for. The app is chosen, never detected, because Settings is the window in front while you try. The
     answer has one column for each key, and a fixed height so the packs below do not move. A command that would run
     shows a green check (a check that passed, §3) and its steps in order; otherwise "Runs nothing" and why.

@@ -439,19 +439,21 @@ function TryCommand({ packs }: { packs: PluginInfo[] }) {
   const [textField, setTextField] = useState(false);
   const [terminal, setTerminal] = useState(false);
   // The answer, with what it is the answer to: while that differs from what is on screen now, it is shown dimmed.
-  const [answer, setAnswer] = useState<{ asked: string; outcome: TryOutcome }>();
+  const [answer, setAnswer] = useState<{ asked: string; typed: string; outcome: TryOutcome }>();
   const chosen = windows.find((w) => w.value === where) ?? windows[0];
-  const asking = JSON.stringify([words.trim(), chosen.value, textField, terminal]);
-  const outcome = words.trim() ? answer?.outcome : undefined;
+  const typed = words.trim();
+  const asking = JSON.stringify([typed, chosen.value, textField, terminal]);
+  const outcome = typed ? answer?.outcome : undefined;
   const stale = answer?.asked !== asking;
+  const matchedDiffers = Boolean(outcome && answer && outcome.matchedWords !== answer.typed);
 
   useEffect(() => {
-    if (!words.trim()) { setAnswer(undefined); return; }
+    if (!typed) { setAnswer(undefined); return; }
     let live = true;
     // Wait for a pause in typing; `packs` is a dependency so a saved pack is tried again at once.
     const t = setTimeout(() => {
       b.tryCommand(words, { ...chosen.window, textField, terminal })
-        .then((o) => live && setAnswer({ asked: asking, outcome: o }), () => live && setAnswer(undefined));
+        .then((o) => live && setAnswer({ asked: asking, typed, outcome: o }), () => live && setAnswer(undefined));
     }, 180);
     return () => { live = false; clearTimeout(t); };
   }, [b, asking, packs]); // eslint-disable-line
@@ -473,14 +475,23 @@ function TryCommand({ packs }: { packs: PluginInfo[] }) {
           </label>
         </div>
         {/* A fixed height, so the page below does not move as the answer changes; a long list of steps scrolls inside it. */}
-        <div className={cn("grid h-[150px] grid-cols-2 grid-rows-[minmax(0,1fr)] gap-5 border-t border-[var(--gesso-line)] pt-3 transition-opacity", outcome && stale && "opacity-40")} aria-busy={Boolean(outcome && stale)}>
+        <div className={cn("flex h-[150px] flex-col gap-2 border-t border-[var(--gesso-line)] pt-3 transition-opacity", outcome && stale && "opacity-40")} aria-busy={Boolean(outcome && stale)}>
           {outcome ? (
             <>
-              <TryResult name="Command key" keys={<KeyChips keys={HOTKEYS.command.keys} />} result={outcome.commandKey} />
-              <TryResult name="Dictation key" keys={<KeyChips keys={HOTKEYS.dictate.keys} />} result={outcome.dictationKey} />
+              {matchedDiffers && (
+                <p className="shrink-0 truncate text-[12px] text-muted-foreground">
+                  {outcome.matchedWords
+                    ? <>Matched as <span className="font-mono text-foreground">“{outcome.matchedWords}”</span></>
+                    : "Matched as nothing after clean-up."}
+                </p>
+              )}
+              <div className="grid min-h-0 flex-1 grid-cols-2 grid-rows-[minmax(0,1fr)] gap-5">
+                <TryResult name="Command key" keys={<KeyChips keys={HOTKEYS.command.keys} />} result={outcome.commandKey} />
+                <TryResult name="Dictation key" keys={<KeyChips keys={HOTKEYS.dictate.keys} />} result={outcome.dictationKey} />
+              </div>
             </>
           ) : (
-            <p className="col-span-2 text-[12.5px] text-muted-foreground">
+            <p className="text-[12.5px] text-muted-foreground">
               What each key would do with the words appears here: the command, and its steps in order. If nothing would run, it says why.
             </p>
           )}

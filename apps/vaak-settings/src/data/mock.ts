@@ -323,10 +323,65 @@ function packReport(problems: boolean): PackReport {
   return { packs, unread: [{ file: "notes.toml", why: "TOML parse error at line 2, column 9: invalid string, expected `\"`, `'`" }] };
 }
 
-/** A stand-in for vaak's dry run, enough to look at the page: the first words must be a way of saying a command. */
-function tryInMock(report: PackReport, words: string, window: TryWindow): TryOutcome {
-  const said = words.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  const none = (why: string): TryOutcome => ({ commandKey: { plan: null, whyNot: [why] }, dictationKey: { plan: null, whyNot: [why] } });
+const MOCK_HALLUCINATIONS = new Set([
+  "thank you.",
+  "thank you",
+  "thanks for watching.",
+  "thanks for watching!",
+  "subtitles by",
+  "you",
+]);
+
+function normalizePhoneticKey(s: string): string {
+  return s.trim().toLowerCase().replace(/[\s-]+/g, " ");
+}
+
+/** Browser preview equivalent of `vaak_core::tier0::run_tier0` (hallucinations, fillers, single-pass dictionary). */
+function mockTier0(raw: string, corrections: { heard: string; written: string }[]): string {
+  const trimmed = raw.trim();
+  if (!trimmed || MOCK_HALLUCINATIONS.has(trimmed.toLowerCase())) return "";
+  let cleaned = trimmed.replace(/\b(um+|uh+|er+|hmm+)\b[,\s]*/gi, " ");
+
+  const lookup = new Map<string, string>();
+  const keys: string[] = [];
+  for (const { heard, written } of corrections) {
+    const norm = normalizePhoneticKey(heard);
+    if (!norm) continue;
+    if (!lookup.has(norm)) keys.push(norm);
+    lookup.set(norm, written);
+  }
+  if (keys.length) {
+    keys.sort((a, b) => b.length - a.length || a.localeCompare(b));
+    const fragments = keys.map((norm) => {
+      const body = norm
+        .split(" ")
+        .map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+        .join("[\\s-]+");
+      const prefix = /^[\p{L}\p{N}]/u.test(norm) ? "\\b" : "";
+      const suffix = /[\p{L}\p{N}]$/u.test(norm) ? "\\b" : "";
+      return `${prefix}${body}${suffix}`;
+    });
+    const combined = new RegExp(`(?:${fragments.join("|")})`, "giu");
+    cleaned = cleaned.replace(combined, (matched) => lookup.get(normalizePhoneticKey(matched)) ?? matched);
+  }
+  return cleaned.trim().replace(/\s{2,}/g, " ");
+}
+
+/** A stand-in for vaak's dry run, enough to look at the page: applies Tier 0 fillers/dictionary, then matches. */
+function tryInMock(
+  report: PackReport,
+  words: string,
+  window: TryWindow,
+  corrections: { heard: string; written: string }[],
+): TryOutcome {
+  const cleaned = mockTier0(words, corrections);
+  const none = (why: string): TryOutcome => ({
+    matchedWords: cleaned,
+    commandKey: { plan: null, whyNot: [why] },
+    dictationKey: { plan: null, whyNot: [why] },
+  });
+  if (words.trim() && !cleaned) return none("Nothing was left after clean-up.");
+  const said = cleaned.toLowerCase().split(/\s+/).filter(Boolean);
   let best: { pack: PluginInfo; action: PluginActionInfo; lead: string[] } | undefined;
   for (const pack of report.packs) {
     for (const action of pack.actions) {
@@ -346,6 +401,7 @@ function tryInMock(report: PackReport, words: string, window: TryWindow): TryOut
   if (action.say?.endsWith("<text>") && !payload) return none(`"${action.label}" needs words after it.`);
   const plan = { pack: pack.label, action: action.label, payload, steps: payload ? [`Paste "${payload}"`, "Press Enter"] : ["Press k"], reviewFirst: action.reviewFirst };
   return {
+    matchedWords: cleaned,
     commandKey: { plan, whyNot: [] },
     dictationKey: lead.length >= 2
       ? { plan, whyNot: [] }
@@ -552,7 +608,7 @@ export function createMockBridge(s: Scenario): Bridge {
     checks: () => wait(checksOf(d.status, d.models, d.dictionary, d.modes, d.input, devices)),
     about: () => wait(ABOUT),
     packs: () => wait(packReport(s === "pack-problems")),
-    tryCommand: (words, window) => wait(tryInMock(packReport(s === "pack-problems"), words, window)),
+    tryCommand: (words, window) => wait(tryInMock(packReport(s === "pack-problems"), words, window, d.dictionary.corrections)),
     setPluginEnabled: async () => { changed(); },
     openFolder: async () => {},
     openPackFile: async () => {},

@@ -711,19 +711,7 @@ impl PluginRegistry {
     /// the same words in the same window. The window is described by the caller, never
     /// detected: while someone tries a command in Settings, Settings is the window in front.
     pub fn try_words(&self, words: &str, window: &TryWindow) -> TryOutcome {
-        let ctx = TargetContext {
-            kind: if window.terminal {
-                TargetKind::TerminalWsl
-            } else {
-                // Not the default, `Unknown`: that is treated as a possible terminal, which
-                // would rule out every selection command.
-                TargetKind::WindowsNative
-            },
-            process_name: window.process.clone(),
-            window_title: window.title.clone(),
-            focus_editable: window.text_field,
-            ..TargetContext::default()
-        };
+        let ctx = window.target_context();
         let on_command_key = self.match_command(words, &ctx);
         let on_dictation_key = self.match_intent(words, &ctx);
         let why_not = if on_command_key.is_none() {
@@ -739,6 +727,7 @@ impl PluginRegistry {
             why_not.clone()
         };
         TryOutcome {
+            matched_words: words.trim().to_string(),
             command_key: TryKey {
                 plan: on_command_key.map(|plan| self.plan_in_words(plan)),
                 why_not,
@@ -748,6 +737,51 @@ impl PluginRegistry {
                 why_not: dictation_why,
             },
         }
+    }
+
+    /// Like [`try_words`](Self::try_words), after running Tier 0 clean-up
+    /// ([`crate::pipeline::prepare_cleanup_stage`]: filler words removed, dictionary
+    /// corrections applied, no model) with the mode resolved for `window`, matching what the
+    /// daemon feeds the matcher.
+    pub fn try_words_with_tier0(
+        &self,
+        words: &str,
+        window: &TryWindow,
+        cfg: &crate::config::VaakConfig,
+        dict: &crate::config::DictionaryConfig,
+        modes: &[crate::config::ModeProfile],
+    ) -> TryOutcome {
+        let ctx = window.target_context();
+        let fallback = crate::config::ModeProfile {
+            id: cfg.general.default_mode.clone(),
+            label: "PROSE".to_string(),
+            model_tier: crate::config::ModelTier::None,
+            never_auto_execute: false,
+            matcher: crate::config::ModeMatch::default(),
+            prompt: crate::config::ModePrompt {
+                system: String::new(),
+            },
+        };
+        let mode = crate::config::resolve_mode(modes, &cfg.general.default_mode, &ctx, false)
+            .unwrap_or(&fallback);
+        let cleaned = crate::pipeline::prepare_cleanup_stage(words, cfg, dict, mode)
+            .map(|(text, _)| text)
+            .unwrap_or_else(|_| words.trim().to_string());
+        if !words.trim().is_empty() && cleaned.is_empty() {
+            let why = vec!["Nothing was left after clean-up.".to_string()];
+            return TryOutcome {
+                matched_words: cleaned,
+                command_key: TryKey {
+                    plan: None,
+                    why_not: why.clone(),
+                },
+                dictation_key: TryKey {
+                    plan: None,
+                    why_not: why,
+                },
+            };
+        }
+        self.try_words(&cleaned, window)
     }
 
     /// Why the command key runs nothing for `words` in this window.
@@ -1817,6 +1851,25 @@ pub struct TryWindow {
     pub terminal: bool,
 }
 
+impl TryWindow {
+    /// The foreground context the daemon would see for this described window.
+    pub fn target_context(&self) -> TargetContext {
+        TargetContext {
+            kind: if self.terminal {
+                TargetKind::TerminalWsl
+            } else {
+                // Not the default, `Unknown`: that is treated as a possible terminal, which
+                // would rule out every selection command.
+                TargetKind::WindowsNative
+            },
+            process_name: self.process.clone(),
+            window_title: self.title.clone(),
+            focus_editable: self.text_field,
+            ..TargetContext::default()
+        }
+    }
+}
+
 /// A command that would run, in words.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct TryPlan {
@@ -1840,6 +1893,8 @@ pub struct TryKey {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct TryOutcome {
+    /// The words as matched (after Tier 0 clean-up when tried through Settings).
+    pub matched_words: String,
     pub command_key: TryKey,
     pub dictation_key: TryKey,
 }
@@ -5488,6 +5543,41 @@ steps = [
         // Words that are no command anywhere.
         assert_eq!(why("xyzzy plugh", &notepad, &reg), ["No command matches these words."]);
         assert_eq!(why("   ", &notepad, &reg), ["No command matches these words."]);
+    }
+
+    #[test]
+    fn trying_words_with_tier0_removes_fillers_and_applies_dictionary() {
+        let reg = default_registry();
+        let cfg = crate::config::VaakConfig::from_embedded_defaults().expect("default config");
+        let mut dict = crate::config::DictionaryConfig::default();
+        dict.phonetic_map.insert("paws".into(), "pause".into());
+        let prose: crate::config::ModeProfile =
+            toml::from_str(include_str!("../../../defaults/modes/prose.toml")).expect("prose");
+        let modes = vec![prose];
+        let youtube = window("chrome.exe", "Rust Async - YouTube - Google Chrome", false);
+
+        // Filler words are stripped before matching, as in the daemon.
+        let filler = reg.try_words_with_tier0("um pause video", &youtube, &cfg, &dict, &modes);
+        assert_eq!(filler.matched_words, "pause video");
+        assert_eq!(
+            filler.command_key.plan.as_ref().map(|p| p.action_label.as_str()),
+            Some("Play / Pause")
+        );
+        assert_eq!(filler.dictation_key.plan, filler.command_key.plan);
+
+        // Dictionary corrections apply before matching, turning a mishearing into a trigger.
+        let corrected = reg.try_words_with_tier0("paws video", &youtube, &cfg, &dict, &modes);
+        assert_eq!(corrected.matched_words, "pause video");
+        assert_eq!(
+            corrected.command_key.plan.as_ref().map(|p| p.action_label.as_str()),
+            Some("Play / Pause")
+        );
+
+        // Words dropped completely by Tier 0 (fillers or silence hallucinations) say why.
+        let empty = reg.try_words_with_tier0("um", &youtube, &cfg, &dict, &modes);
+        assert_eq!(empty.matched_words, "");
+        assert_eq!(empty.command_key.plan, None);
+        assert!(empty.command_key.why_not[0].contains("clean-up"));
     }
 
     #[test]
